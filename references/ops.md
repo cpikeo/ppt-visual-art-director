@@ -79,7 +79,7 @@ plan、素材与 PPTX 都视为不可信输入：素材路径限制在素材根�
 
 检查项与核验报告只有 **PASS｜BLOCK｜UNVERIFIED**（`verify.py` 与 `web_verify.py` 同口径；旧的 READY / PARTIAL / FAIL / BLOCKED 已移除）。汇总：BLOCK > UNVERIFIED > PASS；没执行或环境缺失一律 UNVERIFIED，不写通过。
 
-`release.mjs` 在此之上给出**发行门禁**：`BLOCKED`（任一 BLOCK、步骤失败、渲染不确定、或未获允许的 UNVERIFIED；不留可下载文件）｜`PASS_WITH_LIMITATIONS`（UNVERIFIED 只剩允许的例外：PowerPoint 实机恒为例外；LibreOffice 仅在显式 `--allow-unverified libreoffice` 时）｜`PASS`（无 UNVERIFIED：需要与本次可编辑 PPTX SHA-256 相符的 `--powerpoint-evidence`，并有 LibreOffice 渲染对照）。例外与降级清单写进 `release.json` 的 `limitations`。
+`release.mjs` 在此之上给出**发行门禁**：`BLOCKED`（任一 BLOCK、步骤失败、渲染不确定、或未获允许的 UNVERIFIED；不留可下载文件）｜`PASS_WITH_LIMITATIONS`（UNVERIFIED 只剩允许的例外：PowerPoint 实机恒为例外；LibreOffice / 图片或渐变底文字对比度仅在显式 `--allow-unverified libreoffice,contrast` 时）｜`PASS`（无 UNVERIFIED：需要与本次可编辑 PPTX SHA-256 相符的 `--powerpoint-evidence`，并有 LibreOffice 渲染对照）。**Web 审计（`audit`）在生产站点副本上强制执行**，其 BLOCK/UNVERIFIED 并入门禁。BLOCKED 不覆盖已有同名发行目录（结果落 `<out>.BLOCKED`）。`audit`/`shots` 不带 `--force` 绝不覆盖已有 `slide-*.png`、`baseline.json`、`resp-*.png`。退出码：`audit` 0 PASS / 1 BLOCK / 4 UNVERIFIED。例外、WARN 与降级清单写进 `release.json` 的 `limitations`。
 
 ## 本版新增诊断码（Web 导出，`W-` 为警告、记入 manifest 的 downgraded）
 

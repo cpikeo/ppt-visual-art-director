@@ -38,7 +38,6 @@ function placeAtomic(tmp, dest) {
   finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
 }
 function writeAtomic(dest, data) { const t = tmpBeside(dest); fs.writeFileSync(t, data, { flag: 'wx' }); placeAtomic(t, dest); }
-function writeAtomicForce(dest, data) { const t = tmpBeside(dest); fs.writeFileSync(t, data, { flag: 'wx' }); fs.renameSync(t, dest); }
 function copyAtomic(src, dest) { const t = tmpBeside(dest); fs.copyFileSync(src, t, fs.constants.COPYFILE_EXCL); placeAtomic(t, dest); }
 const inside = (root, p) => { const r = path.relative(fs.realpathSync(root), fs.realpathSync(p)); return r !== '' && !r.startsWith('..') && !path.isAbsolute(r); };
 const SUPPORTED_IMG = ['png', 'jpg', 'jpeg', 'webp'];   // 原生图片：compile.py / python-pptx 能无损嵌入的格式；其余走元素级栅格并记降级
@@ -344,7 +343,7 @@ async function buildPlan(browser, assetsDir) {
 
 function chartSummary(c) {   // 逐图核验用：HTML 声明经契约解析后的数据、颜色、标签、图例、单位、轴起点
   const d = c.data || {};
-  return { kind: c.kind, horizontal: c.horizontal, stacked: c.stacked, categories: d.categories, series: (d.series || []).map(x => ({ name: x.name, values: x.values })), headers: d.headers, rows: d.rows ? d.rows.length : undefined,
+  return { kind: c.kind, horizontal: c.horizontal, stacked: c.stacked, categories: d.categories, series: (d.series || []).map(x => ({ name: x.name, values: x.values })), headers: d.headers, rows: d.rows ? d.rows.length : undefined, cells: d.rows ? d.rows.map(r => r.map(String)) : undefined, column_align: c.column_align,
     legend: c.legend, data_labels: c.data_labels, palette: c.palette, color_map: c.color_map, unit: c.unit, axis_min: c.value_axis?.min, highlight: c.highlight_category };
 }
 
@@ -394,11 +393,12 @@ try {
   if (cmd === 'shots') {   // HTML 基准图：与 pdf pixel 同一渲染函数，另起一个干净的浏览器上下文
     const dir = path.resolve(opt('--shots', 'html-baseline'));
     fs.mkdirSync(dir, { recursive: true });
-    const exist = fs.readdirSync(dir).filter(f => /^slide-\d+\.png$/.test(f));
-    if (exist.length && !FORCE) die([`${dir} 已有基准图，未覆盖；换目录或加 --force`]);
+    const exist = fs.readdirSync(dir).filter(f => /^(slide-\d+\.png|baseline\.json)$/.test(f));
+    if (exist.length && !FORCE) die([`${dir} 已有基准产物（${exist.slice(0, 3).join(', ')}），未授权覆盖；换目录或显式加 --force`]);
     const pages = [];
     const r = await renderStatic(browser, DPR, async (i, png) => { const name = `slide-${String(i + 1).padStart(2, '0')}.png`; const t = tmpBeside(path.join(dir, name), '.png'); fs.writeFileSync(t, png, { flag: 'wx' }); placeAtomic(t, path.join(dir, name)); pages.push({ page: i + 1, file: name, sha256: sha(png) }); });
-    writeAtomicForce(path.join(dir, 'baseline.json'), J({ dpr: DPR, ...r.env, canvas: { w: 1280, h: 720 }, pages }));
+    for (const f of exist) if (/^slide-(\d+)\.png$/.test(f) && +/(\d+)/.exec(f)[1] > r.count) fs.rmSync(path.join(dir, f), { force: true });   // --force 重渲染后清掉多出来的旧页
+    writeAtomic(path.join(dir, 'baseline.json'), J({ dpr: DPR, ...r.env, canvas: { w: 1280, h: 720 }, pages }));
     console.log(J({ status: 'DONE', shots: dir, pages: r.count, dpr: DPR, console: r.logs }));
   } else if (cmd === 'pdf' || cmd === 'pptx-image') {
     const isPdf = cmd === 'pdf', suffix = isPdf ? '.pdf' : '.pptx';
@@ -473,7 +473,7 @@ try {
     if (shotsDir === path.dirname(deckPath)) die([`--shots 不能是 deck 所在目录: ${shotsDir}`]);
     fs.mkdirSync(shotsDir, { recursive: true });
     const shotNames = (n) => Array.from({ length: n }, (_, k) => `slide-${String(k + 1).padStart(2, '0')}.png`).concat('audit.json');
-    const exist = shotNames(500).filter(f => fs.existsSync(path.join(shotsDir, f)));
+    const exist = shotNames(500).concat([375, 768, 1440].map(w => `resp-${w}.png`)).filter(f => fs.existsSync(path.join(shotsDir, f)));
     if (exist.length && !FORCE) die([`${shotsDir} 已有审计产物（${exist.slice(0, 3).join(', ')}…），未覆盖；换目录或加 --force`]);
     const shot = async (pg, name) => { const dest = path.join(shotsDir, name), t = tmpBeside(dest, '.png'); await pg.screenshot({ path: t }); placeAtomic(t, dest); };
     const R = { deck: deckArg, checks: [], slides: [] };
@@ -484,7 +484,7 @@ try {
     for (let i = 0; i < count; i++) {
       await page.evaluate((k) => window.Deck.show(k), i);
       const s = await page.evaluate((idx) => {
-        const S = document.querySelectorAll('.dk-stage > .slide')[idx], SR = S.getBoundingClientRect(), out = { overflow: [], small: [], broken: [], contrast: [], fonts: [], motion: { n: 0, steps: 0, ends: 0, bad: [] }, textLen: 0 };
+        const S = document.querySelectorAll('.dk-stage > .slide')[idx], SR = S.getBoundingClientRect(), out = { overflow: [], small: [], broken: [], contrast: [], contrastUnknown: [], fonts: [], motion: { n: 0, steps: 0, ends: 0, bad: [] }, textLen: 0 };
         const rgba = (c) => { const m = /rgba?\(([^)]+)\)/.exec(c); if (!m) return null; const p = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); return { r: p[0], g: p[1], b: p[2], a: p[3] ?? 1 }; };
         const lum = (c) => { const f = v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }; return .2126 * f(c.r) + .7152 * f(c.g) + .0722 * f(c.b); };
         const avail = (name) => { const t = 'mmmmwwwiii测试あ한', c = document.createElement('canvas').getContext('2d'); const w = (f) => { c.font = `40px ${f}`; return c.measureText(t).width; }; return w(`"${name}", monospace`) !== w('monospace') || w(`"${name}", serif`) !== w('serif'); };
@@ -501,6 +501,10 @@ try {
             const f = cs.fontFamily.split(',')[0].replace(/["']/g, '').trim(); if (!seen.has(f)) { seen.add(f); if (!/^(serif|sans-serif|monospace|system-ui|ui-.*)$/.test(f) && !avail(f)) out.fonts.push(f); }
             // contrast vs nearest opaque ancestor background
             let bg = null, unknown = false; for (let e = el; e && !bg; e = e.parentElement) { const c2 = getComputedStyle(e); if (c2.backgroundImage !== 'none') { unknown = true; break; } const c = rgba(c2.backgroundColor); if (c && c.a > .95) bg = c; }
+            // 文字下方（同页、非祖先）若压着图片/画布/SVG/视频/渐变层，静态无法算出对比度：记 UNVERIFIED，不当作通过
+            if (!unknown && r.width && r.height) { const px = r.left + r.width / 2, py = r.top + r.height / 2; if (px < 0 || py < 0 || px > innerWidth || py > innerHeight) unknown = true; else if (document.elementsFromPoint(px, py).some(u => u !== el && !el.contains(u) && !u.contains(el) && S.contains(u) && (/^(IMG|CANVAS|VIDEO|svg)$/i.test(u.tagName) || getComputedStyle(u).backgroundImage !== 'none'))) unknown = true; }
+            if (!bg && !unknown) unknown = true;
+            if (unknown) out.contrastUnknown.push(id);
             const fg = rgba(cs.color);
             if (bg && fg && !unknown) { const a = lum(fg) + .05, b = lum(bg) + .05, ratio = Math.max(a, b) / Math.min(a, b), large = fs >= 24 || (fs >= 18.66 && +cs.fontWeight >= 700); if (ratio < (large ? 3 : 4.5) * (fg.a < 1 ? 1 : 1)) out.contrast.push(`${id} ${ratio.toFixed(2)}:1 (${fs}px)`); }
           }
@@ -524,7 +528,8 @@ try {
     add('设计', 'text overflow / outside stage', all('overflow').length ? 'BLOCK' : 'PASS', all('overflow').slice(0, 6).join('; ') || 'none');
     add('设计', 'min text size ≥ 16px / image resolution', all('small').length ? 'WARN' : 'PASS', all('small').slice(0, 6).join('; ') || 'none');
     add('设计', 'broken images', all('broken').length ? 'BLOCK' : 'PASS', all('broken').join('; ') || 'none');
-    add('设计', 'text contrast on flat backgrounds (WCAG AA; image/gradient bg = UNVERIFIED)', all('contrast').length ? 'BLOCK' : 'PASS', all('contrast').slice(0, 6).join('; ') || 'none');
+    add('设计', 'text contrast on flat backgrounds (WCAG AA; image/gradient bg = UNVERIFIED)', all('contrast').length ? 'BLOCK' : all('contrastUnknown').length ? 'UNVERIFIED' : 'PASS',
+      all('contrast').slice(0, 6).join('; ') || (all('contrastUnknown').length ? `${all('contrastUnknown').length} text runs over image/gradient/unknown background cannot be computed statically — needs human review: ${all('contrastUnknown').slice(0, 4).join('; ')}` : 'none'));
     const fonts = [...new Set(R.slides.flatMap(s => s.fonts))];
     add('PDF/PPTX', 'declared fonts installed on this machine', fonts.length ? 'WARN' : 'PASS', fonts.length ? `missing: ${fonts.join(', ')} → substituted in PDF; PPTX depends on the target machine` : 'all resolved');
     add('设计', 'every slide has a title (h1/h2) for outline + a11y', R.slides.every(s => s.hasTitle) ? 'PASS' : 'BLOCK', R.slides.filter(s => !s.hasTitle).map(s => 'p' + s.page).join(',') || 'ok');
@@ -568,15 +573,15 @@ try {
       const { page: p3, ctx, logs: l3 } = await open(browser, { w, h, dpr: 1, q: 'still', mobile: w < 800 });
       await p3.evaluate(() => window.Deck.go(1, { instant: true, force: true })); await p3.waitForTimeout(200);
       const m = await p3.evaluate(() => { const st = document.querySelector('.dk-stage').getBoundingClientRect(), bar = document.querySelector('.dk-bar').getBoundingClientRect(), bs = [...document.querySelectorAll('.dk-bar button')].filter(b => b.offsetParent).map(b => b.getBoundingClientRect()); return { sw: document.scrollingElement.scrollWidth, iw: innerWidth, stage: [Math.round(st.width), Math.round(st.height), Math.round(st.left), Math.round(st.top)], barTop: bar.top, stageBottom: st.bottom, minBtn: Math.min(...bs.map(b => Math.min(b.width, b.height))), scale: +getComputedStyle(document.documentElement).getPropertyValue('--dk-s') }; });
-      await p3.screenshot({ path: path.join(shotsDir, `resp-${w}.png`) });
+      await shot(p3, `resp-${w}.png`);
       const fits = m.sw <= m.iw && m.stage[2] >= -1 && m.stage[2] + m.stage[0] <= w + 1 && m.stageBottom <= m.barTop + 1;
       R.responsive.push({ w, h, name, ...m, fits });
       add('响应式', `${w}px: stage fits, no horizontal scroll, controls clear of stage, buttons ≥ 32px`, fits && m.minBtn >= 32 ? 'PASS' : 'BLOCK', `stage ${m.stage[0]}×${m.stage[1]} scale ${m.scale.toFixed(3)}; minBtn ${m.minBtn}px; scrollW ${m.sw}/${m.iw}${m.scale < .4 ? ' · text <40% scale: preview-grade legibility' : ''}`);
       await ctx.close();
     }
     writeAtomic(path.join(shotsDir, 'audit.json'), J(R));
-    const bad = R.checks.filter(c => c.status === 'BLOCK').length;
-    console.log(J({ status: bad ? 'BLOCK' : 'PASS', checks: R.checks, shots: shotsDir }));
-    if (bad) process.exitCode = 1;
+    const bad = R.checks.filter(c => c.status === 'BLOCK').length, unv = R.checks.filter(c => c.status === 'UNVERIFIED').length;
+    console.log(J({ status: bad ? 'BLOCK' : unv ? 'UNVERIFIED' : 'PASS', checks: R.checks, shots: shotsDir }));
+    if (bad) process.exitCode = 1; else if (unv) process.exitCode = 4;
   } else { console.error('unknown command ' + cmd); process.exitCode = 2; }
 } finally { await browser.close(); }

@@ -789,10 +789,10 @@ def verify_chart_style(plan, page, el, shape, name, f: M.Report) -> None:
         got = getattr(va, attr, None)
         if got is None or abs(float(got) - float(cfg[key])) > 1e-6:
             f.add("HARD", "V-CHART", name, f"数值轴 {key} {got} ≠ plan {cfg[key]}")
-    if cfg.get("min") is None and spec.get("kind") in ("bar", "area") and M.chart_non_negative(spec):
+    if cfg.get("min") is None and spec.get("kind") in M.LIMITS["chart"]["contract"]["axis_zero_based_kinds"] and M.chart_non_negative(spec):
         got = getattr(va, "minimum_scale", None)
         if got is None or abs(float(got)) > 1e-9:
-            f.add("HARD", "V-CHART", name, f"柱/面积图数值轴起点 {got}：未声明截轴时必须从 0 起，否则差异被无声放大")
+            f.add("HARD", "V-CHART", name, f"柱/面积/折线图数值轴起点 {got}：未声明截轴时必须从 0 起，否则差异被无声放大")
 
     titles = spec.get("axis_titles") or {}
     for key, axis in (("y", va), ("x", getattr(obj, "category_axis", None))):

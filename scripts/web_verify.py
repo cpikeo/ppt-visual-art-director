@@ -79,11 +79,53 @@ def _rgb(fmt_fill):
         return None
 
 
+def _table_check(tb, c, loc):
+    """逐格核验：行列数、表头、每个单元格文本，以及格式约束（表头加粗、正文不加粗、列对齐与声明一致）。"""
+    from pptx.enum.text import PP_ALIGN
+    headers, cells = [str(h) for h in c.get("headers") or []], c.get("cells")
+    bad = []
+    if len(tb.rows) != (c.get("rows") or 0) + 1 or len(tb.columns) != len(headers):
+        return [f"{loc} size {len(tb.rows)}x{len(tb.columns)} != {(c.get('rows') or 0) + 1}x{len(headers)}"]
+    if cells is None or len(cells) != c.get("rows"):
+        return [f"{loc} manifest carries no per-cell data (cannot verify cells)"]
+    align = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER, "right": PP_ALIGN.RIGHT}
+    want_al = c.get("column_align") or ["left"] * len(headers)
+    for r in range(len(tb.rows)):
+        for k in range(len(tb.columns)):
+            cell, want = tb.cell(r, k), headers[k] if r == 0 else cells[r - 1][k] if k < len(cells[r - 1]) else None
+            if want is None or _norm(cell.text) != _norm(want):
+                bad.append(f"{loc} cell({r},{k}) '{cell.text[:16]}' != '{str(want)[:16]}'")
+            runs = [ru for pa in cell.text_frame.paragraphs for ru in pa.runs]
+            if runs and any(bool(ru.font.bold) != (r == 0) for ru in runs):
+                bad.append(f"{loc} cell({r},{k}) bold != {r == 0}")
+            pa = cell.text_frame.paragraphs[0]
+            if k < len(want_al) and (pa.alignment or PP_ALIGN.LEFT) != align.get(want_al[k], PP_ALIGN.LEFT):
+                bad.append(f"{loc} cell({r},{k}) alignment != {want_al[k]}")
+    return bad
+
+
+def _axis_check(c, ch, loc, bad):
+    """数值轴起点：与契约一致（显式 min 照写；否则非负的柱/面积/折线从 0 起）。"""
+    from model import LIMITS
+    if c.get("kind") in ("pie", "donut"):
+        return
+    try:
+        got = ch.value_axis.minimum_scale
+    except (AttributeError, ValueError):
+        return
+    vals = [float(v) for se in c.get("series") or [] for v in se["values"]]
+    if c.get("axis_min") is not None:
+        if got is None or abs(got - float(c["axis_min"])) > 1e-6: bad.append(f"{loc} axis min {got} != {c['axis_min']}")
+    elif c.get("kind") in LIMITS["chart"]["contract"]["axis_zero_based_kinds"] and vals and min(vals) >= 0:
+        if got is None or abs(got) > 1e-9: bad.append(f"{loc} axis min {got} != 0 (zero-based contract)")
+
+
 def _chart_check(sh, m, bad):
     """逐图核验：类型、类别、系列名与数值、颜色（系列或扇区）、图例、数据标签，全部对照 manifest 里的契约解析结果。"""
     from model import chart_type_name
     c, ch = m["chart"], sh.chart
     loc = f"p{m['page']}/{m['id']}"
+    _axis_check(c, ch, loc, bad)
     spec = {"kind": c["kind"], "stacked": c.get("stacked"), "horizontal": c.get("horizontal")}
     want_type = chart_type_name(spec)
     if ch.chart_type.name != want_type:
@@ -186,8 +228,7 @@ def verify_pptx(path, manifest, pages, res):
                 if c.get("kind") == "table":
                     if not getattr(sh, "has_table", False): type_bad.append(f"{loc} expected native table")
                     else:
-                        tb = sh.table
-                        if len(tb.rows) != (c.get("rows") or 0) + 1 or len(tb.columns) != len(c.get("headers") or []) or [tb.cell(0, k).text for k in range(len(tb.columns))] != list(c.get("headers") or []): table_bad.append(loc)
+                        table_bad.extend(_table_check(sh.table, c, loc))
                 elif not getattr(sh, "has_chart", False): type_bad.append(f"{loc} expected native chart")
                 elif c:
                     try: _chart_check(sh, m, chart_bad)
@@ -202,7 +243,7 @@ def verify_pptx(path, manifest, pages, res):
     line("z-order follows DOM order", order_bad, "ok")
     line("native image crop: visible aspect == box aspect (±2%)", crop_bad, "ok")
     line("charts: type, categories, series data, colours, legend, data labels == contract", chart_bad, f"{kinds['chart']} charts")
-    line("tables: header and row count == DOM", table_bad, f"{kinds['table']} tables")
+    line("tables: headers, rows, every cell text, header bold, column alignment == DOM", table_bad, f"{kinds['table']} tables")
     check(res, "PPTX", "no full-page screenshot posing as slide", "PASS" if not full_page else "BLOCK", ", ".join(full_page) or "no raster/unknown picture ≥ 90% of slide area (declared native full-bleed images are allowed)")
     nd = sum(1 for p in pages if p["notes_declared"])
     line("speaker notes follow what the HTML declares (declared → present; undeclared → absent)", notes_bad, f"{nd}/{len(pages)} slides declare notes" if pages else "no page info in manifest (legacy)")

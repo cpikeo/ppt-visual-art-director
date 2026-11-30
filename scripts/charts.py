@@ -240,11 +240,12 @@ def _style_axes(obj, chart, style, family, kind: str) -> None:
             # 柱/面积的长度即数值：自动轴会在数据挤在高位时把起点抬离 0（PowerPoint 的 5/6 规则），
             # 差异被放大而页面上没有任何说明。要截轴必须显式写 value_axis.min 与 note。
             va.minimum_scale = 0.0
-        elif kind == "bar" and not chart.get("stacked") and chart.get("data_labels") is not False:
+        elif kind in _NF["kinds"]:
             low = chart_min_value(chart)
-            if low is not None and low < 0 and axis_on:
-                # 负柱的直标落在柱端之下，类别标签贴着绘图区底边：自动轴常只留半格，二者相撞。
-                va.minimum_scale = _nice_floor(low * 1.25)
+            if low is not None and low < 0:
+                # 含负值：下界取整齐刻度并多留余量（契约 axis_negative_floor，与 web/chart.js 同源）；
+                # 自动轴会让负柱直标与类别标签相撞，折线触底。
+                va.minimum_scale = _nice_floor(low * _NF["factor"])
         if axis_cfg.get("max") is not None:
             va.maximum_scale = float(axis_cfg["max"])
         if axis_cfg.get("major_unit") is not None:
@@ -295,6 +296,9 @@ def _inset_pie_plot(obj) -> None:
     for tag, val in (("layoutTarget", "inner"), ("xMode", "edge"), ("yMode", "edge"),
                      ("x", "0.24"), ("y", "0.2"), ("w", "0.52"), ("h", "0.66")):
         etree.SubElement(manual, qn("c:" + tag)).set("val", val)
+
+
+_NF = LIMITS["chart"]["contract"]["axis_negative_floor"]
 
 
 def _nice_floor(v: float) -> float:

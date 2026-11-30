@@ -43,7 +43,7 @@
   },
 
   "space": {
-    "_readme": "verify.py 对真实渲染的空间量测（scripts/spatial.py）。dead_zone_share：未声明功能的最大连续空白占页面比例上限；sparse_ink_share：未声明时整页内容占用下限（经验值，仅在本仓库 3 套真实作品上做过校准）；focus_gap_in：negative_space.role=focus 时空白与主角的最大间距；rhythm_run：连续几页同签名算机械重复；temperament 是各空间气质的量测包络，只有写了 composition.temperament 才核对。",
+    "_readme": "verify.py 对真实渲染的空间量测（scripts/spatial.py）。dead_zone_share：未声明功能的最大连续空白占页面比例上限；sparse_ink_share：未声明时整页内容占用下限（经验值：原校准作品不在仓库、不可复现，视为 provisional；仅用于 verify.py 的 SOFT 提示）；focus_gap_in：negative_space.role=focus 时空白与主角的最大间距；rhythm_run：连续几页同签名算机械重复；temperament 是各空间气质的量测包络，只有写了 composition.temperament 才核对。",
     "dead_zone_share": 0.4,
     "sparse_ink_share": 0.12,
     "focus_gap_in": 1.0,
@@ -83,6 +83,7 @@
       "data_labels_default": {"pie": true, "donut": true, "*": false},
       "legend_default": {"pie": false, "donut": false, "*": "multi_series"},
       "axis_zero_based_kinds": ["bar", "area", "line"],
+      "axis_negative_floor": {"kinds": ["bar", "line"], "factor": 1.25},
       "highlight": {"kind": "bar", "single_series_only": true, "dim_color": "chart.deemphasis"},
       "unit": "chart.unit，否则取各系列声明的同一个单位"
     },
@@ -113,7 +114,7 @@
 
   "web_verify": {
     "_readme": "Web 导出核验中 PPTX 真实渲染对照的差异阈值。暂定值：换了渲染环境或样例集须重新实测；PDF 像素模式与展示版 PPTX 不使用阈值（差异像素必须为 0）。",
-    "pptx_render": {"share_gt40_max": 0.24, "ssim_min": 0.79, "calibration": "provisional (暂定): 沿用 v23.0 的数值，其校准材料未保留在仓库；v23.1 构建环境无 LibreOffice，未重新实测"}
+    "pptx_render": {"share_gt40_max": 0.24, "ssim_min": 0.79, "calibration": "provisional (暂定): 阈值沿用 v23.0，原校准材料不在仓库；v23.2 在 dev/fixtures/regression（6 页）+ LibreOffice 7.4.7.2 + Noto Sans CJK SC 上实测：最大 share Δ>40 = 15.7%，最小 SSIM = 0.826（见 CHANGELOG）。仅 1 个样本、1 套渲染环境，不足以重新定阈值；换环境须重测，禁止为过检而放宽"}
   },
   "render_check": {
     "_readme": "渲染核对用的容差与下限：span 归属容差、行归属容差、孤字判定所需的最少字数、旋转生效判定。",

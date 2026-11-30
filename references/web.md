@@ -66,4 +66,4 @@ CJK 字体缺失时 audit 报 `WARN`（PDF/展示版 PPTX 取决于渲染机；�
 
 ## 六、验收口径
 
-检查项只有 PASS｜BLOCK｜UNVERIFIED（没执行、环境缺失或无法判定）。`web_verify.py` 汇总 BLOCK > UNVERIFIED > PASS，退出码 PASS 0、BLOCK 1、输入错 2、UNVERIFIED 4；缺 PPTX 真实渲染时视觉还原恒为 UNVERIFIED，PowerPoint 实机恒为 UNVERIFIED。`release.mjs` 的发行门禁为 PASS｜PASS_WITH_LIMITATIONS｜BLOCKED（规则见 `ops.md`）。交付回复列：做了什么、`audit` 与门禁结果、栅格/降级清单、UNVERIFIED 项。
+状态、退出码与发行门禁只在 `ops.md` 定义（PASS｜BLOCK｜UNVERIFIED；PASS｜PASS_WITH_LIMITATIONS｜BLOCKED）。交付回复列：做了什么、`audit` 与门禁结果、栅格/降级清单、UNVERIFIED 项。

@@ -88,7 +88,7 @@
 - **颜色四种职责，各有唯一来源**（`model.py`“图表视觉契约”，compile / checks / verify / `chart_audit.py` 共读）：语义色 `chart_color_map`；承载面 `chart_surface`（页面底色＋其下整块覆盖该图的色块，深色面板压在浅页上时按面板取色）；结构色 `chart_style(surface)`（轴、网格、图例、图题，取对比更高的一套，中灰底两套都 < 4.5 给 `W-CHART`）；标注色 `chart_label_plan`（位置与墨色一起定，写在**系列**上）。直标位置：簇状柱/条 `outEnd`、堆叠柱与面积 `ctr`（压在系列色块上，深/白墨取高对比，都 < 4.5 改纯黑）、折线与散点 `t`、饼 `outEnd`（带类别名）、环不写（环带内逐扇区取墨）。`dLblPos` 有类型限制（donut、area 不允许写，堆叠柱不允许 `outEnd`；XSD 认不出，PowerPoint 会提示“需要修复”），`chart_audit` 逐处检查；多系列非堆叠面积加直标 → `E-CHART`。单位取图表级 `unit`。系列色对承载面 < 1.5:1 为 `E-CHART`，低于 `chart.min_contrast` 为 `W-CHART`。`highlight_category`（**0 起整数索引**，不是类别名）的图不能开原生图例。
 - **自定义图例用 `legend` 元素，不要手绘色块**：`{"type":"legend","for_chart":"<本页 chart 的 id>","x":…,"y":…,"w":…,"h":…}`，可选 `direction`（`vertical` 缺省／`horizontal`）、`swatch_in`（缺省 0.16）、`show_value`（仅饼/环附读数）、`font_size`、`color`。色块与标签由被引用图表的**同一份映射**生成，编译成可编辑的组合对象；核验器逐块比对色值与标签，错色即 `V-CHART` 阻断。手绘色块会收到 `W-CHART`（疑似手绘图例）。
 - 组合图共用一根数值轴（`combo_line_series` 指定系列改画折线，折线层显式不平滑）。**没有双数值轴**。
-- **轴起点**：柱/条/面积在数据全为非负且未写 `value_axis.min` 时，编译器固定从 0 起（自动轴会无声截轴）；`verify.py` 会拦成品里被改掉起点的图（`V-CHART`）。含负值的非堆叠柱开直标时，下界取整齐刻度并多留 25%，避免负柱直标与类别标签相撞；折线与散点保持自动轴。
+- **轴起点**：柱/条/面积/折线在数据全为非负且未写 `value_axis.min` 时，编译器固定从 0 起（自动轴会无声截轴）；`verify.py` 会拦成品里被改掉起点的图（`V-CHART`）。折线与柱一样：非负数据从 0 起（契约 `axis_zero_based_kinds`），含负值时下界取整齐刻度并多留 25%（契约 `axis_negative_floor`；HTML、PPTX、`web_verify.py` 同口径）；散点保持自动轴。
 - `data_labels` 作用于柱、线、面积、饼、环与组合图的柱层；组合折线直标需 `combo_line_labels: true`。
 - 硬检查：系列名唯一、类别名唯一（它们是颜色映射与 `combo_line_series` 的键）、数值有限（非 NaN / Infinity）；同图单位一致；期间与口径不一致阻断；`axis_labels: false` 须同时 `data_labels: true`；百分比堆叠每列合计 100；截轴（`min > 0`）须在 `value_axis.note` 写明起点，且该起点要落在页面可见的 caption、轴名或图题上（否则 `W-NOTE`）；饼与环既无直标也无图例即阻断。
 - 不支持气泡、雷达、树图、瀑布、桑基、甘特、趋势线、误差线。其余关系用形状与路径手工组合，不与数据绑定。

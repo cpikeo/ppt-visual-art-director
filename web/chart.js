@@ -72,7 +72,7 @@
     const cats = d.categories || [], ser = d.series || [];
     if (!cats.length || !ser.length || ser.some((s) => s.values.length !== cats.length || s.values.some((v) => !Number.isFinite(v)))) return fail(host, 'bad series');
     const W = 640, H = 360, L = c.horizontal ? 110 : 48, B = 40, T = 28, Rr = 16, pw = W - L - Rr, ph = H - T - B, n = cats.length, k = ser.length, u = R.unit, labels = R.data_labels;
-    const all = nums(c), mn = all.length ? Math.min(...all) : 0, lo = R.axis_min != null ? R.axis_min : (mn < 0 ? niceFloor(mn * 1.25) : 0);
+    const all = nums(c), mn = all.length ? Math.min(...all) : 0, lo = R.axis_min != null ? R.axis_min : (mn < 0 && CT.contract.axis_negative_floor.kinds.includes(c.kind) ? niceFloor(mn * CT.contract.axis_negative_floor.factor) : 0);
     const hi = R.axis_max != null ? R.axis_max : (Math.max(...all, 0) * 1.1 || 1), span = hi - lo || 1;
     const base = Math.min(Math.max(0, lo), hi);          // 柱的基线：0（若在轴内）
     const vy = (v) => T + ph - ((v - lo) / span) * ph, vx = (v) => L + ((v - lo) / span) * pw;

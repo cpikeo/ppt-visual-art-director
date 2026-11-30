@@ -23,6 +23,13 @@ window.DK_CONTRACT = {
    "area",
    "line"
   ],
+  "axis_negative_floor": {
+   "kinds": [
+    "bar",
+    "line"
+   ],
+   "factor": 1.25
+  },
   "highlight": {
    "kind": "bar",
    "single_series_only": true,

@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
 description: 做 / 评审演示（汇报、路演、发布、复盘、融资）。先定受众、洞察、叙事与原创视觉概念，以 HTML 为唯一创作源：交付动态网页演示（16:9，含运动语法与演讲者工具、沉浸式全屏），并由同一份 HTML 导出四种交付：Web、像素一致 PDF、展示版 PPTX（整页图像，不可编辑）、原生可编辑 PPTX（元素级分级，不整页截图）。不适用于纯文案、Word 排版，也不提供独立的原生 PPTX 起稿或既有 PPTX 改稿入口。
-version: 23.1.0
+version: 23.2.0
 ---
 
 # PPT 视觉艺术指导
@@ -16,7 +16,7 @@ version: 23.1.0
 | --- | --- | --- |
 | 评审、专项（配色、某页、动效） | 只答被问的 | `review.md`；动效加 `motion.md` |
 | 新建演示（默认） | 判断链 → 写 `deck.html` → `audit` → 看图修正 | `design.md` `web.md` `motion.md`；有图加 `imagery.md`；图表/排版加 `craft.md` |
-| 要 PDF / PPTX / 网页下载 | `release.mjs`（= 两次独立渲染 + pdf + pptx-image + pptx + web_verify + 门禁 + SHA-256） | `web.md` 三～六节 |
+| 要 PDF / PPTX / 网页下载 | `release.mjs`（= 两次独立渲染 + pdf + pptx-image + pptx + 生产站点 Web 审计 + web_verify + 门禁 + SHA-256） | `web.md` 三～六节 |
 
 按需：图表字段、素材、诊断码 `elements.md`；诊断码、退出码、能力边界 `ops.md`。字段以 `scripts/plan.schema.json` 为准，图表缺省值只看 `scripts/limits.json` 的 `chart.contract`。
 
@@ -33,23 +33,18 @@ version: 23.1.0
 
 风格词（高级、极简、科技感）不是方案；概念须能追溯到洞察、换主题就不成立。十一种配方与 `free` 只是起点，关系不在配方里就用 `free`。**交付前四问**（答不出回上一层，不靠加装饰）：第一眼是什么、凭什么？删掉每个图形元素后重心与读序还成立吗？图、背景、字是否同一个“场”（光向、明度结构、边界语言）？概念换主题还成立吗——成立就是风格词，重写。
 
-## 三、命令
+## 三、命令（细节与写出规则见 `web.md` 三）
 
-画布唯一 **16:9 = 1280×720 px = 13.333…×7.5 in（96 px = 1 in）**，字号 pt = px×0.75。`plan.json` 是 HTML 与 PPTX 引擎之间的内部契约，由 `web_export.mjs` 生成，不手写。
+画布唯一 **16:9 = 1280×720 px = 13.333…×7.5 in**，字号 pt = px×0.75。`plan.json` 是 `web_export.mjs` 自动生成的内部契约，不手写；`plan.schema.json` · `limits.json` · `web/contract.js` 同一事实来源（`sync_contract.mjs --check`）。
 
 ```bash
-pip install -r requirements.txt                 # python-pptx 等；渲染核验另见 requirements-render.txt（可选，需 LibreOffice）
-npm ci && npx playwright install chromium       # Node ≥ 20；Playwright 精确锁 1.65.1
-node scripts/web_export.mjs audit deck.html --shots DIR        # 静态审计 + 真实键盘通关 + 375/768/1440
-node scripts/release.mjs deck.html --out dist/NAME             # 一次发行：PDF + 展示版 PPTX + 可编辑 PPTX + 核验 + 门禁 + SHA256SUMS + 静态下载页
-node scripts/web_export.mjs shots|pdf|pptx-image|pptx …        # 单项导出（见 web.md 三）
-python scripts/web_verify.py …                                 # 对照核验（release 已调用）
-node scripts/sync_contract.mjs [--check]                       # limits.json → web/contract.js
+pip install -r requirements.txt && npm ci && npx playwright install chromium   # 渲染核验另见 requirements-render.txt（LibreOffice，可选）
+node scripts/web_export.mjs audit deck.html --shots DIR      # 静态审计 + 键盘通关 + 375/768/1440；0 PASS｜1 BLOCK｜4 UNVERIFIED
+node scripts/release.mjs deck.html --out dist/NAME           # 四种交付 + 生产站点审计 + 核验 + 门禁 + SHA256SUMS + 下载页
 ```
-`plan.json` 是 HTML 与 PPTX 引擎之间自动生成的内部契约（`plan.schema.json` · `limits.json` · `web/contract.js` 为同一事实来源，`npm run check` 自动核对），不手写。
 
-运行时 `web/`（`deck.css` `contract.js` `chart.js` `deck.js`）随 deck 拷贝、不要改；`deck.html` 末尾按 `contract.js → chart.js → deck.js` 顺序加载。动态按 `motion.md`；动画只进 HTML，PDF/PPTX 是终态。成品原生可编辑（占位符标题、真项目符号、原生图表与表格），不整页栅格化，不自动缩字、换色、补数据、联网取图。
+运行时 `web/`（`deck.css` `contract.js` `chart.js` `deck.js`）随 deck 拷贝、不要改，`deck.html` 末尾按 `contract.js → chart.js → deck.js` 加载。动画只进 HTML，PDF/PPTX 是终态。成品原生可编辑（占位符标题、真项目符号、原生图表与表格），不整页栅格化，不自动缩字、换色、补数据、联网取图。图表数值轴：柱/面积/折线非负数据从 0 起，含负值取整齐下界（`limits.json` → `chart.contract`，HTML、PPTX、核验同源）。
 
 ## 四、验收
 
-三层各自成立，不合并成分数：对象核对、渲染核对、人的判断。状态口径唯一：**PASS｜BLOCK｜UNVERIFIED**。UNVERIFIED 永远不是 PASS：`web_verify.py` 汇总 BLOCK > UNVERIFIED > PASS，退出码 0/1/2(输入错)/4；`release.mjs` 的发行门禁为 **PASS｜PASS_WITH_LIMITATIONS｜BLOCKED**——普通 UNVERIFIED 使门禁 BLOCKED，只有明确允许的例外（PowerPoint 实机；显式 `--allow-unverified libreoffice`）得到 PASS_WITH_LIMITATIONS 并逐条披露，PASS 需要 PowerPoint 证据。没做的核验不说成做了。诊断码、退出码与门禁见 `ops.md`；看图顺序、“不能说”清单与交付回复六项见 `review.md`。
+三层各自成立，不合并成分数：对象核对、渲染核对、人的判断。检查项只有 **PASS｜BLOCK｜UNVERIFIED**，UNVERIFIED 永远不是 PASS；发行门禁 **PASS｜PASS_WITH_LIMITATIONS｜BLOCKED**，规则、退出码与允许的例外只在 `ops.md`（PowerPoint 实机恒为披露例外；图片/渐变底对比度须人工看图，显式 `--allow-unverified contrast` 才降为限制）。BLOCKED 不覆盖已有发行目录。没做的核验不说成做了；看图顺序、“不能说”清单与交付回复六项见 `review.md`。
