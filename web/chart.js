@@ -1,7 +1,7 @@
 /* data-chart → HTML 视图。与 PPTX 导出读取同一份 JSON，且缺省值只来自 web/contract.js（由 scripts/limits.json 生成）。
    window.DeckChart.resolve(chart, {meta, mode}) 是 HTML 的唯一“解析”入口：web_export.mjs 把它的结果显式写进 plan，
    PPTX 因此不再自行推导 legend / data_labels / palette / color_map / unit / 轴起点。
-   支持 bar（竖/横、多系列）、line、pie、donut、table；area / scatter 由 deck 自己画（宿主保留 data-chart，导出仍是原生图表）。
+   支持 bar（竖/横、多系列）、line、pie、donut、table；area / scatter 同样由本文件绘制（宿主保留 data-chart，导出仍是原生图表）。
    数值轴：柱/面积/线数据全非负且未写 value_axis.min 时从 0 起（契约 axis_zero_based_kinds），不截轴。须在 deck.js 之前、contract.js 之后加载。 */
 (() => {
   const CT = window.DK_CONTRACT;

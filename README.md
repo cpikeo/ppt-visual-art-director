@@ -27,27 +27,16 @@ node scripts/release.mjs deck.html --out dist/NAME               # 四种交付 
 ## 开发（仅仓库，不进入正式包）
 
 ```bash
-npm ci && pip install -r requirements.txt -r requirements-render.txt && npx playwright install chromium
-npm run check          # 版本 / 清单 SHA-256 / 引用闭包 / 契约同步 / 契约一致性
-npm test               # check + export + interaction + engine + release gate（真实 Chromium，约 2 分钟）
-npm run pack           # 白名单打包 → dist/*.zip → 独立解压核验 → 干净目录 npm ci + audit + 导出
-python3 dev/fixtures/make_assets.py     # 重新生成样本素材（确定性）
-python3 dev/evidence/measure.py > dev/evidence/metrics.json   # 与基线提交对比的实测
+npm ci && pip install -r requirements.txt && npx playwright install chromium
+npm run doctor         # 环境自检（浏览器起不来 = 环境 UNVERIFIED，退出码 4）
+npm run check          # 版本口径 / 契约同步（limits.json ↔ contract.js ↔ model.LIMITS）
+npm test               # check + 文档 lint + 引擎单测 + 导出确定性 + 发行门禁 + 变异测试（真实 Chromium）
+npm run pack           # 确定性 zip + SHA256SUMS + 许可清单 + 干净室核验 → dist/
 ```
-目录：`dev/tests`（回归测试）、`dev/samples/tidal`（8 页中文样本，**全部数字为虚构**）、`dev/fixtures`、`dev/release`（打包）、`dev/evidence`（实测）。`limits.json` 是阈值唯一事实来源，`web/contract.js` 由 `npm run sync:contract` 生成，`npm run check` 检测漂移。
+目录：`dev/tests`（回归与变异测试）、`dev/fixtures`（确定性夹具生成器）、`dev/release`（打包）、`evidence`（基线/升级后对照、变异报告、盲评协议）、`starter`（字阶与排版 tokens）。
 
 ## 验证边界
 
 像素一致只对应同一渲染环境（Chromium、视口、DPR、字体、图片、动画终态）。可编辑 PPTX 与 HTML 的换行、字重、行高可能有差异，不承诺跨渲染器一致。Microsoft PowerPoint 实机、Safari、Firefox 未验证（UNVERIFIED）。机器只验证可计算的规则；原创性、叙事、审美需要人看图签收。
 
-
-## v25 速览
-
-```bash
-npm ci && pip install -r requirements.txt && npx playwright install chromium
-npm run doctor     # 环境自检（浏览器起不来 = 环境 UNVERIFIED，退出码 4）
-npm test           # check（版本/契约一致）+ 文档 lint + 引擎单测 + 导出与发行门禁测试
-node scripts/release.mjs deck.html --out dist/NAME [--design-signoff FILE] [--draft]
-npm run pack       # 确定性 zip + SHA-256 + 干净室核验
-```
-默认 production：设计意图未声明 → `BLOCKED (E-PENDING)`。design 步骤产出 `reports/design-report.json`、`contact-sheet.png`、`grayscale-sheet.png`。PyMuPDF（AGPL）可选。迁移与未完成项见 `CHANGELOG.md`。
+production 默认：设计判断“形”不成立 → `BLOCKED (E-PENDING)`；design 步骤产出 `reports/design-report.json`（含原创性：版面聚类、近重复页、母题位置）、`contact-sheet.png`、`grayscale-sheet.png`。PyMuPDF（AGPL）可选。迁移说明见 CHANGELOG。

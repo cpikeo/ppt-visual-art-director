@@ -1,0 +1,52 @@
+{
+  "note": "运行依赖清单（未随包分发这些依赖，也未分发任何字体）；以各自上游许可为准",
+  "dependencies": [
+    {
+      "name": "playwright",
+      "version": "1.65.1",
+      "license": "Apache-2.0",
+      "role": "Chromium 驱动（浏览器二进制另行下载，含各自第三方许可）"
+    },
+    {
+      "name": "python-pptx",
+      "license": "MIT"
+    },
+    {
+      "name": "jsonschema",
+      "license": "MIT"
+    },
+    {
+      "name": "Pillow",
+      "license": "HPND"
+    },
+    {
+      "name": "lxml",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "name": "pypdf",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "name": "pypdfium2",
+      "license": "Apache-2.0 OR BSD-3-Clause"
+    },
+    {
+      "name": "numpy",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "name": "PyMuPDF",
+      "license": "AGPL-3.0 OR commercial",
+      "role": "可选，默认不安装"
+    }
+  ],
+  "fonts": [
+    {
+      "name": "Noto Sans CJK SC",
+      "license": "OFL-1.1",
+      "bundled": false,
+      "note": "用户本机或自行子集化；字体子集化脚本尚未实现（见 CHANGELOG 未完成）"
+    }
+  ]
+}

@@ -56,6 +56,63 @@ def _sheet(pngs: List[Path], out: Path, gray: bool, cols: int = 3, tw: int = 384
     sheet.save(out, "PNG")
 
 
+
+def _grid_bits(png: Path, cols: int = 32, rows: int = 18, thr: int = 24) -> List[int]:
+    """页面的粗粒度“墨迹分布”：下采样到 cols×rows，偏离底色的格记 1。只用来比版面，不读内容。"""
+    from PIL import Image
+    with Image.open(png) as im:
+        g = im.convert("L").resize((cols, rows), Image.BOX)
+    px = list(g.tobytes())
+    bg = max(set(px), key=px.count)
+    return [1 if abs(v - bg) > thr else 0 for v in px]
+
+
+def originality(rows: List[Dict[str, Any]], pngs: List[Path], views: List[Dict[str, Any]], cfg: Dict[str, Any], add) -> Dict[str, Any]:
+    """原创性防线（只量事实）：整稿版面签名聚类、近重复页、跨页重复元素的位置一致性。阈值为 provisional → 只出 SOFT。"""
+    import math
+    ids = [r["id"] for r in rows]
+    bits = [_grid_bits(p) for p in pngs]
+    dist = lambda a, b: sum(x != y for x, y in zip(a, b)) / float(len(a))
+    n, near, link = len(ids), [], {}
+    for i in range(n):
+        for j in range(i + 1, n):
+            d = dist(bits[i], bits[j])
+            if d <= cfg["near_duplicate"]:
+                near.append({"a": ids[i], "b": ids[j], "distance": round(d, 3)})
+                add("SOFT", "V-ORIG", f"{ids[i]}~{ids[j]}", f"近重复页：墨迹分布差异 {d:.1%} ≤ {cfg['near_duplicate']:.0%}。同构是有意的节奏就在 rationale 里说明，否则合并或重构")
+            if d <= cfg["cluster"]:
+                link.setdefault(i, set()).add(j); link.setdefault(j, set()).add(i)
+    seen, clusters = set(), []
+    for i in range(n):
+        if i in seen: continue
+        stack, comp = [i], []
+        while stack:
+            k = stack.pop()
+            if k in seen: continue
+            seen.add(k); comp.append(k); stack.extend(link.get(k, ()))
+        clusters.append(sorted(ids[k] for k in comp))
+    biggest = max((len(c) for c in clusters), default=0)
+    if n >= 4 and biggest / n > cfg["cluster_share_max"]:
+        add("SOFT", "V-ORIG", "整稿", f"版面签名聚类：最大一簇占 {biggest}/{n} 页（> {cfg['cluster_share_max']:.0%}）：整稿像同一个模板填空")
+    # 跨页重复元素：同类型、同尺寸（±0.1in）视为同一母题实例；位置应当“完全一致”或“明显不同”，差一点点是漂移
+    groups: Dict[Any, List[Any]] = {}
+    for pid, v in zip(ids, views):
+        for it in v["items"]:
+            el = it["el"]; box = v["boxes"].get(el.get("id"))
+            if box and el.get("type") in ("shape", "divider"):
+                groups.setdefault((el.get("type"), round(box[2], 1), round(box[3], 1)), []).append((pid, box))
+    motifs = []
+    for key, mem in groups.items():
+        if len({m[0] for m in mem}) < 2: continue
+        off = max(math.hypot(a[1][0] - b[1][0], a[1][1] - b[1][1]) for a in mem for b in mem)
+        status = "CONSISTENT" if off <= cfg["motif_exact_in"] else "DRIFT" if off <= cfg["motif_drift_in"] else "VARIES"
+        motifs.append({"type": key[0], "size_in": [key[1], key[2]], "pages": sorted({m[0] for m in mem}), "max_offset_in": round(off, 3), "status": status})
+        if status == "DRIFT":
+            add("SOFT", "V-MOTIF", "/".join(sorted({m[0] for m in mem})), f"重复元素 {key[0]} {key[1]}×{key[2]} in 跨页位置差 {off:.2f} in：像同一母题但没对齐（≤ {cfg['motif_exact_in']} in 才算同位）")
+    return {"signature_grid": "32x18", "clusters": clusters, "near_duplicates": near, "motif_consistency": motifs,
+            "blind_review": {"protocol": "evidence/blind-review.md", "status": "NOT_RUN_BY_MACHINE", "note": "“换主题测试”只能由人盲评；机器不给原创性评分"}}
+
+
 def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
     from PIL import Image
     pages = plan.get("pages") or []
@@ -113,6 +170,7 @@ def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
     rep = checks.design_signals(plan, views)   # 整稿模式信号（连续同构、素材复用、待主张页…），复用既有口径
     for it in rep.items:
         add(it.level, it.code, it.where, it.message)
+    orig = originality(rows, pngs, views, M.LIMITS["originality"], add)
     out.mkdir(parents=True, exist_ok=True)
     _sheet(pngs, out / "contact-sheet.png", False)
     _sheet(pngs, out / "grayscale-sheet.png", True)
@@ -134,7 +192,7 @@ def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
             why.append("转折页：叙事是否在这里真的转向，由人判断")
         if why:
             review.append({"page": r["page"], "id": r["id"], "why": why, "numbers": r["metrics"]})
-    return {"version": 1, "deck_id": plan.get("deck_id"), "scope": SCOPE, "pages": rows, "findings": findings, "review_list": review,
+    return {"version": 1, "deck_id": plan.get("deck_id"), "scope": SCOPE, "pages": rows, "originality": orig, "findings": findings, "review_list": review,
             "artifacts": {"contact_sheet": "contact-sheet.png", "grayscale_sheet": "grayscale-sheet.png"},
             "status": "REVIEW" if review or findings else "NO_FINDINGS", "note": "REVIEW = 有页面待人看；本报告不是通过 / 不通过，也不评价好看与否"}
 

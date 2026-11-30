@@ -53,7 +53,7 @@ html.dk-fs.dk-idle,html.dk-fs.dk-idle *{cursor:none!important}
 @media (max-width:1000px){.dk-bar{padding:6px 8px;gap:4px}.dk-dots{display:none}.dk-count{flex:1;text-align:left}}
 @media (prefers-reduced-motion:reduce){.dk-progress,.dk-progress i,.dk-bar,.dk-toast,.dk-dots button::before,.dk-bar button{transition:none!important}}
 @media (max-height:480px) and (orientation:landscape){.dk-bar{padding-top:4px;padding-bottom:calc(4px + env(safe-area-inset-bottom,0px))}.dk-bar button{height:28px}.dk-panel{bottom:14px}.dk-help,.dk-dl{bottom:48px}}
-/* export / print: every slide is a vector page at its final state */
+/* export / print: every slide at its final state (PDF pages are lossless PNG raster, not vector) */
 html.dk-export,html.dk-export body{overflow:visible;height:auto}
 html.dk-export .dk-bar,html.dk-export .dk-progress,html.dk-export .dk-panel,html.dk-export .dk-help,html.dk-export .dk-overview,html.dk-export .dk-dl,html.dk-export .dk-toast{display:none!important}
 @page{size:1280px 720px;margin:0}

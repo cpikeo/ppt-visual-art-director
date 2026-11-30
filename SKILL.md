@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
-description: 做 / 评审演示（汇报、路演、发布、复盘、融资）。先定受众、洞察、叙事与原创视觉概念，以 HTML 为唯一创作源，交付动态网页演示（16:9，运动语法、演讲者工具、沉浸全屏），并由同一份 HTML 导出 Web、像素一致 PDF、展示版 PPTX（整页图像，不可编辑）、原生可编辑 PPTX（元素级分级，不整页截图）。不适用于纯文案、Word 排版；不提供独立的原生 PPTX 起稿，也不改既有 PPTX（要改稿：先把内容重建为 HTML）。
-version: 25.0.0
+description: 做/评审演示（汇报、路演、发布、融资）：先定受众、洞察、叙事与视觉概念，以 HTML 为唯一源，导出 Web、位图 PDF、展示版与可编辑 PPTX。不做纯文案、Word，也不改既有 PPTX。
+version: 25.1.0
 ---
 
 # PPT 视觉艺术指导
@@ -48,5 +48,7 @@ node scripts/release.mjs deck.html --out dist/NAME        # 四种交付 + 生�
 图表数值轴：非负数据从 0 起，含负值取整齐下界（`chart.contract`，HTML、PPTX、核验同源）。
 
 ## 四、验收
+
+规则标注：**[机]** 脚本检查｜**[人]** 人签收｜**[注]** 仅提示。下表的设计判断字段由 `scripts/judgment.py` 只查“形”[机]，质量由人签收[人]；全量标注见 CHANGELOG 的“未完成”。
 
 对象核对、渲染核对、人的判断，三层不合并成分数。检查项只有 **PASS｜BLOCK｜UNVERIFIED**，UNVERIFIED 永远不是 PASS；发行门禁 **PASS｜PASS_WITH_LIMITATIONS｜BLOCKED**，规则只在 `ops.md`。没做的核验不说成做了；看图顺序、“不能说”清单、交付回复见 `review.md`。

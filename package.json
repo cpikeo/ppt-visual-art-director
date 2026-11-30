@@ -1,6 +1,6 @@
 {
   "name": "ppt-visual-art-director",
-  "version": "25.0.0",
+  "version": "25.1.0",
   "private": true,
   "type": "module",
   "description": "PPT Visual Art Director: one HTML source → Web deck, pixel-identical PDF, image-only PPTX, editable PPTX (Python engine in scripts/ is an internal exporter).",
@@ -16,12 +16,12 @@
     "test:export": "node dev/tests/export_p0.mjs",
     "test:engine": "python3 -m unittest discover -s dev/tests -p \"test_*.py\" -v",
     "test:release": "node dev/tests/release_gate.mjs",
-    "test": "npm run check && npm run test:doclint && npm run test:engine && npm run test:export && npm run test:release",
+    "test": "npm run check && npm run test:doclint && npm run test:engine && npm run test:export && npm run test:release && npm run test:mutation",
     "pack": "python3 dev/release/pack_skill.py",
     "doctor": "node scripts/doctor.mjs",
-    "init": "node scripts/init.mjs",
     "test:fixtures": "node dev/fixtures/make.mjs",
-    "test:doclint": "node dev/tests/doc_lint.mjs"
+    "test:doclint": "node dev/tests/doc_lint.mjs",
+    "test:mutation": "node dev/tests/mutation.mjs"
   },
   "dependencies": {
     "playwright": "1.65.1"

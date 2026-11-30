@@ -1,3 +1,5 @@
+> 何时读：用到图片、背景、材质；何时不读：任务与此无关时跳过。
+
 # 图片与视觉资产的艺术指导
 
 一张对的图抵十段文字，一张错的图让整稿掉价。本文只讲判断与口径；字段见 `plan.schema.json` 与 `elements.md`，整稿光色世界见 `design.md` 二、`craft.md` 色彩。
@@ -31,7 +33,7 @@
 
 **融合三层，按顺序解决，不倒过来**：①结构融合（尺度、位置、裁切、透视、边界、遮挡）→ ②视觉融合（明度、冷暖、色度、清晰度、边缘）→ ③氛围融合（背景、材质、光向、景深）。结构没成立之前，滤镜、`duotone`、蒙版都只是掩盖。
 
-**`W-FUSION` 的口径**（v20.6）：承载层（`image_role: background`）的职责就是做暗场/亮场、把前景托出来，它与主体的明度 L*、色度 C* 差是设计，不参与；明度与色度只在非承载层之间比，冷暖 b* 全员参与。均值指纹会低估暗场的色度（暗处 b* 天然小），所以“暗场 + 一束暖光”对暖主体仍可能报 b*；这是已知局限，有意为之就写 `composition.exception`。
+**`W-FUSION` 的口径**：承载层（`image_role: background`）的职责就是做暗场/亮场、把前景托出来，它与主体的明度 L*、色度 C* 差是设计，不参与；明度与色度只在非承载层之间比，冷暖 b* 全员参与。均值指纹会低估暗场的色度（暗处 b* 天然小），所以“暗场 + 一束暖光”对暖主体仍可能报 b*；这是已知局限，有意为之就写 `composition.exception`。
 
 ## 二、六种语言
 
@@ -94,5 +96,5 @@
 - `mask`（图片元素）：预设名 `oval` `round_rect` `diamond` `triangle` `parallelogram` `trapezoid` `hexagon` `snip_corner` `arch`，或顶点数组 `[[x,y],…]`（0–1，相对图片框，≥3 点）。写成原生几何，PowerPoint 里仍可「编辑顶点」「更改图片」。**蒙版不进文字落点量测**（`W-CONTRAST` 仍按整个图片框计算，被切掉的角以真实渲染为准）。
 - `soft_edge_pt`：原生柔化边缘半径（pt，0–60）。用于让两张同场景的图连成一个场；柔边落在深色底上会发暗发脏，渲染后必须看。
 - 图压图：下层图声明 `overlap_allowed: true`，且该页 `composition.strategy` 是 `layered` `interlock` `diagonal` `bleed` 之一（`hero` `background` `texture` 本就可以）；文字压在这类图上仍是 `E-OVERLAP`。
-- `W-FUSION`：同页 ≥2 张图（不含 `icon` `texture`、面积 ≥0.8 in²），量最终裁切（含 `duotone`）的 L*、b*、C* 页内最大差，超 `limits.json` `image.fusion` 即报；`composition.exception` 写了理由则降为 `I-FUSION`。出现时先换图或改裁切，再考虑 `duotone`，最后才是声明破格。
+- `W-FUSION`：口径见上文「`W-FUSION` 的口径」；`composition.exception` 写了理由则降为 `I-FUSION`。出现时先换图或改裁切，再考虑 `duotone`。[机]
 

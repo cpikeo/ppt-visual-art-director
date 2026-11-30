@@ -536,7 +536,7 @@ try {
     for (let i = 0; i < count; i++) {
       await page.evaluate((k) => window.Deck.show(k), i);
       const s = await page.evaluate(([idx, MINPX]) => {
-        const S = document.querySelectorAll('.dk-stage > .slide')[idx], SR = S.getBoundingClientRect(), out = { overflow: [], small: [], broken: [], chartErr: [], contrast: [], contrastUnknown: [], fonts: [], motion: { n: 0, steps: 0, ends: 0, bad: [] }, textLen: 0 };
+        const S = document.querySelectorAll('.dk-stage > .slide')[idx], SR = S.getBoundingClientRect(), out = { overflow: [], small: [], broken: [], chartErr: [], contrast: [], contrastUnknown: [], unkRects: [], fonts: [], motion: { n: 0, steps: 0, ends: 0, bad: [] }, textLen: 0 };
         const rgba = (c) => { const m = /rgba?\(([^)]+)\)/.exec(c); if (!m) return null; const p = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); return { r: p[0], g: p[1], b: p[2], a: p[3] ?? 1 }; };
         const lum = (c) => { const f = v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }; return .2126 * f(c.r) + .7152 * f(c.g) + .0722 * f(c.b); };
         const avail = (name) => { const t = 'mmmmwwwiii测试あ한', c = document.createElement('canvas').getContext('2d'); const w = (f) => { c.font = `40px ${f}`; return c.measureText(t).width; }; return w(`"${name}", monospace`) !== w('monospace') || w(`"${name}", serif`) !== w('serif'); };
@@ -561,7 +561,7 @@ try {
             // 文字下方（同页、非祖先）若压着图片/画布/SVG/视频/渐变层，静态无法算出对比度：记 UNVERIFIED，不当作通过
             if (!unknown && r.width && r.height) { const px = r.left + r.width / 2, py = r.top + r.height / 2; if (px < 0 || py < 0 || px > innerWidth || py > innerHeight) unknown = true; else if (document.elementsFromPoint(px, py).some(u => u !== el && !el.contains(u) && !u.contains(el) && S.contains(u) && (/^(IMG|CANVAS|VIDEO|svg)$/i.test(u.tagName) || getComputedStyle(u).backgroundImage !== 'none'))) unknown = true; }
             if (!bg && !unknown) unknown = true;
-            if (unknown) out.contrastUnknown.push(id);
+            if (unknown) { out.contrastUnknown.push(id); out.unkRects.push({ id, x: r.left, y: r.top, w: r.width, h: r.height, fg: rgba(cs.color), fs, bold: +cs.fontWeight >= 700 }); }
             const fg = rgba(cs.color);
             if (bg && fg && !unknown) { const a = lum(fg) + .05, b = lum(bg) + .05, ratio = Math.max(a, b) / Math.min(a, b), large = fs >= 24 || (fs >= 18.66 && +cs.fontWeight >= 700); if (ratio < (large ? 3 : 4.5) * (fg.a < 1 ? 1 : 1)) out.contrast.push(`${id} ${ratio.toFixed(2)}:1 (${fs}px)`); }
           }
@@ -578,6 +578,28 @@ try {
         return out;
       }, [i, MIN_PX]);
       await shot(page, `slide-${String(i + 1).padStart(2, '0')}.png`);
+      // B3：静态无法判定的文字底（图片/渐变/多层），用“隐藏文字后的真实像素”实测：文字框内逐像素对比度，取最不利 5%（p5）与中位数
+      s.contrastPx = []; s.contrastResidual = [];
+      if (s.unkRects.length) {
+        const st = await page.addStyleTag({ content: '.dk-stage .slide *{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;caret-color:transparent!important}' });
+        const buf = await page.screenshot(); await st.evaluate((n) => n.remove());
+        const res = await page.evaluate(async ([b64, rects, LIMIT]) => {
+          const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+          const cv = document.createElement('canvas'); cv.width = img.width; cv.height = img.height; const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(img, 0, 0);
+          const k = img.width / innerWidth, lin = (v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; };
+          const L = (r, g, b) => .2126 * lin(r) + .7152 * lin(g) + .0722 * lin(b);
+          return rects.map((q) => {
+            const x0 = Math.max(0, Math.floor(q.x * k)), y0 = Math.max(0, Math.floor(q.y * k)), x1 = Math.min(img.width, Math.ceil((q.x + q.w) * k)), y1 = Math.min(img.height, Math.ceil((q.y + q.h) * k));
+            if (!q.fg || q.fg.a < .5 || x1 - x0 < 2 || y1 - y0 < 2 || q.x < 0 || q.y < 0) return { id: q.id, unmeasurable: true };
+            const d = cx.getImageData(x0, y0, x1 - x0, y1 - y0).data, lf = L(q.fg.r, q.fg.g, q.fg.b), ratios = [];
+            for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 250) continue; const lb = L(d[i], d[i + 1], d[i + 2]), a = Math.max(lf, lb) + .05, b = Math.min(lf, lb) + .05; ratios.push(a / b); }
+            if (ratios.length < 16) return { id: q.id, unmeasurable: true };
+            ratios.sort((m, n) => m - n); const p5 = ratios[Math.floor(ratios.length * .05)], med = ratios[Math.floor(ratios.length * .5)];
+            return { id: q.id, p5: +p5.toFixed(2), med: +med.toFixed(2), need: (q.fs >= 24 || (q.fs >= 18.66 && q.bold)) ? 3 : 4.5, px: ratios.length };
+          });
+        }, [buf.toString('base64'), s.unkRects, null]);
+        for (const r of res) { if (r.unmeasurable) s.contrastResidual.push(r.id); else s.contrastPx.push(r); }
+      }
       R.slides.push({ page: i + 1, ...s });
     }
     const all = (k) => R.slides.flatMap(s => s[k].map(x => `p${s.page} ${x}`));
@@ -587,8 +609,13 @@ try {
     add('设计', `min text size ≥ ${MIN_PX}px (limits.json min_pt.text ${LIM.type.min_pt.text}pt) / image resolution`, all('small').length ? 'WARN' : 'PASS', all('small').slice(0, 6).join('; ') || 'none');
     add('设计', 'charts drawn (HTML ↔ PPTX parity)', all('chartErr').length ? 'BLOCK' : 'PASS', all('chartErr').join('; ') || 'none');
     add('设计', 'broken images', all('broken').length ? 'BLOCK' : 'PASS', all('broken').join('; ') || 'none');
-    add('设计', 'text contrast on flat backgrounds (WCAG AA; image/gradient bg = UNVERIFIED)', all('contrast').length ? 'BLOCK' : all('contrastUnknown').length ? 'UNVERIFIED' : 'PASS',
-      all('contrast').slice(0, 6).join('; ') || (all('contrastUnknown').length ? `${all('contrastUnknown').length} text runs over image/gradient/unknown background cannot be computed statically — needs human review: ${all('contrastUnknown').slice(0, 4).join('; ')}` : 'none'));
+    { const px = R.slides.flatMap((s) => s.contrastPx.map((r) => ({ ...r, id: `p${s.page} ${r.id}` })));
+      const blk = px.filter((r) => r.med < r.need), wrn = px.filter((r) => r.med >= r.need && r.p5 < r.need);
+      const resid = R.slides.flatMap((s) => s.contrastResidual.map((x) => `p${s.page} ${x}`));
+      const fmt = (r) => `${r.id} p5 ${r.p5}:1 / median ${r.med}:1 (need ${r.need})`;
+      add('设计', 'text contrast: flat bg computed statically; image/gradient bg measured on rendered pixels (worst 5%)',
+        all('contrast').length || blk.length ? 'BLOCK' : wrn.length ? 'WARN' : resid.length ? 'UNVERIFIED' : 'PASS',
+        [...all('contrast'), ...blk.map(fmt), ...wrn.map(fmt)].slice(0, 6).join('; ') || (resid.length ? `${resid.length} text runs not measurable (transparent/clipped/off-stage) — needs human review: ${resid.slice(0, 4).join('; ')}` : `${px.length} runs measured on pixels, all ≥ AA at worst-5%`)); }
     const fonts = [...new Set(R.slides.flatMap(s => s.fonts))];
     add('PDF/PPTX', 'declared fonts installed on this machine', fonts.length ? 'WARN' : 'PASS', fonts.length ? `missing: ${fonts.join(', ')} → substituted in PDF; PPTX depends on the target machine` : 'all resolved');
     add('设计', 'every slide has a title (h1/h2) for outline + a11y', R.slides.every(s => s.hasTitle) ? 'PASS' : 'BLOCK', R.slides.filter(s => !s.hasTitle).map(s => 'p' + s.page).join(',') || 'ok');
@@ -598,6 +625,52 @@ try {
     add('动态', 'entrance choreography ≤ 3.2 s per slide (audience must not wait)', slow.length ? 'WARN' : 'PASS', slow.join('; ') || `max ${Math.max(...R.slides.map(s => s.motion.ends)).toFixed(2)}s`);
     add('动态', 'every slide declares role + notes (narrative intent / presenter)', R.slides.every(s => s.role && s.hasNotes) ? 'PASS' : 'WARN', R.slides.filter(s => !s.role || !s.hasNotes).map(s => 'p' + s.page).join(',') || 'ok');
     await page.context().close();
+    // 1b 动态审计（B4）：用 WAAPI 读真实时序，不再用 data-at 缺省值估算（运行时自动编排是 0.25 + i×0.09 s，含 data-stagger）
+    {
+      const MO = LIM.motion, { page: pm } = await open(browser, { q: '', dpr: 1 });
+      const rows = [];
+      for (let i = 0; i < count; i++) {
+        await pm.evaluate((k) => window.Deck.go(k, { instant: true, force: true }), i); await pm.waitForTimeout(60);
+        rows.push(await pm.evaluate(([k, WL]) => {
+          const S = document.querySelectorAll('.dk-stage > .slide')[k], skip = ['offset', 'easing', 'composite', 'computedOffset'];
+          const an = S.getAnimations({ subtree: true }).filter((a) => a.effect && a.effect.target && a.effect.getComputedTiming().iterations !== Infinity && a.effect.target.dataset.m !== 'drift');
+          const ev = [], bad = [], ends = [];
+          for (const a of an) {
+            const t = a.effect.getTiming(), st = +t.delay || 0, en = st + (+t.duration || 0), tg = a.effect.target;
+            const props = [...new Set(a.effect.getKeyframes().flatMap((f) => Object.keys(f)).filter((q) => !skip.includes(q)))];
+            ends.push(en); ev.push([st, 1], [en, -1]);
+            for (const q of props) if (!WL.includes(q)) bad.push(`${tg.tagName.toLowerCase()}${tg.id ? '#' + tg.id : tg.className && typeof tg.className === 'string' ? '.' + tg.className.split(' ')[0] : ''}:${q}`);
+          }
+          ev.sort((x, y) => x[0] - y[0] || x[1] - y[1]); let cur = 0, peak = 0; for (const [, d] of ev) { cur += d; peak = Math.max(peak, cur); }
+          const steps = new Set([...S.querySelectorAll('[data-step]')].map((e) => e.dataset.step)).size;
+          const objs = {}; S.querySelectorAll('[data-m]').forEach((e) => { const c = typeof e.className === 'string' ? e.className.split(' ')[0] : ''; if (c) objs[`${e.tagName.toLowerCase()}.${c}`] = e.dataset.m; });
+          return { n: an.length, peak, endMs: ends.length ? Math.max(...ends) : 0, bad: [...new Set(bad)], steps, objs, role: S.dataset.role || null, transition: S.dataset.transition || document.documentElement.dataset.transition || null };
+        }, [i, MO.property_whitelist]));
+      }
+      // 作者 CSS：@keyframes 与 transition 里的非白名单属性（运行时会取消 slide 内的 CSS 动画，但声明本身就是违规意图，须在源头清掉）
+      const cssBad = await pm.evaluate((WL) => {
+        const ok = new Set(WL.map((w) => w.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase()))), bad = new Set();
+        for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules; } catch (_) { continue; } if (/deck\.css/.test(sh.href || '')) continue;
+          const walk = (rs) => { for (const r of rs) { if (r.type === CSSRule.KEYFRAMES_RULE) for (const kf of r.cssRules) for (let i = 0; i < kf.style.length; i++) { const q = kf.style[i]; if (!ok.has(q) && !/^(animation-|--)/.test(q)) bad.add(`@keyframes ${r.name}:${q}`); } else if (r.cssRules) walk(r.cssRules); } }; walk(rules); }
+        document.querySelectorAll('.dk-stage .slide, .dk-stage .slide *').forEach((e) => { const c = getComputedStyle(e); const d = c.transitionDuration.split(',').some((x) => parseFloat(x) > 0); if (d) c.transitionProperty.split(',').map((x) => x.trim()).forEach((q) => { if (q !== 'all' && !ok.has(q)) bad.add(`transition ${e.tagName.toLowerCase()}${e.className && typeof e.className === 'string' ? '.' + e.className.split(' ')[0] : ''}:${q}`); else if (q === 'all') bad.add(`transition: all on ${e.tagName.toLowerCase()}`); }); });
+        return [...bad];
+      }, MO.property_whitelist);
+      await pm.context().close();
+      const conc = rows.map((r, i) => [i + 1, r.peak]).filter(([, v]) => v > MO.max_concurrent);
+      const stp = rows.map((r, i) => [i + 1, r.steps]).filter(([, v]) => v > MO.max_steps);
+      const bp = [...rows.flatMap((r, i) => r.bad.map((x) => `p${i + 1} ${x}`)), ...cssBad];
+      const slowM = rows.map((r, i) => [i + 1, r.endMs / 1000]).filter(([, v]) => v > MO.max_entrance_s);
+      const seen = {}, conflicts = []; rows.forEach((r, i) => { for (const [k, m] of Object.entries(r.objs)) { if (seen[k] && seen[k].m !== m) conflicts.push(`${k}: p${seen[k].p} ${seen[k].m} ≠ p${i + 1} ${m}`); else if (!seen[k]) seen[k] = { m, p: i + 1 }; } });
+      const wrongT = rows.map((r, i) => [i + 1, r]).filter(([, r]) => r.transition && MO.role_transition[r.role] && !MO.role_transition[r.role].includes(r.transition)).map(([p, r]) => `p${p} role=${r.role} transition=${r.transition} (expect ${MO.role_transition[r.role].join('|')})`);
+      add('动态', `concurrent animations per slide ≤ ${MO.max_concurrent} (WAAPI getAnimations, measured)`, conc.length ? 'BLOCK' : 'PASS', conc.map(([p, v]) => `p${p} ${v}`).join('; ') || `max ${Math.max(0, ...rows.map((r) => r.peak))}`);
+      add('动态', `build steps per slide ≤ ${MO.max_steps}`, stp.length ? 'BLOCK' : 'PASS', stp.map(([p, v]) => `p${p} ${v} steps`).join('; ') || `max ${Math.max(0, ...rows.map((r) => r.steps))}`);
+      add('动态', `animated properties ⊆ {${MO.property_whitelist.join(', ')}} (property whitelist, no layout)`, bp.length ? 'BLOCK' : 'PASS', bp.slice(0, 6).join('; ') || 'ok');
+      add('动态', `entrance end time ≤ ${MO.max_entrance_s} s (measured endTime incl. runtime stagger)`, slowM.length ? 'WARN' : 'PASS', slowM.map(([p, v]) => `p${p} ${v.toFixed(2)}s`).join('; ') || `max ${Math.max(0, ...rows.map((r) => r.endMs / 1000)).toFixed(2)}s`);
+      add('动态', 'same object → same motion across slides', conflicts.length ? 'WARN' : 'PASS', conflicts.slice(0, 4).join('; ') || 'consistent');
+      add('动态', 'transition kind matches slide role (motion.md)', wrongT.length ? 'WARN' : 'PASS', wrongT.slice(0, 4).join('; ') || 'ok / undeclared');
+      R.motion = { limits: MO, slides: rows.map((r, i) => ({ page: i + 1, animations: r.n, peak_concurrent: r.peak, end_ms: Math.round(r.endMs), steps: r.steps, bad_properties: r.bad, role: r.role, transition: r.transition })) };
+      writeAtomic(path.join(shotsDir, 'motion-report.json'), J(R.motion));
+    }
     // 2 real playthrough (motion ON): keyboard through every slide and build step, then back, overview, presenter, hash recovery
     {
       const { page: p2, logs: l2 } = await open(browser, { q: '', dpr: 1 });

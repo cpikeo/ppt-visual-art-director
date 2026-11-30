@@ -1,3 +1,5 @@
+> 何时读：查字段、素材、元素属性；何时不读：任务与此无关时跳过。
+
 # 元素、文本、素材与图表字段语义
 
 手写或改 plan 元素（`free` 页、图表、素材登记、页码）时读本文；设计意图字段见 `plan.schema.json`。字段以 `plan.schema.json` 为准；图表缺省值见 `limits.json` 的 `chart.contract`。

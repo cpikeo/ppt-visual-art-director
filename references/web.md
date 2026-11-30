@@ -1,3 +1,5 @@
+> 何时读：写 deck.html、跑导出与发行；何时不读：任务与此无关时跳过。
+
 # Web Presentation：工程契约与跨格式发行
 
 新建整稿的默认交付是一个 `deck.html`（+ `assets/`）。**HTML 是唯一创作源**；Python 引擎（`plan.json → .pptx`）只作为导出引擎，不提供独立的原生起稿/改稿入口。四种交付：Web 演示、PDF（像素）、展示版 PPTX（整页图像，不可编辑）、可编辑 PPTX（原生对象）。

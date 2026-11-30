@@ -1,6 +1,5 @@
 {
   "_readme": "技术阈值与运行时默认值的唯一来源。设计判断不在这里：这里只有脚本必须一致执行的数值。改这里之前先确认它在 compile.py 或 verify.py 里真的被读取。",
-
   "canvas": {
     "_readme": "唯一画布契约：16:9，设计坐标 1280×720 px，96 px = 1 in（plan 坐标单位仍是英寸）。EMU 取 PowerPoint 标准宽屏的精确值 12192000×6858000（13.333… × 7.5 in）；不得再用 Inches(13.333) 四舍五入（差 305 EMU，会使页面比例偏离 16:9）。其他比例不支持。",
     "width_px": 1280,
@@ -10,27 +9,83 @@
     "height_emu": 6858000,
     "bound_tolerance_in": 0.02
   },
-
   "type": {
-    "min_pt": {"title": 24, "number": 24, "body": 14, "text": 14, "caption": 12, "footer": 12},
-    "default_pt": {"title": 40, "number": 72, "body": 20, "text": 20, "caption": 13, "footer": 13},
-    "line_spacing": {"title": 1.12, "number": 1.12, "body": 1.32, "text": 1.32, "caption": 1.25, "footer": 1.25},
-    "bold": {"title": true, "number": true, "caption": false},
-    "inset_in": {"x": 0.05, "y": 0.03},
-    "line_pitch_em": {"_readme": "单倍行距下的行高（em），取决于字体自带的 ascent+descent+lineGap：Noto/思源 CJK 约 1.45，微软雅黑约 1.32，宋体/黑体约 1.15。未列出的字体取 default。W-FIT 用它估框高，估不准以渲染为准。", "default": 1.25, "by_font": {"notosanscjk": 1.448, "notoserifcjk": 1.448, "notosanssc": 1.448, "notosanstc": 1.448, "notosansjp": 1.448, "notosanskr": 1.448, "notoserifsc": 1.448, "notoseriftc": 1.448, "notoserifjp": 1.448, "notoserifkr": 1.448, "sourcehansans": 1.448, "sourcehanserif": 1.448, "思源": 1.448, "微软雅黑": 1.32, "microsoftyahei": 1.32, "宋体": 1.15, "simsun": 1.15, "黑体": 1.15, "simhei": 1.15}},
+    "min_pt": {
+      "title": 24,
+      "number": 24,
+      "body": 14,
+      "text": 14,
+      "caption": 12,
+      "footer": 12
+    },
+    "default_pt": {
+      "title": 40,
+      "number": 72,
+      "body": 20,
+      "text": 20,
+      "caption": 13,
+      "footer": 13
+    },
+    "line_spacing": {
+      "title": 1.12,
+      "number": 1.12,
+      "body": 1.32,
+      "text": 1.32,
+      "caption": 1.25,
+      "footer": 1.25
+    },
+    "bold": {
+      "title": true,
+      "number": true,
+      "caption": false
+    },
+    "inset_in": {
+      "x": 0.05,
+      "y": 0.03
+    },
+    "line_pitch_em": {
+      "_readme": "单倍行距下的行高（em），取决于字体自带的 ascent+descent+lineGap：Noto/思源 CJK 约 1.45，微软雅黑约 1.32，宋体/黑体约 1.15。未列出的字体取 default。W-FIT 用它估框高，估不准以渲染为准。",
+      "default": 1.25,
+      "by_font": {
+        "notosanscjk": 1.448,
+        "notoserifcjk": 1.448,
+        "notosanssc": 1.448,
+        "notosanstc": 1.448,
+        "notosansjp": 1.448,
+        "notosanskr": 1.448,
+        "notoserifsc": 1.448,
+        "notoseriftc": 1.448,
+        "notoserifjp": 1.448,
+        "notoserifkr": 1.448,
+        "sourcehansans": 1.448,
+        "sourcehanserif": 1.448,
+        "思源": 1.448,
+        "微软雅黑": 1.32,
+        "microsoftyahei": 1.32,
+        "宋体": 1.15,
+        "simsun": 1.15,
+        "黑体": 1.15,
+        "simhei": 1.15
+      }
+    },
     "fit_tolerance": 1.05
   },
-
   "geometry": {
     "overlap_area_sq_in": 0.5,
     "overlap_min_edge_in": 0.05,
     "overlap_ratio": 0.25,
     "stroke_default_pt": 0.75
   },
-
   "image": {
     "min_ppi": 72,
-    "fusion": {"_readme": "同页图像的“世界一致性”：对最终裁切（含 duotone）的图量 L*（感知明度）、b*（冷暖）、C*（色度），页内最大差超限给 W-FUSION；页写了 composition.exception（破格理由）则降为 I-FUSION。provisional：依据是作者对 7 张俯视陶艺摄影的实测（原始图未随仓库分发，不可独立复核；本仓库没有重算融合指纹的工具，status=UNVERIFIED，见 dev/evidence.json）（同族图 ΔL≤20、Δb≤13、ΔC≤10；有意并置的暖木台面与冷灰灰泥 Δb≈20、ΔC≈21），换视觉世界后应重新校准。", "max_dL": 28, "max_db": 18, "max_dC": 18, "min_images": 2, "min_area_sq_in": 0.8},
+    "fusion": {
+      "_readme": "同页图像的“世界一致性”：对最终裁切（含 duotone）的图量 L*（感知明度）、b*（冷暖）、C*（色度），页内最大差超限给 W-FUSION；页写了 composition.exception（破格理由）则降为 I-FUSION。provisional：依据是作者对 7 张俯视陶艺摄影的实测（原始图未随仓库分发，不可独立复核；本仓库没有重算融合指纹的工具，status=UNVERIFIED，见 dev/evidence.json）（同族图 ΔL≤20、Δb≤13、ΔC≤10；有意并置的暖木台面与冷灰灰泥 Δb≈20、ΔC≈21），换视觉世界后应重新校准。",
+      "max_dL": 28,
+      "max_db": 18,
+      "max_dC": 18,
+      "min_images": 2,
+      "min_area_sq_in": 0.8
+    },
     "max_crop_loss": 0.72,
     "zone": {
       "_readme": "文字下方图像的静态量测（最终合成结果：裁切→duotone→alpha）。对比：samples×samples 个 BOX 样本的线性相对亮度 Y，达标占比下限 min_ok_share。纹理：texture_samples 边长的灰度（sRGB 编码值，Rec.709 权重）减去 texture_blur 半径 box 模糊后的 RMS；平滑渐变≈0，碎细节大。max_texture 的校准依据：作者在 3 张真实图的 8 个落字区 + 4 组合成样本上的实测（原始数据未随包提供，故不可独立复核；证据登记见 dev/evidence.json）：安静区 0.8–2.6，细节区 ≥ 8.5；它是 provisional 阈值，换视觉世界后应重新校准。",
@@ -41,7 +96,6 @@
       "texture_blur": 3
     }
   },
-
   "space": {
     "_readme": "verify.py 对真实渲染的空间量测（scripts/spatial.py）。dead_zone_share：未声明功能的最大连续空白占页面比例上限；sparse_ink_share：未声明时整页内容占用下限（经验值：原校准作品不在仓库、不可复现，视为 provisional；仅用于 verify.py 的 SOFT 提示）；focus_gap_in：negative_space.role=focus 时空白与主角的最大间距；rhythm_run：连续几页同签名算机械重复；temperament 是各空间气质的量测包络，只有写了 composition.temperament 才核对。",
     "dead_zone_share": 0.4,
@@ -49,14 +103,22 @@
     "focus_gap_in": 1.0,
     "rhythm_run": 3,
     "temperament": {
-      "open": {"min_empty": 0.3},
-      "museum": {"min_empty": 0.3},
+      "open": {
+        "min_empty": 0.3
+      },
+      "museum": {
+        "min_empty": 0.3
+      },
       "dramatic": {},
-      "immersive": {"min_ink": 0.7},
-      "dense": {"min_ink": 0.4, "max_empty": 0.2}
+      "immersive": {
+        "min_ink": 0.7
+      },
+      "dense": {
+        "min_ink": 0.4,
+        "max_empty": 0.2
+      }
     }
   },
-
   "package": {
     "max_unpacked_mb": 1024,
     "ratio_check_min_mb": 64,
@@ -65,57 +127,129 @@
     "max_xml_part_mb": 64,
     "max_xml_total_mb": 512
   },
-
   "contrast": {
     "normal": 4.5,
     "large": 3.0,
     "large_pt": 24,
     "dark_background_luminance": 0.18
   },
-
   "chart": {
-    "min_contrast": {"bar": 2.0, "line": 3.0, "area": 2.0, "pie": 2.0, "donut": 2.0, "scatter": 3.0},
-    "deemphasis": {"light": "#AEB3B8", "dark": "#50565E"},
+    "min_contrast": {
+      "bar": 2.0,
+      "line": 3.0,
+      "area": 2.0,
+      "pie": 2.0,
+      "donut": 2.0,
+      "scatter": 3.0
+    },
+    "deemphasis": {
+      "light": "#AEB3B8",
+      "dark": "#50565E"
+    },
     "contract": {
       "invisible_ratio": 1.5,
       "version": 1,
       "_readme": "HTML(web/chart.js) 与 PPTX(model.py/charts.py) 图表默认值的唯一来源。web/contract.js 由 scripts/sync_contract.mjs 从本文件生成，CI 校验同步；两端都不得另写缺省。",
-      "item_order": {"pie": "categories", "donut": "categories", "*": "series"},
-      "data_labels_default": {"pie": true, "donut": true, "*": false},
-      "legend_default": {"pie": false, "donut": false, "*": "multi_series"},
-      "axis_zero_based_kinds": ["bar", "area", "line"],
-      "axis_negative_floor": {"kinds": ["bar", "line"], "factor": 1.25, "steps": [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]},
-      "highlight": {"kind": "bar", "single_series_only": true, "dim_color": "chart.deemphasis"},
+      "item_order": {
+        "pie": "categories",
+        "donut": "categories",
+        "*": "series"
+      },
+      "data_labels_default": {
+        "pie": true,
+        "donut": true,
+        "*": false
+      },
+      "legend_default": {
+        "pie": false,
+        "donut": false,
+        "*": "multi_series"
+      },
+      "axis_zero_based_kinds": [
+        "bar",
+        "area",
+        "line"
+      ],
+      "axis_negative_floor": {
+        "kinds": [
+          "bar",
+          "line"
+        ],
+        "factor": 1.25,
+        "steps": [
+          1,
+          1.5,
+          2,
+          2.5,
+          3,
+          4,
+          5,
+          6,
+          8,
+          10
+        ]
+      },
+      "highlight": {
+        "kind": "bar",
+        "single_series_only": true,
+        "dim_color": "chart.deemphasis"
+      },
       "unit": "chart.unit，否则取各系列声明的同一个单位"
     },
-    "font_pt": {"title": 15, "legend": 14, "axis": 14, "label": 14, "table": 18},
+    "font_pt": {
+      "title": 15,
+      "legend": 14,
+      "axis": 14,
+      "label": 14,
+      "table": 18
+    },
     "min_series_delta_lstar": 9.5,
     "gap_width": 60,
     "stacked_overlap": 100,
     "style": {
-      "light": {"title": "#111827", "body": "#374151", "grid": "#E5E7EB", "rule": "#D1D5DB"},
-      "dark": {"title": "#F3F4F6", "body": "#D1D5DB", "grid": "#333A45", "rule": "#4B5563"}
+      "light": {
+        "title": "#111827",
+        "body": "#374151",
+        "grid": "#E5E7EB",
+        "rule": "#D1D5DB"
+      },
+      "dark": {
+        "title": "#F3F4F6",
+        "body": "#D1D5DB",
+        "grid": "#333A45",
+        "rule": "#4B5563"
+      }
     }
   },
-
   "page_number": {
     "corner": "bottom_right",
     "start": 1,
     "font_pt": 12,
-    "box_in": {"w": 0.72, "h": 0.30},
-    "margin_in": {"x": 0.62, "y": 0.42},
-    "ink": {"light": "#111827", "dark": "#F3F4F6"}
+    "box_in": {
+      "w": 0.72,
+      "h": 0.3
+    },
+    "margin_in": {
+      "x": 0.62,
+      "y": 0.42
+    },
+    "ink": {
+      "light": "#111827",
+      "dark": "#F3F4F6"
+    }
   },
-
   "preview": {
     "dpi": 110,
     "blank_ink_ratio": 0.002,
     "contact_sheet_width_px": 1800
   },
-
   "web_verify": {
     "_readme": "Web 导出核验中 PPTX 真实渲染对照的差异阈值。暂定值：换了渲染环境或样例集须重新实测；PDF 像素模式与展示版 PPTX 不使用阈值（差异像素必须为 0）。",
-    "pptx_render": {"share_gt40_max": 0.24, "ssim_min": 0.79, "calibration": "provisional (暂定): 阈值沿用 v23.0，原校准材料不在仓库；v23.2 在 dev/fixtures/regression（6 页）+ LibreOffice 7.4.7.2 + Noto Sans CJK SC 上实测：最大 share Δ>40 = 15.7%，最小 SSIM = 0.826（见 CHANGELOG）。仅 1 个样本、1 套渲染环境，不足以重新定阈值；换环境须重测，禁止为过检而放宽"}
+    "pptx_render": {
+      "share_gt40_max": 0.24,
+      "ssim_min": 0.79,
+      "calibration": "provisional (暂定): 阈值沿用 v23.0，原校准材料不在仓库；v23.2 在 dev/fixtures/regression（6 页）+ LibreOffice 7.4.7.2 + Noto Sans CJK SC 上实测：最大 share Δ>40 = 15.7%，最小 SSIM = 0.826（见 CHANGELOG）。仅 1 个样本、1 套渲染环境，不足以重新定阈值；换环境须重测，禁止为过检而放宽"
+    }
   },
   "render_check": {
     "_readme": "渲染核对用的容差与下限：span 归属容差、行归属容差、孤字判定所需的最少字数、旋转生效判定。",
@@ -125,24 +259,163 @@
     "rotation_min_deg": 5,
     "rotation_tol_deg": 20
   },
-
   "font_aliases": {
     "_readme": "声明字族 → 可能的字体文件名（小写、去空格）。核验器用它判断“声明的字体是否真的参与了渲染”。只在能确定映射时写，不要猜。Noto CJK 以 .ttc 集合分发，LibreOffice 导出的 PDF 里字体名固定带集合首个字面的区域后缀（jp），所以 Noto 只能按到家族前缀匹配、无法在 PDF 里区分 SC/JP 字面。",
-    "微软雅黑": ["microsoftyahei", "msyh"],
-    "宋体": ["simsun"],
-    "黑体": ["simhei"],
-    "等线": ["dengxian"],
-    "思源黑体": ["sourcehansans", "notosanscjk", "notosanssc"],
-    "思源宋体": ["sourcehanserif", "notoserifcjk", "notoserifsc"],
-    "苹方": ["pingfang"],
-    "noto sans cjk sc": ["notosanscjk"],
-    "noto serif cjk sc": ["notoserifcjk"]
+    "微软雅黑": [
+      "microsoftyahei",
+      "msyh"
+    ],
+    "宋体": [
+      "simsun"
+    ],
+    "黑体": [
+      "simhei"
+    ],
+    "等线": [
+      "dengxian"
+    ],
+    "思源黑体": [
+      "sourcehansans",
+      "notosanscjk",
+      "notosanssc"
+    ],
+    "思源宋体": [
+      "sourcehanserif",
+      "notoserifcjk",
+      "notoserifsc"
+    ],
+    "苹方": [
+      "pingfang"
+    ],
+    "noto sans cjk sc": [
+      "notosanscjk"
+    ],
+    "noto serif cjk sc": [
+      "notoserifcjk"
+    ]
   },
   "defaults": {
-    "fonts": {"heading": "微软雅黑", "body": "微软雅黑"},
+    "fonts": {
+      "heading": "微软雅黑",
+      "body": "微软雅黑"
+    },
     "background": "#FFFFFF",
     "ink": "#1A1A1A",
     "ink_on_dark": "#F3F4F6",
-    "palette": ["#153259", "#C75C14", "#246B51", "#5D3779", "#E5A906", "#1BA4BF"]
+    "palette": [
+      "#153259",
+      "#C75C14",
+      "#246B51",
+      "#5D3779",
+      "#E5A906",
+      "#1BA4BF"
+    ]
+  },
+  "design_gate": {
+    "_readme": "整稿/逐页设计判断的“形”阈值（scripts/judgment.py）。只挡“没写东西”，不衡量好坏。size：CJK 每字 1，拉丁词、数字每个 2。",
+    "min_size": {
+      "default": 6,
+      "audience": 4,
+      "goal": 6,
+      "core_claim": 8,
+      "concept": 10,
+      "veto": 6,
+      "page_field": 6
+    },
+    "dup_ratio": 0.85,
+    "veto_min": 2,
+    "trace_min_bigrams": 2,
+    "rationale_copy_pages": 3
+  },
+  "_governance": {
+    "_readme": "阈值治理：每个顶层段落的校准状态。calibrated = 有实测依据（file/date）；provisional = 暂定，只可用于 WARN/INFO，不得进入 BLOCK 路径（dev/tests/limits_governance.mjs 与 web_verify 均执行）；definitional = 定义性下限，不依赖经验数据。",
+    "design_gate": {
+      "status": "definitional",
+      "path": "block",
+      "evidence": "scripts/judgment.py：下限取“不足以写成一句话”的内容量",
+      "date": "2026-01"
+    },
+    "web_verify.pptx_render": {
+      "status": "provisional",
+      "path": "warn",
+      "evidence": "沿用 v23.0；仅 1 样本 1 渲染环境（见 web_verify.pptx_render.calibration）",
+      "date": "2026-01"
+    },
+    "contrast": {
+      "status": "calibrated",
+      "path": "block",
+      "evidence": "WCAG 2.x AA 4.5 / 3.0，标准给定",
+      "date": "2026-01"
+    },
+    "canvas": {
+      "status": "definitional",
+      "path": "block",
+      "evidence": "16:9 唯一画布 1280×720",
+      "date": "2026-01"
+    },
+    "chart.contract": {
+      "status": "definitional",
+      "path": "block",
+      "evidence": "HTML/PPTX/核验同源的契约，不是经验阈值",
+      "date": "2026-01"
+    },
+    "space": {
+      "status": "provisional",
+      "path": "warn",
+      "evidence": "V-SPACE/V-RHYTHM 仅软告警；无校准集",
+      "date": "2026-01"
+    },
+    "image.fusion": {
+      "status": "provisional",
+      "path": "warn",
+      "evidence": "W-FUSION 仅软告警；无校准集",
+      "date": "2026-01"
+    },
+    "originality": {
+      "status": "provisional",
+      "path": "warn",
+      "evidence": "无校准集；dev/fixtures 4 页 + 范例稿上只作冒烟",
+      "date": "2026-01"
+    },
+    "motion": {
+      "status": "definitional",
+      "path": "block",
+      "evidence": "references/motion.md 三节的规则本身",
+      "date": "2026-01"
+    }
+  },
+  "originality": {
+    "_readme": "design_report 的原创性防线阈值（provisional：只出 SOFT，不得进入 BLOCK）。near_duplicate/cluster：32×18 墨迹格的汉明距离占比。",
+    "near_duplicate": 0.04,
+    "cluster": 0.1,
+    "cluster_share_max": 0.5,
+    "motif_exact_in": 0.02,
+    "motif_drift_in": 0.5
+  },
+  "motion": {
+    "_readme": "动态审计阈值（web_export.mjs audit，WAAPI 实测）。来源：references/motion.md 三节的定义性规则。",
+    "max_concurrent": 8,
+    "max_steps": 5,
+    "max_entrance_s": 3.2,
+    "property_whitelist": [
+      "opacity",
+      "transform",
+      "clipPath",
+      "strokeDashoffset"
+    ],
+    "role_transition": {
+      "turn": [
+        "wipe"
+      ],
+      "breathe": [
+        "fade"
+      ],
+      "open": [
+        "fade"
+      ],
+      "close": [
+        "lift"
+      ]
+    }
   }
 }

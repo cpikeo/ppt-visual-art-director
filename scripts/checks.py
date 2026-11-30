@@ -653,19 +653,25 @@ _UNDECLARED = "未声明"
 
 
 def _check_deck_pending(rep: Report, plan: Dict[str, Any], production: bool) -> None:
-    """整稿级占位：deck-meta 缺失时 web 导出写「未声明」。草稿只提示 W-PENDING；--production 阻断 E-PENDING。"""
+    """整稿级占位与“形”：占位词、字段互抄、过短、insight 结构、概念可追溯、论断含谓语（scripts/judgment.py）。
+    草稿只提示 W-PENDING；--production 阻断 E-PENDING。只检查形，不评质。"""
+    import judgment
+    gate = LIMITS["design_gate"]
     miss = [k for k in ("audience", "goal", "core_claim") if _UNDECLARED in str(plan.get(k) or "")]
     brief = plan.get("brief") or {}
     miss += [f"brief.{k}" for k in ("insight", "concept") if _UNDECLARED in str(brief.get(k) or "")]
     if any(_UNDECLARED in str(v) for v in (brief.get("veto") or [])):
         miss.append("brief.veto")
-    if not miss:
-        return
-    msg = f"整稿字段仍是占位「{_UNDECLARED}」：{'、'.join(miss)}。在 deck-meta 里写出受众 / 目标 / 核心主张与视觉概念（含否决项）"
-    if production:
-        rep.hard("E-PENDING", "整稿", msg)
-    else:
-        rep.soft("W-PENDING", "整稿", msg + "（草稿可继续；--production 会阻断）")
+    problems = [] if miss else judgment.check_deck(plan, gate)
+    if miss:
+        problems = [f"整稿字段仍是占位「{_UNDECLARED}」：{'、'.join(miss)}。在 deck-meta 里写出受众 / 目标 / 核心主张与视觉概念（含否决项）"]
+    emit = rep.hard if production else rep.soft
+    code = "E-PENDING" if production else "W-PENDING"
+    tail = "" if production else "（草稿可继续；--production 会阻断）"
+    for msg in problems:
+        emit(code, "整稿", msg + tail)
+    for pid, msg in judgment.check_pages(plan.get("pages") or [], gate):
+        emit(code, pid, msg + tail)
 
 
 def _check_design_intent(rep: Report, pid: str, page: Dict[str, Any], ids: set, production: bool) -> None:

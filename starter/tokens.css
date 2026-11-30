@@ -1,0 +1,16 @@
+/* starter/tokens.css — 字阶 / 行高 / 字距 / 中文排版的起点。不是模板：只给 token，构图由每份 deck 自己的概念决定。
+   字阶比 1.333（≤ 5 档）；大字收紧、小字放宽；CJK 禁则 + 平衡换行；数字等宽。画布 1280×720。 */
+:root{
+  --fs-0:20px; --fs-1:27px; --fs-2:36px; --fs-3:48px; --fs-4:64px;            /* 5 档：20 × 1.333^n */
+  --lh-tight:1.08; --lh-head:1.16; --lh-body:1.5;
+  --ls-display:-.02em; --ls-head:-.01em; --ls-body:0; --ls-caps:.12em;
+  --ink:#14202e; --ink-2:#4a5565; --paper:#f4efe6; --accent:#b4531a;        /* 避免纯黑 #000 / 纯白 #fff 越界 */
+  --font:"Noto Sans CJK SC","Source Han Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+}
+.slide{font-family:var(--font);font-size:var(--fs-0);line-height:var(--lh-body);color:var(--ink);background:var(--paper);
+  line-break:strict;word-break:normal;overflow-wrap:break-word;font-feature-settings:"kern","palt" 0;hanging-punctuation:allow-end}
+.slide h1,.slide h2{font-size:var(--fs-3);line-height:var(--lh-head);letter-spacing:var(--ls-head);text-wrap:balance;font-weight:700;margin:0}
+.slide .display{font-size:var(--fs-4);line-height:var(--lh-tight);letter-spacing:var(--ls-display);font-weight:800}
+.slide p,.slide li{text-wrap:pretty;max-width:34em}
+.slide .num,.slide td{font-variant-numeric:tabular-nums lining-nums}
+.slide .caps{letter-spacing:var(--ls-caps);text-transform:uppercase;font-size:var(--fs-0)}

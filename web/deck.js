@@ -163,6 +163,7 @@ function clock() {
   const t = Math.floor((Date.now() - startedAt) / 1000);
   $('.dk-timer', panel).textContent = String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
 }
+function togglePanel() { toggle(panel); startedAt = startedAt || Date.now(); panelUpdate(); }
 function toggle(el, force) { el.classList.toggle('is-open', force); return el.classList.contains('is-open'); }
 function openOverview(force) {
   const open = toggle(overview, force);
@@ -305,7 +306,7 @@ function key(e) {
   if (overview.classList.contains('is-open') && !['Escape', 'o', 'O', 'Enter', ' '].includes(k)) return;
   if (black.classList.contains('is-open')) { toggle(black, false); return; }
   if (/^[0-9]$/.test(k)) { digits += k; clearTimeout(digitTimer); digitTimer = setTimeout(() => { go(+digits - 1); digits = ''; }, 900); return; }
-  const N = () => nav(1, 'key'), P = () => nav(-1, 'key'), togglePanel = () => { toggle(panel); startedAt = startedAt || Date.now(); panelUpdate(); };
+  const N = () => nav(1, 'key'), P = () => nav(-1, 'key')
   const NAVKEYS = ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter', 'ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'];
   if (e.repeat && NAVKEYS.includes(k) && performance.now() < busyUntil) { e.preventDefault(); return; }   // 按住不放：转场期间不重复翻
   const m = { ArrowRight: N, ArrowDown: N, PageDown: N, ' ': N, Enter: () => { if (digits) { clearTimeout(digitTimer); go(+digits - 1); digits = ''; } else N(); },
@@ -353,7 +354,6 @@ function build() {
   help = mk('div', 'dk-help', document.body, '<kbd>→</kbd> <kbd>空格</kbd> 下一步 · <kbd>←</kbd> 上一步 · 滚轮 / 滑动同样翻页<br><kbd>数字+Enter</kbd> 跳页 · <kbd>Home</kbd>/<kbd>End</kbd><br><kbd>O</kbd> 总览 · <kbd>P</kbd> 演讲者 · <kbd>T</kbd> 计时清零<br><kbd>F</kbd> 全屏（鼠标移动或移到底部唤出工具栏）· <kbd>B</kbd> 黑屏 · <kbd>Esc</kbd> 关闭');
   dlMenu = mk('div', 'dk-dl'); toastEl = mk('div', 'dk-toast'); toastEl.setAttribute('role', 'status');
   black = mk('div', 'dk-black'); live = mk('div', 'dk-live'); live.setAttribute('aria-live', 'polite');
-  const togglePanel = () => { toggle(panel); startedAt = startedAt || Date.now(); panelUpdate(); };
   bar.onclick = (e) => { const a = e.target.closest('button')?.dataset.a; ({ prev: () => nav(-1, 'button'), next: () => nav(1, 'button'), ov: () => openOverview(), pn: togglePanel, fs: fullscreen, help: () => toggle(help), dl: () => toggle(dlMenu) })[a]?.(); };
   document.addEventListener('keydown', key);
   if (!EXPORT) {

@@ -8,7 +8,7 @@ const rows = [], add = (required, name, ok, detail, hint) => rows.push({ require
 const PY = process.env.PYTHON || 'python3';
 add(true, 'node >= 20', +process.versions.node.split('.')[0] >= 20, process.version, '安装 Node 20+');
 const py = (code) => spawnSync(PY, ['-c', code], { encoding: 'utf8' });
-const v = py('import sys;print(sys.version.split()[0])'); add(true, 'python3', v.status === 0, v.stdout.trim() || String(v.error), '安装 Python 3.9+ 或设置 PYTHON');
+const v = py('import sys;print(sys.version.split()[0])'); add(true, 'python3 >= 3.10', v.status === 0 && (() => { const [a, b] = v.stdout.trim().split('.').map(Number); return a > 3 || (a === 3 && b >= 10); })(), v.stdout.trim() || String(v.error), '安装 Python 3.10+ 或设置 PYTHON');
 for (const [mod, pipn] of [['pptx', 'python-pptx'], ['jsonschema', 'jsonschema'], ['PIL', 'Pillow'], ['lxml', 'lxml']]) { const r = py(`import ${mod}`); add(true, `py:${pipn}`, r.status === 0, r.status === 0 ? 'import ok' : (r.stderr.trim().split('\n').pop() || 'missing'), 'pip install -r requirements.txt'); }
 for (const [mod, pipn, why] of [['numpy', 'numpy', '像素/SSIM 比对（BSD）'], ['pypdf', 'pypdf', '无损封装核验与 PDF 文字层（BSD）'], ['pymupdf', 'PyMuPDF', '可选：PDF 渲染交叉验证（AGPL-3.0；合规不允许则不装）']]) { const r = py(`import ${mod}`); add(mod === 'numpy' ? true : false, `py:${pipn}`, r.status === 0, r.status === 0 ? 'import ok' : why, `pip install ${pipn}`); }
 try { const b = await chromium.launch(); const ver = b.version(); await b.close(); add(true, 'chromium launch', true, ver); } catch (e) { const c = classifyLaunchError(e); add(true, 'chromium launch', false, `${c.reason}: ${c.detail}`, c.hint); }

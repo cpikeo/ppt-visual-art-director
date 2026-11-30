@@ -1,3 +1,5 @@
+> 何时读：查诊断码、退出码、能力边界；何时不读：任务与此无关时跳过。
+
 # 命令、退出码、诊断码与能力边界
 
 读诊断码、退出码、报告字段、能力边界、输入安全时读本文；plan 字段与元素语义见 `plan.schema.json` `elements.md`。
@@ -95,7 +97,7 @@ plan、素材与 PPTX 都视为不可信输入：素材路径限制在素材根�
 
 | 码 | 级别 | 含义 | 出处 |
 | --- | --- | --- | --- |
-| E-PENDING | HARD | production 下设计判断仍是占位：页 `design_state=draft` / 缺 `data-focus` / 缺 `data-rationale`，或 deck-meta 的受众、目标、主张、brief 仍是「未声明」。`release` 默认 production | checks.py |
+| E-PENDING | HARD | production 下设计判断只有“形”不成立：页缺 `data-focus` / `data-rationale`；整稿占位词（x、TBD、同上、略…）、字段互相复制、过短、`brief.insight` 不是 `{believed, evidence, gap}`、概念引用不到洞察、`veto` < 2 条或不可观察、`core_claim` / `data-claim` 无谓语、逐页 rationale 复制粘贴（`scripts/judgment.py`，阈值 `limits.json` → `design_gate`）。只查形不评质；语义空话由人签收。`release` 默认 production | checks.py、judgment.py |
 | W-PENDING | SOFT | 同上，草稿口径（`--draft` 或不带 `--production` 的 compile）只提示 | checks.py |
 | W-FOCUS | SOFT | `focus_mode=single` 缺 `focus_element`；主角指向装饰元素；声明了 `negative_space.role=focus` / `hero_ratio` 却无主角 | checks.py |
 | W-CLAIM | SOFT | 非开场/呼吸页没写 `data-claim`：页题是话题还是论断 | checks.py |
@@ -108,8 +110,8 @@ plan、素材与 PPTX 都视为不可信输入：素材路径限制在素材根�
 | W-IMG-REUSE | SOFT | 同一素材多页复用 | checks.py |
 | I-CONTRAST | INFO | 对比度无法静态计算（图/渐变底），须人工看图 | checks.py |
 | I-OPEN | INFO | 开场页的构图提示 | checks.py |
-| V-HERO | SOFT | 声明了 `hero_ratio`，渲染后量得的主角:最重配角重量比低于声明（`design_report.py`，数字写进 limitations） | design_report.py |
-| V-GRAY | SOFT | 灰度总览里主角不是最抢眼的元素（只报排名与数字，不判好看） | design_report.py |
+| V-HERO、V-GRAY | SOFT | 声明了 `hero_ratio` 而渲染后量得的主角:最重配角重量比更低；灰度总览里主角不是最抢眼元素（只报排名与数字，不判好看） | design_report.py |
+| V-ORIG、V-MOTIF | SOFT | 近重复页 / 版面签名聚类过大；跨页重复元素位置差在“同位”与“明显不同”之间（漂移）。阈值 `limits.json` → `originality`，provisional，只出 SOFT；原创性由人盲评（`evidence/blind-review.md`） | design_report.py |
 | V-GEOM | HARD/SOFT | 成品 PPTX 与 plan 的几何不符 | verify.py |
 | V-STYLE | SOFT | 成品文字样式与 plan 不符 | verify.py |
 | V-TEXT | HARD | 成品文字内容与 plan 不符 | verify.py |
