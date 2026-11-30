@@ -83,7 +83,7 @@
       "data_labels_default": {"pie": true, "donut": true, "*": false},
       "legend_default": {"pie": false, "donut": false, "*": "multi_series"},
       "axis_zero_based_kinds": ["bar", "area", "line"],
-      "axis_negative_floor": {"kinds": ["bar", "line"], "factor": 1.25},
+      "axis_negative_floor": {"kinds": ["bar", "line"], "factor": 1.25, "steps": [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]},
       "highlight": {"kind": "bar", "single_series_only": true, "dim_color": "chart.deemphasis"},
       "unit": "chart.unit，否则取各系列声明的同一个单位"
     },

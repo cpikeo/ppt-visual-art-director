@@ -5,6 +5,7 @@
    数值轴：柱/面积/线数据全非负且未写 value_axis.min 时从 0 起（契约 axis_zero_based_kinds），不截轴。须在 deck.js 之前、contract.js 之后加载。 */
 (() => {
   const CT = window.DK_CONTRACT;
+  const PX = Object.fromEntries(Object.entries(CT.font_pt).map(([k, v]) => [k, +(v * 4 / 3).toFixed(2)]));   // pt → px，与 PPTX 原生图表同源
   let META = {}; try { META = JSON.parse(document.getElementById('deck-meta')?.textContent || '{}'); } catch (e) { /* 无 meta 用契约默认色 */ }
   const NS = 'http://www.w3.org/2000/svg';
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -14,7 +15,7 @@
   const surfaceMode = (host) => { for (let e = host; e; e = e.parentElement) { const h = hexOf(getComputedStyle(e).backgroundColor); if (h) return lum(h) < CT.dark_luminance ? 'dark' : 'light'; } return 'light'; };
   const pick = (table, kind) => (kind in table ? table[kind] : table['*']);
   const nums = (c) => ((c.data || {}).series || []).flatMap((s) => s.values || []).filter((v) => typeof v === 'number' && Number.isFinite(v));
-  const niceFloor = (v) => { const m = Math.abs(v), e = 10 ** Math.floor(Math.log10(m)); for (const k of [1, 2, 2.5, 5, 10]) if (k * e >= m) return -k * e; return -10 * e; };
+  const niceFloor = (v) => { const m = Math.abs(v), e = 10 ** Math.floor(Math.log10(m)); for (const k of CT.contract.axis_negative_floor.steps) if (k * e >= m) return -k * e; return -10 * e; };
 
   /* 解析：契约 + 图自带声明 → 显式值。字段与 plan.schema.json 的 chart 完全同名。 */
   function resolve(c, o = {}) {
@@ -41,7 +42,7 @@
 
   const num = (v, u) => Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }) + (u || '');
   function table(host, d, ink) {
-    host.innerHTML = `<table style="width:100%;border-collapse:collapse;font:inherit;color:inherit"><thead><tr>${d.headers.map((h) => `<th style="text-align:left;padding:6px 10px;border-bottom:2px solid ${ink}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${d.rows.map((r) => `<tr>${r.map((v) => `<td style="padding:6px 10px;border-bottom:1px solid rgba(128,128,128,.4)">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    host.innerHTML = `<table style="width:100%;border-collapse:collapse;font:inherit;font-size:${PX.table}px;color:inherit"><thead><tr>${d.headers.map((h) => `<th style="text-align:left;padding:6px 10px;border-bottom:2px solid ${ink}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${d.rows.map((r) => `<tr>${r.map((v) => `<td style="padding:6px 10px;border-bottom:1px solid rgba(128,128,128,.4)">${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   }
   function pie(host, c, R, ink) {
     const cats = c.data.categories || [], vals = (c.data.series || [])[0]?.values || [];
@@ -57,9 +58,9 @@
     const read = (i) => (c.stacked === 'percent' ? vals[i] + '%' : num(vals[i], R.unit));
     let lab = '', acc = -Math.PI / 2;
     vals.forEach((v, i) => { const am = acc + (v / tot) * Math.PI, rr = ri ? (r + ri) / 2 : r + 26;
-      if (R.data_labels && v > 0) lab += `<text x="${cx + rr * Math.cos(am)}" y="${cy + rr * Math.sin(am) + 5}" text-anchor="${ri || Math.abs(Math.cos(am)) < .3 ? 'middle' : Math.cos(am) > 0 ? 'start' : 'end'}" font-size="16" fill="${ri ? '#fff' : ink}">${ri ? '' : esc(cats[i]) + ' '}${read(i)}</text>`;
+      if (R.data_labels && v > 0) lab += `<text x="${cx + rr * Math.cos(am)}" y="${cy + rr * Math.sin(am) + 5}" text-anchor="${ri || Math.abs(Math.cos(am)) < .3 ? 'middle' : Math.cos(am) > 0 ? 'start' : 'end'}" font-size="${PX.label}" fill="${ri ? '#fff' : ink}">${ri ? '' : esc(cats[i]) + ' '}${read(i)}</text>`;
       acc += (v / tot) * Math.PI * 2; });
-    const leg = R.legend ? cats.map((t, i) => `<rect x="440" y="${70 + i * 34}" width="14" height="14" fill="${R.color_map[R.items[i]]}"/><text x="462" y="${82 + i * 34}" font-size="18" fill="${ink}">${esc(t)}</text>`).join('') : '';
+    const leg = R.legend ? cats.map((t, i) => `<rect x="440" y="${70 + i * 34}" width="14" height="14" fill="${R.color_map[R.items[i]]}"/><text x="462" y="${82 + i * 34}" font-size="${PX.legend}" fill="${ink}">${esc(t)}</text>`).join('') : '';
     host.innerHTML = `<svg xmlns="${NS}" viewBox="0 0 ${W} ${H}" width="100%" height="100%" role="img" aria-label="${esc(c.title || '图表')}" style="font-family:inherit">${g}${lab}${leg}</svg>`;
   }
   function draw(host) {
@@ -83,18 +84,18 @@
     if (c.kind === 'line' || c.kind === 'area') {
       const x = (i) => L + (n === 1 ? pw / 2 : (pw * i) / (n - 1));
       g += `<line x1="${L}" y1="${vy(base)}" x2="${L + pw}" y2="${vy(base)}" stroke="${ink}" stroke-opacity=".5"/>`;
-      ser.forEach((s, j) => { const cl = R.color_map[R.items[j]]; if (c.kind === 'area') g += `<polygon fill="${cl}" fill-opacity=".35" points="${x(0)},${vy(base)} ${s.values.map((v, k2) => `${x(k2)},${vy(v)}`).join(' ')} ${x(n - 1)},${vy(base)}"/>`; g += `<polyline fill="none" stroke="${cl}" stroke-width="3" points="${s.values.map((v, i) => `${x(i)},${vy(v)}`).join(' ')}"/>` + s.values.map((v, i) => `<circle cx="${x(i)}" cy="${vy(v)}" r="4" fill="${cl}"/>${labels ? `<text x="${x(i)}" y="${vy(v) - 10}" text-anchor="middle" font-size="16" fill="${ink}">${num(v, u)}</text>` : ''}`).join(''); });
-      cats.forEach((t, i) => { g += `<text x="${x(i)}" y="${H - 14}" text-anchor="middle" font-size="16" fill="${ink}">${esc(t)}</text>`; });
+      ser.forEach((s, j) => { const cl = R.color_map[R.items[j]]; if (c.kind === 'area') g += `<polygon fill="${cl}" fill-opacity=".35" points="${x(0)},${vy(base)} ${s.values.map((v, k2) => `${x(k2)},${vy(v)}`).join(' ')} ${x(n - 1)},${vy(base)}"/>`; g += `<polyline fill="none" stroke="${cl}" stroke-width="3" points="${s.values.map((v, i) => `${x(i)},${vy(v)}`).join(' ')}"/>` + s.values.map((v, i) => `<circle cx="${x(i)}" cy="${vy(v)}" r="4" fill="${cl}"/>${labels ? `<text x="${x(i)}" y="${vy(v) - 10}" text-anchor="middle" font-size="${PX.label}" fill="${ink}">${num(v, u)}</text>` : ''}`).join(''); });
+      cats.forEach((t, i) => { g += `<text x="${x(i)}" y="${H - 14}" text-anchor="middle" font-size="${PX.axis}" fill="${ink}">${esc(t)}</text>`; });
     } else if (c.horizontal) {
       const bh = ph / n, w = (bh * 0.7) / k;
       g += `<line x1="${vx(base)}" y1="${T}" x2="${vx(base)}" y2="${T + ph}" stroke="${ink}" stroke-opacity=".5"/>`;
-      cats.forEach((t, i) => { g += `<text x="${L - 8}" y="${T + bh * i + bh / 2 + 4}" text-anchor="end" font-size="16" fill="${ink}">${esc(t)}</text>`; ser.forEach((s, j) => { const v = s.values[i], x0 = Math.min(vx(v), vx(base)), len = Math.abs(vx(v) - vx(base)), yy = T + bh * i + bh * 0.15 + w * j; g += `<rect x="${x0}" y="${yy}" width="${len}" height="${w}" fill="${col(j, i)}"/>${labels ? `<text x="${x0 + len + 6}" y="${yy + w / 2 + 4}" font-size="16" fill="${ink}">${num(v, u)}</text>` : ''}`; }); });
+      cats.forEach((t, i) => { g += `<text x="${L - 8}" y="${T + bh * i + bh / 2 + 4}" text-anchor="end" font-size="${PX.axis}" fill="${ink}">${esc(t)}</text>`; ser.forEach((s, j) => { const v = s.values[i], x0 = Math.min(vx(v), vx(base)), len = Math.abs(vx(v) - vx(base)), yy = T + bh * i + bh * 0.15 + w * j; g += `<rect x="${x0}" y="${yy}" width="${len}" height="${w}" fill="${col(j, i)}"/>${labels ? `<text x="${x0 + len + 6}" y="${yy + w / 2 + 4}" font-size="${PX.axis}" fill="${ink}">${num(v, u)}</text>` : ''}`; }); });
     } else {
       const bw = pw / n, w = (bw * 0.7) / k;
       g += `<line x1="${L}" y1="${vy(base)}" x2="${L + pw}" y2="${vy(base)}" stroke="${ink}" stroke-opacity=".5"/>`;
-      cats.forEach((t, i) => { g += `<text x="${L + bw * i + bw / 2}" y="${H - 14}" text-anchor="middle" font-size="16" fill="${ink}">${esc(t)}</text>`; ser.forEach((s, j) => { const v = s.values[i], y0 = Math.min(vy(v), vy(base)), h = Math.abs(vy(v) - vy(base)), xx = L + bw * i + bw * 0.15 + w * j; g += `<rect x="${xx}" y="${y0}" width="${w}" height="${h}" fill="${col(j, i)}"/>${labels ? `<text x="${xx + w / 2}" y="${y0 - 6}" text-anchor="middle" font-size="16" fill="${ink}">${num(v, u)}</text>` : ''}`; }); });
+      cats.forEach((t, i) => { g += `<text x="${L + bw * i + bw / 2}" y="${H - 14}" text-anchor="middle" font-size="${PX.axis}" fill="${ink}">${esc(t)}</text>`; ser.forEach((s, j) => { const v = s.values[i], y0 = Math.min(vy(v), vy(base)), h = Math.abs(vy(v) - vy(base)), xx = L + bw * i + bw * 0.15 + w * j; g += `<rect x="${xx}" y="${y0}" width="${w}" height="${h}" fill="${col(j, i)}"/>${labels ? `<text x="${xx + w / 2}" y="${y0 - 6}" text-anchor="middle" font-size="${PX.axis}" fill="${ink}">${num(v, u)}</text>` : ''}`; }); });
     }
-    const legend = R.legend ? `<g font-size="16" fill="${ink}">${ser.map((s, j) => `<rect x="${L + j * 130}" y="4" width="12" height="12" fill="${R.color_map[R.items[j]]}"/><text x="${L + j * 130 + 18}" y="15">${esc(s.name)}</text>`).join('')}</g>` : '';
+    const legend = R.legend ? `<g font-size="${PX.legend}" fill="${ink}">${ser.map((s, j) => `<rect x="${L + j * 130}" y="4" width="12" height="12" fill="${R.color_map[R.items[j]]}"/><text x="${L + j * 130 + 18}" y="15">${esc(s.name)}</text>`).join('')}</g>` : '';
     host.innerHTML = `<svg xmlns="${NS}" viewBox="0 0 ${W} ${H}" width="100%" height="100%" role="img" aria-label="${esc(c.title || '图表')}" style="font-family:inherit">${legend}${g}</svg>`;
   }
   /* 散点：数据 {series:[{name,points:[[x,y]…]}]}，轴从 0 起（契约 axis_zero_based_kinds 不含 scatter 时按数据范围取整）。 */
@@ -105,9 +106,9 @@
     const ax = (a, lo0, hi0) => { const lo = lo0 != null ? lo0 : Math.min(0, ...a), hi = hi0 != null ? hi0 : Math.max(...a) * 1.1 || 1; return [lo, hi - lo || 1]; };
     const [x0, xs_] = ax(xs), [y0, ys_] = ax(ys, R.axis_min, R.axis_max), X = (v) => L + ((v - x0) / xs_) * pw, Y = (v) => T + ph - ((v - y0) / ys_) * ph;
     let g = `<line x1="${L}" y1="${Y(Math.max(0, y0))}" x2="${L + pw}" y2="${Y(Math.max(0, y0))}" stroke="${ink}" stroke-opacity=".5"/><line x1="${X(Math.max(0, x0))}" y1="${T}" x2="${X(Math.max(0, x0))}" y2="${T + ph}" stroke="${ink}" stroke-opacity=".5"/>`;
-    [0, .5, 1].forEach((t) => { g += `<text x="${L + pw * t}" y="${H - 14}" text-anchor="middle" font-size="16" fill="${ink}">${num(x0 + xs_ * t)}</text><text x="${L - 8}" y="${T + ph * (1 - t) + 5}" text-anchor="end" font-size="16" fill="${ink}">${num(y0 + ys_ * t)}</text>`; });
+    [0, .5, 1].forEach((t) => { g += `<text x="${L + pw * t}" y="${H - 14}" text-anchor="middle" font-size="${PX.axis}" fill="${ink}">${num(x0 + xs_ * t)}</text><text x="${L - 8}" y="${T + ph * (1 - t) + 5}" text-anchor="end" font-size="${PX.axis}" fill="${ink}">${num(y0 + ys_ * t)}</text>`; });
     ser.forEach((s, j) => { const cl = R.color_map[R.items[j]]; g += s.points.map((p) => `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="6" fill="${cl}"/>`).join(''); });
-    const legend = R.legend ? `<g font-size="16" fill="${ink}">${ser.map((s, j) => `<rect x="${L + j * 130}" y="4" width="12" height="12" fill="${R.color_map[R.items[j]]}"/><text x="${L + j * 130 + 18}" y="15">${esc(s.name)}</text>`).join('')}</g>` : '';
+    const legend = R.legend ? `<g font-size="${PX.legend}" fill="${ink}">${ser.map((s, j) => `<rect x="${L + j * 130}" y="4" width="12" height="12" fill="${R.color_map[R.items[j]]}"/><text x="${L + j * 130 + 18}" y="15">${esc(s.name)}</text>`).join('')}</g>` : '';
     host.innerHTML = `<svg xmlns="${NS}" viewBox="0 0 ${W} ${H}" width="100%" height="100%" role="img" aria-label="${esc(c.title || '图表')}" style="font-family:inherit">${legend}${g}</svg>`;
   }
   window.DeckChart = { resolve, draw, mode: surfaceMode, contract: CT };

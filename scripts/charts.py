@@ -302,11 +302,11 @@ _NF = LIMITS["chart"]["contract"]["axis_negative_floor"]
 
 
 def _nice_floor(v: float) -> float:
-    """不大于 v（负数）的整齐刻度：1、2、2.5、5、10 × 10^n。"""
+    """不大于 v（负数）的整齐刻度：limits.json 的 axis_negative_floor.steps × 10^n（HTML、编译、核验同源）。"""
     import math
     m = abs(v)
     mag = 10 ** math.floor(math.log10(m))
-    for k in (1, 2, 2.5, 5, 10):
+    for k in _NF["steps"]:
         if k * mag >= m:
             return -k * mag
     return -10 * mag

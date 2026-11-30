@@ -14,6 +14,8 @@ const opt = (k, d) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] :
 if (!cmd || !deckArg) { console.error('usage: web_export.mjs <audit|shots|pdf|pptx-image|pptx|plan> deck.html [out] [--assets DIR] [--shots DIR] [--from-shots DIR] [--dpr 2|3] [--force]'); process.exit(2); }
 const deckPath = path.resolve(deckArg), deckUrl = pathToFileURL(deckPath).href;
 const J = (o) => JSON.stringify(o, null, 2);
+/* 阈值单一事实来源：scripts/limits.json。审计的最小字号 = 正文下限 pt × 4/3（容差 0.01px）（与 compile.py 的 W-PT 同源） */
+const LIM = JSON.parse(fs.readFileSync(path.join(HERE, 'limits.json'), 'utf8')), MIN_PX = +(LIM.type.min_pt.text * 4 / 3 - 0.01).toFixed(2);
 const die = (errs) => { console.error(J({ status: 'ERROR', errors: errs })); process.exit(2); };
 
 /* ---- 路径守卫 + 原子写入：与 scripts/model.py 的 guard_paths / place_atomic 同口径 ----
@@ -514,7 +516,7 @@ try {
     const count = await page.evaluate(() => window.Deck.count);
     for (let i = 0; i < count; i++) {
       await page.evaluate((k) => window.Deck.show(k), i);
-      const s = await page.evaluate((idx) => {
+      const s = await page.evaluate(([idx, MINPX]) => {
         const S = document.querySelectorAll('.dk-stage > .slide')[idx], SR = S.getBoundingClientRect(), out = { overflow: [], small: [], broken: [], chartErr: [], contrast: [], contrastUnknown: [], fonts: [], motion: { n: 0, steps: 0, ends: 0, bad: [] }, textLen: 0 };
         const rgba = (c) => { const m = /rgba?\(([^)]+)\)/.exec(c); if (!m) return null; const p = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); return { r: p[0], g: p[1], b: p[2], a: p[3] ?? 1 }; };
         const lum = (c) => { const f = v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }; return .2126 * f(c.r) + .7152 * f(c.g) + .0722 * f(c.b); };
@@ -526,12 +528,17 @@ try {
           const own = [...el.childNodes].some(k => k.nodeType === 3 && k.textContent.trim());
           if (own) {
             out.textLen += el.textContent.length;
-            const fs = parseFloat(cs.fontSize); if (fs < 16 && !el.closest('[data-x=skip]')) out.small.push(`${id} ${fs}px`);
+            const fs = parseFloat(cs.fontSize); if (fs < MINPX && !el.closest('[data-x=skip]')) out.small.push(`${id} ${fs}px`);
             if (el.scrollWidth > el.clientWidth + 2 && cs.overflow !== 'visible') out.overflow.push(`${id} scrollW ${el.scrollWidth}>${el.clientWidth}`);
             if (el.scrollHeight > el.clientHeight + 2 && cs.overflowY !== 'visible' && cs.display !== 'inline') out.overflow.push(`${id} scrollH ${el.scrollHeight}>${el.clientHeight}`);
             const f = cs.fontFamily.split(',')[0].replace(/["']/g, '').trim(); if (!seen.has(f)) { seen.add(f); if (!/^(serif|sans-serif|monospace|system-ui|ui-.*)$/.test(f) && !avail(f)) out.fonts.push(f); }
             // contrast vs nearest opaque ancestor background
             let bg = null, unknown = false; for (let e = el; e && !bg; e = e.parentElement) { const c2 = getComputedStyle(e); if (c2.backgroundImage !== 'none') { unknown = true; break; } const c = rgba(c2.backgroundColor); if (c && c.a > .95) bg = c; }
+            // 文字正下方最上层的“实色兄弟层”（如纵深板）才是真实底色；它必须完整包住文字框，否则按未知处理
+            if (bg && !unknown && r.width && r.height) { const px0 = r.left + r.width / 2, py0 = r.top + r.height / 2; if (px0 >= 0 && py0 >= 0 && px0 <= innerWidth && py0 <= innerHeight) {
+              for (const u of document.elementsFromPoint(px0, py0)) { if (u === el || el.contains(u) || u.contains(el) || !S.contains(u) || u === S) continue;
+                const ub = rgba(getComputedStyle(u).backgroundColor); if (getComputedStyle(u).backgroundImage !== 'none' || /^(IMG|CANVAS|VIDEO|svg)$/i.test(u.tagName)) break;
+                if (ub && ub.a > .95) { const ur = u.getBoundingClientRect(); if (ur.left <= r.left + 1 && ur.right >= r.right - 1 && ur.top <= r.top + 1 && ur.bottom >= r.bottom - 1) bg = ub; else unknown = true; break; } } } }
             // 文字下方（同页、非祖先）若压着图片/画布/SVG/视频/渐变层，静态无法算出对比度：记 UNVERIFIED，不当作通过
             if (!unknown && r.width && r.height) { const px = r.left + r.width / 2, py = r.top + r.height / 2; if (px < 0 || py < 0 || px > innerWidth || py > innerHeight) unknown = true; else if (document.elementsFromPoint(px, py).some(u => u !== el && !el.contains(u) && !u.contains(el) && S.contains(u) && (/^(IMG|CANVAS|VIDEO|svg)$/i.test(u.tagName) || getComputedStyle(u).backgroundImage !== 'none'))) unknown = true; }
             if (!bg && !unknown) unknown = true;
@@ -550,7 +557,7 @@ try {
         });
         out.hasTitle = !!S.querySelector('h1,h2'); out.transition = S.dataset.transition || null; out.role = S.dataset.role || null; out.hasNotes = !!(S.querySelector('aside.notes') || S.dataset.notes);
         return out;
-      }, i);
+      }, [i, MIN_PX]);
       await shot(page, `slide-${String(i + 1).padStart(2, '0')}.png`);
       R.slides.push({ page: i + 1, ...s });
     }
@@ -558,7 +565,7 @@ try {
     add('Web', 'deck loads, slides found', count > 0 ? 'PASS' : 'BLOCK', `${count} slides`);
     add('Web', 'no console errors / failed requests', logs.length ? 'BLOCK' : 'PASS', logs.slice(0, 5).join(' | ') || 'clean');
     add('设计', 'text overflow / outside stage', all('overflow').length ? 'BLOCK' : 'PASS', all('overflow').slice(0, 6).join('; ') || 'none');
-    add('设计', 'min text size ≥ 16px / image resolution', all('small').length ? 'WARN' : 'PASS', all('small').slice(0, 6).join('; ') || 'none');
+    add('设计', `min text size ≥ ${MIN_PX}px (limits.json min_pt.text ${LIM.type.min_pt.text}pt) / image resolution`, all('small').length ? 'WARN' : 'PASS', all('small').slice(0, 6).join('; ') || 'none');
     add('设计', 'charts drawn (HTML ↔ PPTX parity)', all('chartErr').length ? 'BLOCK' : 'PASS', all('chartErr').join('; ') || 'none');
     add('设计', 'broken images', all('broken').length ? 'BLOCK' : 'PASS', all('broken').join('; ') || 'none');
     add('设计', 'text contrast on flat backgrounds (WCAG AA; image/gradient bg = UNVERIFIED)', all('contrast').length ? 'BLOCK' : all('contrastUnknown').length ? 'UNVERIFIED' : 'PASS',

@@ -28,7 +28,19 @@ window.DK_CONTRACT = {
     "bar",
     "line"
    ],
-   "factor": 1.25
+   "factor": 1.25,
+   "steps": [
+    1,
+    1.5,
+    2,
+    2.5,
+    3,
+    4,
+    5,
+    6,
+    8,
+    10
+   ]
   },
   "highlight": {
    "kind": "bar",
@@ -62,5 +74,12 @@ window.DK_CONTRACT = {
    "grid": "#333A45",
    "rule": "#4B5563"
   }
+ },
+ "font_pt": {
+  "title": 15,
+  "legend": 14,
+  "axis": 14,
+  "label": 14,
+  "table": 18
  }
 };
