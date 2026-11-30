@@ -4,6 +4,9 @@
    无 API、无队列、无第二套导出器：只顺序调用 web_export.mjs 与 web_verify.py。
    覆盖保护：out 已存在默认拒绝；--force 时先在同级暂存目录完整构建，成功后才替换，失败不动旧产物并清理暂存。
 
+   默认 production；--draft 退回草稿口径。--design-signoff FILE 为人工签收（sha 绑定 design-report.json）。设计步骤产物：reports/design-report.json、contact-sheet.png、grayscale-sheet.png。
+   PyMuPDF 缺失 = 允许的例外（pymupdf）：封装无损核验由 pypdf 完成，渲染交叉验证入 limitations。
+
    发行门禁（gate，唯一口径）：
      BLOCKED               任一核验 BLOCK、任一步骤失败、渲染不确定（两次独立渲染的 PNG 不同）、或存在未获允许的 UNVERIFIED。不生成可下载清单。
      PASS_WITH_LIMITATIONS 无 BLOCK；UNVERIFIED 只剩“允许的例外”，并逐条写入 release.json 的 limitations：
@@ -17,9 +20,9 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(HERE, '..');
-const argv = process.argv.slice(2), deck = argv[0], opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; }, FORCE = argv.includes('--force');
+const argv = process.argv.slice(2), deck = argv[0], opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; }, FORCE = argv.includes('--force'), DRAFT = argv.includes('--draft');
 const die = (m) => { console.error('ERROR ' + m); process.exit(2); };
-if (!deck || !opt('--out')) die('usage: release.mjs deck.html --out dist/NAME [--dpr 2|3] [--force] [--allow-unverified libreoffice,contrast] [--powerpoint-evidence FILE]');
+if (!deck || !opt('--out')) die('usage: release.mjs deck.html --out dist/NAME [--dpr 2|3] [--force] [--allow-unverified libreoffice,contrast] [--powerpoint-evidence FILE] [--design-signoff FILE] [--draft]');
 const deckPath = path.resolve(deck), out = path.resolve(opt('--out')), dpr = opt('--dpr', '2');
 const ALLOW = new Set((opt('--allow-unverified', '') || '').split(',').filter(Boolean));
 for (const a of ALLOW) if (!['libreoffice', 'contrast'].includes(a)) die(`--allow-unverified 只接受 libreoffice | contrast（powerpoint 永远是披露例外）: ${a}`);
@@ -54,14 +57,37 @@ try {
     await sh('baseline', 'node', E('shots', deckPath, '--shots', B, '--dpr', dpr)),                    // 另起浏览器上下文再渲染一次：独立基准，同时检验渲染确定性
     await sh('pdf', 'node', E('pdf', deckPath, path.join(dl, F.pdf), '--from-shots', A)),
     await sh('pptx-image', 'node', E('pptx-image', deckPath, path.join(dl, F.image), '--from-shots', A)),
-    await sh('pptx', 'node', E('pptx', deckPath, path.join(dl, F.editable), '--assets', path.join(work, 'assets')), { PYTHON: PY }),
+    await sh('pptx', 'node', E('pptx', deckPath, path.join(dl, F.editable), '--assets', path.join(work, 'assets'), ...(DRAFT ? [] : ['--production'])), { PYTHON: PY }),
   ];
   const bad = steps.find((s) => s.code !== 0);
+  if (bad && bad.label === 'pptx' && /E-PENDING/.test(bad.out)) {   // 设计判断未完成：不是工具故障，是稿件 BLOCK（退出码 1），并留下可读的 release.json
+    const detail = bad.out.split('\n').filter((l) => /E-PENDING/.test(l)).map((l) => l.replace(/^[\s"]+|[",\s]+$/g, '')).slice(0, 12);
+    const rj = { name: slug, version, gate: 'BLOCKED', mode: 'production', counts: { PASS: 0, BLOCK: detail.length, UNVERIFIED: 0 }, checks: detail.map((d) => ({ area: '设计意图', name: 'E-PENDING: design judgement still a placeholder (production)', status: 'BLOCK', detail: d })), limitations: [{ kind: 'BLOCK', code: 'E-PENDING', detail: '设计判断仍是占位：补 data-focus / data-rationale / deck-meta 的受众、目标、主张与 brief 后重跑；--draft 可降为草稿口径（不得当作发行）' }], files: [] };
+    const dest = out + '.BLOCKED'; fs.rmSync(dest, { recursive: true, force: true }); fs.writeFileSync(path.join(stage, 'release.json'), JSON.stringify(rj, null, 2)); fs.rmSync(dl, { recursive: true, force: true }); fs.rmSync(work, { recursive: true, force: true }); fs.renameSync(stage, dest); ok = true;
+    console.log(JSON.stringify({ gate: 'BLOCKED', out: dest, reason: 'E-PENDING', details: detail }, null, 2)); process.exitCode = 1; throw Object.assign(new Error('__blocked__'), { handled: true });
+  }
   if (bad) throw new Error(`${bad.label} 失败，未发布任何文件:\n${bad.out.slice(-1500)}`);
   const au = await sh('audit', 'node', E('audit', path.join(site, 'deck.html'), '--shots', path.join(work, 'audit')));   // 退出码 0 PASS / 1 BLOCK / 4 UNVERIFIED，均需解析 JSON
   let auditChecks; try { auditChecks = JSON.parse(au.out.slice(au.out.indexOf('{'))).checks.map((c) => ({ ...c, area: 'Web审计/' + c.area })); } catch { auditChecks = [{ area: 'Web审计', name: 'web audit executed on production site', status: 'BLOCK', detail: au.out.slice(-400) }]; }
   for (const f of fs.readdirSync(dl)) if (/\.(plan(\.manifest)?|pdf-report|image-pptx-report)\.json$/.test(f)) fs.renameSync(path.join(dl, f), path.join(/\.plan/.test(f) ? work : rep, f));
   const stem = (n) => n.replace(/\.(pdf|pptx)$/, '');
+  // design 步骤：占用率 / 最大连续空白 / 版面签名 / 主角重量比 / 灰度层级 / 跨页重复；只量事实，不评价好看与否
+  const planFile = path.join(work, `${stem(F.editable)}.plan.json`), designDir = path.join(rep, 'design');
+  const ds = await sh('design', PY, ['scripts/design_report.py', '--plan', planFile, '--shots', B, '--out', designDir, '--json', path.join(rep, 'design-report.json')]);
+  if (ds.code !== 0) throw new Error('design 步骤失败（输入错误）:\n' + ds.out.slice(-1000));
+  for (const f of ['contact-sheet.png', 'grayscale-sheet.png']) fs.renameSync(path.join(designDir, f), path.join(rep, f));
+  fs.rmSync(designDir, { recursive: true, force: true });
+  const designRep = JSON.parse(fs.readFileSync(path.join(rep, 'design-report.json'), 'utf8')), designSha = sha(path.join(rep, 'design-report.json'));
+  let signoff = null, signoffNote = null;
+  if (opt('--design-signoff')) {
+    try {
+      const ev = JSON.parse(fs.readFileSync(path.resolve(opt('--design-signoff')), 'utf8')), need = designRep.review_list.map((r) => r.id), got = new Set((ev.pages_reviewed || []).map(String));
+      if (ev.design_report_sha256 !== designSha) signoffNote = '签收绑定的 design-report.json SHA-256 与本次不符（稿件或渲染已变化，须重新签收）';
+      else if (!ev.reviewer || !ev.date || ev.decision !== 'accept') signoffNote = '签收缺 reviewer / date，或 decision 不是 accept';
+      else if (need.some((id) => !got.has(id))) signoffNote = `签收未覆盖待看页: ${need.filter((id) => !got.has(id)).join(',')}`;
+      else signoff = ev;
+    } catch (e) { signoffNote = '签收文件无法解析: ' + e.message; }
+  }
   const v = await sh('verify', PY, ['scripts/web_verify.py', '--pptx', path.join(dl, F.editable), '--manifest', path.join(work, `${stem(F.editable)}.plan.manifest.json`), '--pdf', path.join(dl, F.pdf), '--pdf-report', path.join(rep, `${stem(F.pdf)}.pdf-report.json`),
     '--image-pptx', path.join(dl, F.image), '--image-pptx-report', path.join(rep, `${stem(F.image)}.image-pptx-report.json`), '--shots', B, '--render-pptx', '--out', path.join(work, 'verify'), '--json', path.join(work, 'verify.json')]);
   if (v.code === 2 || !fs.existsSync(path.join(work, 'verify.json'))) throw new Error('verify 输入错误:\n' + v.out.slice(-1500));
@@ -76,15 +102,21 @@ try {
   if (opt('--powerpoint-evidence')) {
     try { const ev = JSON.parse(fs.readFileSync(path.resolve(opt('--powerpoint-evidence')), 'utf8')); if (ev.editable_pptx_sha256 === editSha && ev.application && ev.reviewer && ev.date) pptEvidence = ev; } catch { /* ignored: stays UNVERIFIED */ }
   }
-  const kind = (c) => /PowerPoint/.test(c.name) ? 'powerpoint' : /text contrast/.test(c.name) ? 'contrast' : /LibreOffice|visual fidelity/.test(c.name) ? 'libreoffice' : 'other';
+  const kind = (c) => /PowerPoint/.test(c.name) ? 'powerpoint' : /text contrast/.test(c.name) ? 'contrast' : /LibreOffice|visual fidelity/.test(c.name) ? 'libreoffice' : /PyMuPDF/.test(c.name) ? 'pymupdf' : 'other';
   for (const c of checks) if (c.status === 'UNVERIFIED' && kind(c) === 'powerpoint' && pptEvidence) { c.status = 'PASS'; c.detail = `evidence: ${pptEvidence.application}, ${pptEvidence.reviewer}, ${pptEvidence.date}`; }
   const blocks = checks.filter((c) => c.status === 'BLOCK'), unv = checks.filter((c) => c.status === 'UNVERIFIED');
-  const disallowed = unv.filter((c) => { const k = kind(c); return !(k === 'powerpoint' || (k === 'libreoffice' && ALLOW.has('libreoffice')) || (k === 'contrast' && ALLOW.has('contrast'))); });
-  const gate = blocks.length || disallowed.length ? 'BLOCKED' : unv.length ? 'PASS_WITH_LIMITATIONS' : 'PASS';
+  const disallowed = unv.filter((c) => { const k = kind(c); return !(k === 'powerpoint' || k === 'pymupdf' || (k === 'libreoffice' && ALLOW.has('libreoffice')) || (k === 'contrast' && ALLOW.has('contrast'))); });
+  const needSignoff = designRep.review_list.length > 0 && !signoff;
+  const gate = blocks.length || disallowed.length ? 'BLOCKED' : unv.length || needSignoff ? 'PASS_WITH_LIMITATIONS' : 'PASS';
   const limitations = [
     ...unv.map((c) => ({ kind: 'UNVERIFIED', area: c.area, name: c.name, detail: c.detail, allowed: !disallowed.includes(c) })),
     ...checks.filter((c) => c.status === 'WARN').map((c) => ({ kind: 'WARN', area: c.area, name: c.name, detail: c.detail })),
-    ...(vr.downgrades || []).map((d) => ({ kind: 'DOWNGRADE', ...d })),
+    ...(vr.downgrades || []).map((d) => ({ kind: 'DOWNGRADE', area: '导出降级', name: `${d.id} @p${d.page}`, detail: d.why, ...d })),
+    ...designRep.findings.map((f) => ({ kind: 'DESIGN', code: f.code, area: '设计意图', name: `${f.code} ${f.where}`, detail: f.message })),
+    ...designRep.review_list.map((r) => ({ kind: 'HUMAN_REVIEW', area: '待人看的页', name: `p${r.page} ${r.id}`, page: r.page, id: r.id, detail: r.why.join('；'), numbers: r.numbers, signed_off: !!signoff })),
+    ...(signoff ? [{ kind: 'DESIGN_SIGNOFF', area: '人工签收', name: signoff.reviewer, detail: `${signoff.reviewer} @ ${signoff.date} 签收 ${designRep.review_list.length} 页（design-report sha ${designSha.slice(0, 12)}…）` }]
+      : [{ kind: 'HUMAN_REVIEW_PENDING', area: '人工签收', name: '--design-signoff', detail: signoffNote || '未提供 --design-signoff：review_list 中的页须由人看过（对照 contact-sheet.png / grayscale-sheet.png）并签收；机器不输出「好看 / 不好看」' }]),
+    ...(DRAFT ? [{ kind: 'DRAFT_MODE', area: '设计意图', name: '--draft', detail: '以草稿口径发行：未启用 production 的 E-PENDING 阻断；不得当作正式发行' }] : []),
     { kind: 'SCOPE', detail: '像素一致只对应同一渲染环境（同一 Chromium、视口、DPR、字体、图片、动画终态）的基准；不同设备/播放器的显示差异未验证。' },
     { kind: 'SCOPE', detail: '可编辑 PPTX 与 HTML 的换行、字重、行高可能存在差异；不承诺跨渲染器 100% 一致。' },
   ];
@@ -92,7 +124,7 @@ try {
   const labels = { [F.pdf]: 'PDF · 像素一致图像页（文字不可选）', [F.image]: 'PPTX · 展示版（整页图像，不可编辑）', [F.editable]: 'PPTX · 可编辑（原生对象，含披露的局部栅格）' };
   const files = [F.pdf, F.image, F.editable].map((f) => { const p = path.join(dl, f); return { name: f, path: `downloads/${f}`, bytes: fs.statSync(p).size, sha256: sha(p), kind: path.extname(f).slice(1), label: labels[f] }; });
   const pdfRep = JSON.parse(fs.readFileSync(path.join(rep, `${stem(F.pdf)}.pdf-report.json`), 'utf8'));
-  const release = { name: slug, version, gate, verify_status: vr.status, powerpoint: pptEvidence ? 'PASS' : 'UNVERIFIED', pdf: { mode: pdfRep.mode, dpr: pdfRep.dpr, claim: pdfRep.claim }, stats: vr.stats, files, counts: { PASS: checks.filter((c) => c.status === 'PASS').length, BLOCK: blocks.length, UNVERIFIED: unv.length }, limitations, checks: checks.map(({ area, name, status, detail }) => ({ area, name, status, detail: String(detail).slice(0, 400) })) };
+  const release = { name: slug, version, gate, mode: DRAFT ? 'draft' : 'production', design: { report: 'reports/design-report.json', sha256: designSha, status: designRep.status, review_pages: designRep.review_list.map((r) => r.id), signed_off: !!signoff },  verify_status: vr.status, powerpoint: pptEvidence ? 'PASS' : 'UNVERIFIED', pdf: { mode: pdfRep.mode, dpr: pdfRep.dpr, claim: pdfRep.claim }, stats: vr.stats, files, counts: { PASS: checks.filter((c) => c.status === 'PASS').length, BLOCK: blocks.length, UNVERIFIED: unv.length }, limitations, checks: checks.map(({ area, name, status, detail }) => ({ area, name, status, detail: String(detail).slice(0, 400) })) };
   fs.writeFileSync(path.join(stage, 'release.json'), JSON.stringify(release, null, 2));
   fs.writeFileSync(path.join(stage, 'verify.json'), JSON.stringify({ ...vr, checks }, null, 2));
   fs.writeFileSync(path.join(stage, 'SHA256SUMS'), files.map((f) => `${f.sha256}  downloads/${f.name}`).join('\n') + '\n');
@@ -111,5 +143,5 @@ try {
   ok = true;
   console.log(JSON.stringify({ gate, out: dest, verify_status: vr.status, counts: release.counts, files: files.map((f) => ({ name: f.name, bytes: f.bytes, sha256: f.sha256 })), stats: vr.stats?.by_result, limitations: limitations.filter((l) => l.kind !== 'SCOPE').length }, null, 2));
   if (gate === 'BLOCKED') process.exitCode = 1;
-} catch (e) { console.error(String(e.message || e)); process.exitCode = 1; }
+} catch (e) { if (!e.handled) { console.error(String(e.message || e)); process.exitCode = 1; } }
 finally { if (!ok) fs.rmSync(stage, { recursive: true, force: true }); }

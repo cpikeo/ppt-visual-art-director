@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · Web Presentation runtime v23.0.0
+/* PPT Visual Art Director · Web Presentation runtime v25.0.0
    Contract: <section class="slide" data-role data-transition data-notes> … elements with data-m (motion) / data-step (build).
    Content is visible by default (no JS → slides stack as a readable page); motion is layered on by WAAPI, so a JS failure never hides content.
    State separation: EXPORT (?export) is URL-only and static; IMMERSIVE follows the real fullscreenchange. They never read each other. */
@@ -20,7 +20,7 @@ const PRESET = {
   scale: () => [{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'none' }],
   wipe:  (el) => [{ clipPath: CLIP[el.dataset.dir || 'l'] }, { clipPath: 'inset(0 0 0 0)' }],
   mask:  () => [{ clipPath: 'inset(0 0 100% 0)', transform: 'translateY(40%)' }, { clipPath: 'inset(0 0 -10% 0)', transform: 'none' }],
-  grow:  (el) => [{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }].map(k => k),
+  grow:  () => [{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }],
   growx: () => [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }],
 };
 let busyUntil = 0, slides = [], cur = -1, step = 0, maxStep = [], trans = [], digits = '', digitTimer = 0, errors = 0, startedAt = 0;

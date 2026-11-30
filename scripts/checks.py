@@ -25,6 +25,8 @@ def validate(plan: Dict[str, Any], asset_root: Path, production: bool = False, v
     assets = plan.get("assets") or {}
     pn_cfg = page_numbers(plan)
 
+    _check_deck_pending(rep, plan, production)
+
     rhythm = plan.get("rhythm")
     if rhythm and len(rhythm) != len(pages):
         rep.soft("W-RHYTHM", "整稿", f"rhythm 有 {len(rhythm)} 条，页数 {len(pages)}；按页一一对应")
@@ -599,7 +601,7 @@ def check_chart(loc: str, el: Dict[str, Any], plan: Dict[str, Any], page: Dict[s
                  f"value_axis.note「{str(axis['note'])[:40]}」不会画进图里：截轴起点要读者看得见，"
                  f"必须落到页面的 caption、轴名或图题上")
 
-INVISIBLE_RATIO = 1.5   # 系列色对承载面低于此值：肉眼几乎看不见，直接阻断
+INVISIBLE_RATIO = LIMITS["chart"]["contract"]["invisible_ratio"]   # 系列色对承载面低于此值：肉眼几乎看不见，直接阻断（limits.json 是唯一出处；web/chart.js 同值）
 
 CAPS_LABEL = re.compile(r"^[A-Z][A-Z0-9 &/·.\-–—]{2,23}$")
 
@@ -647,6 +649,25 @@ def _visual_weight(el: Dict[str, Any], box: Tuple[float, float, float, float]) -
     return 0.0
 
 
+_UNDECLARED = "未声明"
+
+
+def _check_deck_pending(rep: Report, plan: Dict[str, Any], production: bool) -> None:
+    """整稿级占位：deck-meta 缺失时 web 导出写「未声明」。草稿只提示 W-PENDING；--production 阻断 E-PENDING。"""
+    miss = [k for k in ("audience", "goal", "core_claim") if _UNDECLARED in str(plan.get(k) or "")]
+    brief = plan.get("brief") or {}
+    miss += [f"brief.{k}" for k in ("insight", "concept") if _UNDECLARED in str(brief.get(k) or "")]
+    if any(_UNDECLARED in str(v) for v in (brief.get("veto") or [])):
+        miss.append("brief.veto")
+    if not miss:
+        return
+    msg = f"整稿字段仍是占位「{_UNDECLARED}」：{'、'.join(miss)}。在 deck-meta 里写出受众 / 目标 / 核心主张与视觉概念（含否决项）"
+    if production:
+        rep.hard("E-PENDING", "整稿", msg)
+    else:
+        rep.soft("W-PENDING", "整稿", msg + "（草稿可继续；--production 会阻断）")
+
+
 def _check_design_intent(rep: Report, pid: str, page: Dict[str, Any], ids: set, production: bool) -> None:
     """设计意图的“记录一致性”：判断是否已做、声明与元素是否自相矛盾。不评价构图好不好。
     草稿模式：待判断只给 W-PENDING；生产模式（--production）：待判断即阻断 E-PENDING。"""
@@ -683,8 +704,8 @@ def M_pending(page: Dict[str, Any]) -> List[str]:
     return pending_fields(page)
 
 
-def _check_dominance(rep: Report, pid: str, page: Dict[str, Any], focus: str, boxes: Dict[str, Any], items: List[Dict[str, Any]]) -> None:
-    """focus_element 说它是主角，那尺度上它要真的压得住：与同页最重的非承载元素比较。"""
+def hero_measure(page: Dict[str, Any], focus: str, boxes: Dict[str, Any], items: List[Dict[str, Any]]) -> Optional[Tuple[float, str, float]]:
+    """(主角重量, 最重配角 id, 配角重量)；无从比较返回 None。check 与 design_report 共用，口径只此一处。"""
     weights: Dict[str, float] = {}
     for it in items:
         el = it["el"]
@@ -694,16 +715,24 @@ def _check_dominance(rep: Report, pid: str, page: Dict[str, Any], focus: str, bo
         if eid in boxes and eid != "bar":
             weights[eid] = _visual_weight(el, boxes[eid])
     if focus not in weights or len(weights) < 2:
-        return
+        return None
     others = {k: v for k, v in weights.items() if k != focus and v > 0}
     if not others:
-        return
+        return None
     top_id, top_w = max(others.items(), key=lambda kv: kv[1])
-    mine = weights[focus]
+    return weights[focus], top_id, top_w
+
+
+def _check_dominance(rep: Report, pid: str, page: Dict[str, Any], focus: str, boxes: Dict[str, Any], items: List[Dict[str, Any]]) -> None:
+    """focus_element 说它是主角，那尺度上它要真的压得住：与同页最重的非承载元素比较。"""
+    m = hero_measure(page, focus, boxes, items)
+    if m is None:
+        return
+    mine, top_id, top_w = m
     ratio = max(1.15, float((page.get("composition") or {}).get("hero_ratio") or 0))   # 页面声明的主角:配角最低比
     if mine < top_w * ratio:
         rep.soft("W-DOMINANT", f"{pid}/{focus}",
-                 f"声明的主角「{focus}」视觉重量（≈{mine:.2f} in²）未达「{top_id}」（≈{top_w:.2f} in²）的 {ratio:g} 倍："
+                 f"声明的主角「{focus}」视觉重量（≈{mine:.2f} in²）未达「{top_id}」（≈{top_w:.2f} in²）的 {ratio:g} 倍：\n"
                  f"放大主角、缩小或灰化配角，或改 focus_element；若本页确为并列，删掉 focus_element")
 
 

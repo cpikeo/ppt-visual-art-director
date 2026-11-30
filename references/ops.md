@@ -30,14 +30,13 @@
 | `V-BLEED` `V-CLIP` | 文字落在出血元素里被裁（确认不含信息）；没声明出血的文字出页即阻断 |
 | `W-FUSION` `I-FUSION` | 同页多图明度/冷暖/色度差超限（只量可计算部分，不评美）；换图或改裁切，有意并置则写 `composition.exception` |
 | `W-CONTRAST` `V-CONTRAST` `W-BUSY` `W-PPI` | 对比不足（文字压图为真实像素量测）、纹理过强、分辨率低；换墨色或落点、改 `crop_focus`、重做简报，不靠浓遮罩 |
-| `W-COVER` `W-RUNS` | 文字落在上层色块或图上；原有混排被统一，用 `runs` 写明 |
 | `V-TEXT-RENDER` `V-FONT` | 元素的字未落在自己框内渲染；声明字体未参与渲染（降为 UNVERIFIED） |
 | `W-FONT-FACE` `I-FONT-FACE` | 家族匹配、地区字面没匹配（如简体取到日文字面）或无法判定；降为 UNVERIFIED，直/骨/门/者等共码位字形须人在 PowerPoint 复核 |
 | `V-ORPHAN` | 文本元素折行后末行只剩一个字（`limits.json` → `render_check.orphan_min_chars`，现为 4：短说明里的孤字最显眼）；图表轴与表格单元格不判。改文案或框宽；配方内的步骤、对照、大数字正文已在编译期做估算防护（`Ctx.widow_w`），渲染兜底仍是这条 |
 | `V-SPACE` `V-RHYTHM` | 渲染量测（`scripts/spatial.py`，阈值 `limits.json` → `space`）：声明的 `temperament` 与实际占用/空白不符、未声明功能的整页过疏或大块空白、`negative_space.role=focus` 的空白离主角过远、连续 3 页版面分区几乎相同。SOFT，只指出位置；接受就写理由，不靠调阈值 |
 | `V-NOTES` `V-ALT` | 成品备注/替代文字与 plan 不一致；重新编译 |
 | `E-GEOM` `E-ID` `E-PAGE` `E-SHAPE` `E-TEXT` | 结构类硬错误：元素缺坐标或 group 无子元素；页 id 重复；文字/图表压到页码保留框；shape 无填充无描边；文本为空；。按提示改 plan 或路径 |
-| `W-PT` `W-BOUND` `W-PAGE` `W-RHYTHM` `W-ANCHOR` `W-REF` `W-SHAPE` | 字号低于 `type.min_pt`；改动后出画布；`page_numbers.hide` 里不是页 id；`rhythm` 条数≠页数；锚点相关；锚点目标宽或高为 0；闭合路径写了箭头（忽略） |
+| `W-PT` `W-PAGE` `W-RHYTHM` `W-ANCHOR` `W-REF` `W-SHAPE` | 字号低于 `type.min_pt`；`page_numbers.hide` 里不是页 id；`rhythm` 条数≠页数；锚点相关；锚点目标宽或高为 0；闭合路径写了箭头（忽略） |
 | `I-ART` `I-GRID` `I-GROUP` `I-PAGE` `I-LABEL` `I-AXIS` | 提示级：有图却没写 `brief.art`；`grid=none` 没写破格理由；group 几何由子元素推出；图片压到页码角区；直标色非显式 RGB 未核对对比；读不到数值轴显示状态 |
 | `V-OBJ` `V-ORDER` `V-PAGES` `V-PAGENO` `V-ASSET` `V-ROT` `V-RENDER` | verify 的对象层与环境：成品缺对象；叠放顺序≠声明；页数≠plan；声明隐藏的页码仍在；找不到素材原件无法比对内嵌字节；旋转未生效；**`V-RENDER`＝没有 LibreOffice，渲染核对未做（状态 UNVERIFIED，不是通过）** |
 
@@ -91,3 +90,42 @@ plan、素材与 PPTX 都视为不可信输入：素材路径限制在素材根�
 | `W-TEXT-TRANSFORM` `W-TEXT-INDENT` `W-FONT-VARIANT` `W-TEXT-STROKE` `W-TEXT-CLAMP` `W-RTL` | 对应 CSS 文字特性没有原生等价或未转换；PPTX 里保留完整文字 |
 | `W-SHADOW` `W-DECOR` `W-GRADIENT` | 阴影、文字装饰线、多色渐变简化；HTML/PDF 保留 |
 | `W-ASSET`（rights） | 栅格化与转换都不推断授权：版权只继承 `data-rights`（元素、祖先或子图），未声明一律 `pending` |
+
+## 诊断码补录（v25.0；由 `dev/tests/doc_lint.mjs` 保证「代码里的码 = 本文档里的码」）
+
+| 码 | 级别 | 含义 | 出处 |
+| --- | --- | --- | --- |
+| E-PENDING | HARD | production 下设计判断仍是占位：页 `design_state=draft` / 缺 `data-focus` / 缺 `data-rationale`，或 deck-meta 的受众、目标、主张、brief 仍是「未声明」。`release` 默认 production | checks.py |
+| W-PENDING | SOFT | 同上，草稿口径（`--draft` 或不带 `--production` 的 compile）只提示 | checks.py |
+| W-FOCUS | SOFT | `focus_mode=single` 缺 `focus_element`；主角指向装饰元素；声明了 `negative_space.role=focus` / `hero_ratio` 却无主角 | checks.py |
+| W-CLAIM | SOFT | 非开场/呼吸页没写 `data-claim`：页题是话题还是论断 | checks.py |
+| W-EMPTY | SOFT | 文本框几乎空 | checks.py |
+| W-GEOM | SOFT | 几何不寻常（贴边、近重叠等），需看一眼 | checks.py |
+| W-CROP | SOFT | 图片裁切后主体可能被切 | checks.py |
+| W-MONOTONY | SOFT | 整稿连续同构的模式信号 | checks.py |
+| W-RULE | SOFT | 标题下装饰线等无功能线条 | checks.py |
+| W-LABEL | SOFT | 无功能的英文小标签 | checks.py |
+| W-IMG-REUSE | SOFT | 同一素材多页复用 | checks.py |
+| I-CONTRAST | INFO | 对比度无法静态计算（图/渐变底），须人工看图 | checks.py |
+| I-OPEN | INFO | 开场页的构图提示 | checks.py |
+| V-HERO | SOFT | 声明了 `hero_ratio`，渲染后量得的主角:最重配角重量比低于声明（`design_report.py`，数字写进 limitations） | design_report.py |
+| V-GRAY | SOFT | 灰度总览里主角不是最抢眼的元素（只报排名与数字，不判好看） | design_report.py |
+| V-GEOM | HARD/SOFT | 成品 PPTX 与 plan 的几何不符 | verify.py |
+| V-STYLE | SOFT | 成品文字样式与 plan 不符 | verify.py |
+| V-TEXT | HARD | 成品文字内容与 plan 不符 | verify.py |
+| V-RUNS | SOFT | 逐 run 格式丢失 | verify.py |
+| V-CHART | HARD | 成品图表数据与 plan 不符 | verify.py |
+| V-PARTS | HARD | PPTX 包结构缺件 | verify.py |
+| V-PUNCT | SOFT | 标点禁则（行首/行尾）问题 | verify.py |
+| V-BLANK | SOFT | 渲染页近乎空白 | verify.py |
+| V-OVERFLOW | HARD | 渲染后文字溢出框 | verify.py |
+| V-FORMAT | HARD | 文件格式层面的问题 | verify.py |
+| I-SKIP | INFO | `data-x=skip` 元素只在 HTML/PDF 保留 | web_export.mjs |
+| W-CHART-CONTRACT | SOFT | 图表契约字段与 limits.json 默认不一致 | web_export.mjs |
+| W-DESIGN | SOFT | `data-focus-el` / `data-temperament` / `data-negative` / `data-hero-ratio` / `data-reading-path` 写错（值不在枚举、元素 id 不存在）：该字段被丢弃，不静默生效 | web_export.mjs |
+
+### 退出码补录（v25.0）
+
+- `web_export.mjs` / `doctor.mjs`：浏览器无法启动 = 环境 **UNVERIFIED，退出码 4**，stderr 输出一行 JSON（`reason`：`ENV_BROWSER_LIBS | ENV_BROWSER_MISSING | ENV_BROWSER_SANDBOX | ENV_BROWSER_LAUNCH`），**不抛堆栈**。退出码 1 只表示稿件 BLOCK。
+- `release.mjs`：默认 production（`--draft` 退回草稿口径）；E-PENDING → `BLOCKED`、退出 1、结果落在 `<out>.BLOCKED/release.json`。`--design-signoff FILE` 为人工签收契约，sha 绑定本次 `design-report.json`；签收不会把 UNVERIFIED 变成 PASS。
+- PyMuPDF（AGPL）为可选：缺失时封装无损核验改用 pypdf，PPTX 渲染对照改用 pypdfium2，PDF「第二渲染器」交叉验证记 UNVERIFIED（允许例外 `pymupdf`，写入 limitations）。两者都没有 → 仍是不允许的 UNVERIFIED → BLOCKED。

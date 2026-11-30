@@ -39,3 +39,15 @@ python3 dev/evidence/measure.py > dev/evidence/metrics.json   # 与基线提交�
 ## 验证边界
 
 像素一致只对应同一渲染环境（Chromium、视口、DPR、字体、图片、动画终态）。可编辑 PPTX 与 HTML 的换行、字重、行高可能有差异，不承诺跨渲染器一致。Microsoft PowerPoint 实机、Safari、Firefox 未验证（UNVERIFIED）。机器只验证可计算的规则；原创性、叙事、审美需要人看图签收。
+
+
+## v25 速览
+
+```bash
+npm ci && pip install -r requirements.txt && npx playwright install chromium
+npm run doctor     # 环境自检（浏览器起不来 = 环境 UNVERIFIED，退出码 4）
+npm test           # check（版本/契约一致）+ 文档 lint + 引擎单测 + 导出与发行门禁测试
+node scripts/release.mjs deck.html --out dist/NAME [--design-signoff FILE] [--draft]
+npm run pack       # 确定性 zip + SHA-256 + 干净室核验
+```
+默认 production：设计意图未声明 → `BLOCKED (E-PENDING)`。design 步骤产出 `reports/design-report.json`、`contact-sheet.png`、`grayscale-sheet.png`。PyMuPDF（AGPL）可选。迁移与未完成项见 `CHANGELOG.md`。

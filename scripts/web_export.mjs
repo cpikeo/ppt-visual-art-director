@@ -2,7 +2,7 @@
 /* Web Presentation → audit / shots / PDF / PPTX.   node scripts/web_export.mjs <audit|shots|pdf|pptx-image|pptx|plan> deck.html [out] [--assets DIR] [--shots DIR] [--from-shots DIR] [--dpr 2|3]
    Deterministic: DOM (final state, motion off) → per-element strategy (native text/shape/image/chart | raster | skip) → plan.json → compile.py.
    Never screenshots a whole slide into a PPTX. Everything downgraded is written to the report, not hidden. */
-import { chromium } from 'playwright';
+import { launchBrowser } from './launch.mjs';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -14,6 +14,10 @@ const opt = (k, d) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] :
 if (!cmd || !deckArg) { console.error('usage: web_export.mjs <audit|shots|pdf|pptx-image|pptx|plan> deck.html [out] [--assets DIR] [--shots DIR] [--from-shots DIR] [--dpr 2|3] [--force]'); process.exit(2); }
 const deckPath = path.resolve(deckArg), deckUrl = pathToFileURL(deckPath).href;
 const J = (o) => JSON.stringify(o, null, 2);
+/* 设计意图的 HTML 写法（data-*）→ plan 字段。契约单一出处：dev/tests/contract_parity.mjs 核对它与 plan.schema.json、limits.json、web.md 一致。 */
+const DESIGN_ATTRS = {'focus-el': 'focus_element', 'temperament': 'temperament', 'negative': 'negative_space', 'hero-ratio': 'hero_ratio', 'reading-path': 'reading_path', 'exception': 'exception', 'motif': 'brief.motif'};
+const TEMPERAMENTS = ['open', 'immersive', 'editorial', 'architectural', 'museum', 'dense', 'dramatic'];
+const NEG_ROLES = ['focus', 'group', 'pause', 'direction', 'image_text'];
 /* 阈值单一事实来源：scripts/limits.json。审计的最小字号 = 正文下限 pt × 4/3（容差 0.01px）（与 compile.py 的 W-PT 同源） */
 const LIM = JSON.parse(fs.readFileSync(path.join(HERE, 'limits.json'), 'utf8')), MIN_PX = +(LIM.type.min_pt.text * 4 / 3 - 0.01).toFixed(2);
 const die = (errs) => { console.error(J({ status: 'ERROR', errors: errs })); process.exit(2); };
@@ -287,10 +291,24 @@ function extractSlide(idx, cfg) {
   };
   const scs = getComputedStyle(S), bgc = rgba(scs.backgroundColor);
   walk(S, true);
-  return { items, flags, marks, bg: bgc && bgc.a > 0 ? hex(bgc) : '#FFFFFF', role: S.dataset.role || 'build', focus: S.dataset.focus || '', rationale: S.dataset.rationale || '', concept: S.dataset.concept || '', notes: (S.querySelector('aside.notes')?.textContent || S.dataset.notes || '').trim(), title: (S.querySelector('h1,h2')?.textContent || '').trim().replace(/\s+/g, ' '), id: S.id || 'p' + (idx + 1) };
+  return { items, flags, marks, bg: bgc && bgc.a > 0 ? hex(bgc) : '#FFFFFF', role: S.dataset.role || 'build', focus: S.dataset.focus || '', rationale: S.dataset.rationale || '', concept: S.dataset.concept || '', claim: S.dataset.claim || '', design: { focusEl: S.dataset.focusEl || '', temperament: S.dataset.temperament || '', negative: S.dataset.negative || '', heroRatio: S.dataset.heroRatio || '', readingPath: S.dataset.readingPath || '', exception: S.dataset.exception || '', motif: S.dataset.motif || '' }, notes: (S.querySelector('aside.notes')?.textContent || S.dataset.notes || '').trim(), title: (S.querySelector('h1,h2')?.textContent || '').trim().replace(/\s+/g, ' '), id: S.id || 'p' + (idx + 1) };
 }
 
 /* ---------------- commands ---------------- */
+/* data-focus-el / data-temperament / data-negative / data-hero-ratio / data-reading-path / data-exception → plan.composition。
+   写错的值不静默吞掉：记 W-DESIGN 并丢弃该字段，由 --production 的 E-PENDING / W-FOCUS 兜底。 */
+function designComposition(ex, els, report, i) {
+  const d = ex.design || {}, comp = { strategy: 'free', source: 'author' }, bad = (m) => report.flags.push({ page: i + 1, id: ex.id, code: 'W-DESIGN', msg: m });
+  const planId = (hid) => (els.find((e) => e.id === hid || e.id.endsWith('_' + hid)) || {}).id;
+  if (d.focusEl) { const pid = planId(d.focusEl); if (pid) { comp.focus_mode = 'single'; ex._focusElement = pid; } else bad(`data-focus-el="${d.focusEl}" 没有对应的已导出元素（须是文字 / 图 / 图表的 id）`); }
+  if (d.temperament) { if (TEMPERAMENTS.includes(d.temperament)) comp.temperament = d.temperament; else bad(`data-temperament="${d.temperament}" 不在 ${TEMPERAMENTS.join('|')}`); }
+  if (d.negative) { const [role, ...w] = d.negative.split(':'); if (NEG_ROLES.includes(role.trim())) comp.negative_space = { role: role.trim(), ...(w.join(':').trim() ? { where: w.join(':').trim() } : {}) }; else bad(`data-negative 的角色 "${role}" 不在 ${NEG_ROLES.join('|')}（写法 role 或 role:位置）`); }
+  if (d.heroRatio) { const n = Number(d.heroRatio); if (Number.isFinite(n) && n >= 1) comp.hero_ratio = n; else bad(`data-hero-ratio="${d.heroRatio}" 须为 ≥ 1 的数（主角:次要的量级比）`); }
+  if (d.readingPath) { const ids = d.readingPath.split(/[,→>]+/).map((x) => x.trim()).filter(Boolean), miss = ids.filter((x) => !planId(x)); if (miss.length) bad(`data-reading-path 引用了不存在的元素: ${miss.join(',')}`); else comp.reading_path = ids.map(planId); }
+  if (d.exception) comp.exception = d.exception.trim();
+  return comp;
+}
+
 async function buildPlan(browser, assetsDir) {
   const { page, logs } = await open(browser, { dpr: 2, q: 'export' });
   const meta = await page.evaluate(() => JSON.parse(document.getElementById('deck-meta')?.textContent || '{}'));
@@ -298,11 +316,12 @@ async function buildPlan(browser, assetsDir) {
   fs.mkdirSync(assetsDir, { recursive: true });
   await page.addStyleTag({ content: `html.dk-iso,html.dk-iso body,html.dk-iso .dk-stage,html.dk-iso .dk-viewport,html.dk-iso .dk-fit{background:transparent!important}html.dk-iso .slide{background:transparent!important}html.dk-iso .slide *{visibility:hidden!important}html.dk-iso .slide [data-dk-iso],html.dk-iso .slide [data-dk-iso] *{visibility:visible!important}html.dk-iso .slide [data-dk-iso=self] *{visibility:hidden!important}` });
   const assets = {}, pages = [], manifest = [], pageInfo = [], report = { flags: [], logs };
-  let aid = 0;
+  let aid = 0; const motifs = [];
   for (let i = 0; i < count; i++) {
     await page.evaluate((k) => window.Deck.show(k), i);
     await page.waitForTimeout(60);
     const ex = await page.evaluate(extractSlide, i);
+    motifs.push(...(ex.design?.motif || '').split(/[,，]/).map((y) => y.trim()).filter(Boolean));
     const els = [];
     for (const e of ex.items) {
       if (e.skipped) { manifest.push({ page: i + 1, page_id: ex.id, id: e.id, type: e.type, strategy: e.strategy, result: e.skipped, src: e.src, reason: e.reason }); continue; }
@@ -346,10 +365,10 @@ async function buildPlan(browser, assetsDir) {
     ex.flags.filter(f => /^W-(SHADOW|DECOR|GRADIENT|WEIGHT|TEXT-|FONT-|RTL)/.test(f.code)).forEach(f => { const m = manifest.find(x => x.page === i + 1 && x.id === f.id && x.result === 'native'); if (m) { m.result = 'downgraded'; m.reason = f.code + ' ' + f.msg; } });
     ex.flags.forEach(f => report.flags.push({ page: i + 1, ...f }));
     pageInfo.push({ page: i + 1, page_id: ex.id, title: ex.title, notes_declared: !!ex.notes, notes_len: ex.notes.length });
-    pages.push({ id: ex.id, role: ex.role, focus: ex.focus || `【待判断】${ex.title}`, composition_rationale: ex.rationale || undefined, concept: ex.concept || undefined, background: ex.bg, speaker_notes: ex.notes || undefined, design_state: ex.focus ? 'judged' : 'draft', composition: { strategy: 'free', source: 'author' }, elements: els });
+    pages.push({ id: ex.id, role: ex.role, focus: ex.focus || `【待判断】${ex.title}`, composition_rationale: ex.rationale || undefined, claim: ex.claim || undefined, concept: ex.concept || undefined, background: ex.bg, speaker_notes: ex.notes || undefined, design_state: ex.focus ? 'judged' : 'draft', composition: designComposition(ex, els, report, i), ...(ex._focusElement ? { focus_element: ex._focusElement } : {}), elements: els });
   }
   const plan = { schema_version: 2, deck_id: meta.deck_id || path.basename(deckPath, '.html'), title: meta.title || 'Untitled', audience: meta.audience || '未声明', goal: meta.goal || '未声明', core_claim: meta.core_claim || '未声明',
-    brief: meta.brief || { insight: '未声明', concept: '未声明', veto: ['未声明'] }, page_numbers: { hide: pages.map(p => p.id) }, fonts: meta.fonts, palette: meta.palette, assets, pages };
+    brief: (() => { const b = meta.brief || { insight: '未声明', concept: '未声明', veto: ['未声明'] }, mo = [...new Set([...(b.motif || []), ...motifs])]; return mo.length ? { ...b, motif: mo } : b; })(), page_numbers: { hide: pages.map(p => p.id) }, fonts: meta.fonts, palette: meta.palette, assets, pages };
   Object.keys(plan).forEach(k => plan[k] === undefined && delete plan[k]);
   await page.context().close();
   return { plan, manifest, report, pageInfo };
@@ -421,7 +440,7 @@ async function pagePngs(browser, dpr) {   // → { dpr, pages:[{name,buf,sha256}
   return { dpr, pages, env: r.env, logs: r.logs };
 }
 
-const browser = await chromium.launch();
+const browser = await launchBrowser();
 try {
   if (cmd === 'shots') {   // HTML 基准图：与 pdf pixel 同一渲染函数，另起一个干净的浏览器上下文
     const dir = path.resolve(opt('--shots', 'html-baseline'));
@@ -480,7 +499,7 @@ try {
       fs.writeFileSync(sPlan, J(plan)); fs.writeFileSync(sMan, J({ version: 3, pages: pageInfo, manifest, flags: report.flags }));
       let compile = null;
       if (cmd === 'pptx') {   // 绝不替用户追加 --force：暂存目标是新文件，用不着
-        const r = spawnSync(process.env.PYTHON || 'python3', [path.join(HERE, 'compile.py'), sPlan, sOut, '--assets', stageAssets, '--web'], { encoding: 'utf8' });
+        const r = spawnSync(process.env.PYTHON || 'python3', [path.join(HERE, 'compile.py'), sPlan, sOut, '--assets', stageAssets, '--web', ...(argv.includes('--production') ? ['--production'] : [])], { encoding: 'utf8' });
         compile = { exit: r.status, log: (r.stdout + r.stderr).split('\n').filter(l => /^\[(HARD|ERROR|SOFT|PENDING|INFO)|E-|已写出/.test(l)).slice(0, 40) };
       }
       const ok = !compile || compile.exit === 0;

@@ -307,19 +307,68 @@ def pixel_stats(a, b):
 
 
 def _doc_pages(pdf, scale_to_px):
-    import pymupdf as fitz
+    """逐页栅格化：优先 PyMuPDF（AGPL，可选）；缺失则用 pypdfium2（Apache-2.0 / BSD-3，PDFium）。都没有 → ImportError。
+    阈值不因栅格器而变：换栅格器后若 SSIM / 差异占比越界，如实 BLOCK，不放宽。"""
     from PIL import Image
-    doc = fitz.open(pdf)
-    for p in doc:
-        k = scale_to_px / p.rect.width
-        pix = p.get_pixmap(matrix=fitz.Matrix(k, k), alpha=False)
-        yield p, Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    if _have_pymupdf():
+        import pymupdf as fitz
+        doc = fitz.open(pdf)
+        for p in doc:
+            k = scale_to_px / p.rect.width
+            pix = p.get_pixmap(matrix=fitz.Matrix(k, k), alpha=False)
+            yield p, Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        return
+    import pypdfium2 as pdfium
+    doc = pdfium.PdfDocument(pdf)
+    for i in range(len(doc)):
+        page = doc[i]
+        yield None, page.render(scale=scale_to_px / page.get_width()).to_pil().convert("RGB")
 
 
 def _baseline(shots, i):
     from PIL import Image
     f = os.path.join(shots, f"slide-{i:02d}.png")
     return Image.open(f).convert("RGB") if os.path.isfile(f) else None
+
+
+def _have_pymupdf():
+    try:
+        import pymupdf  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def verify_pdf_embedded_pypdf(pdf, rep, shots, pages, res):
+    """无 PyMuPDF 时（AGPL 可选）：用 pypdf（BSD）核验「封装无损」——页数、页尺寸、每页恰一张嵌入图且与同环境基准逐像素相同。
+    不做的事：不栅格化 PDF（那需要渲染器），因此「查看器渲染」交叉验证记 UNVERIFIED（允许例外 pymupdf），不冒充 PASS。"""
+    from pypdf import PdfReader
+    reader = PdfReader(pdf)
+    dpr = rep["dpr"]; px = 1280 * dpr
+    n = len(reader.pages)
+    check(res, "PDF", "page count == HTML slides", "PASS" if n == pages else "BLOCK", f"{n} vs {pages}")
+    sizes = {(round(float(p.mediabox.width)), round(float(p.mediabox.height))) for p in reader.pages}
+    check(res, "PDF", "page size 16:9 (960×540 pt = 1280×720 px), no blank/extra pages", "PASS" if sizes == {(960, 540)} else "BLOCK", str(sizes))
+    missing = [i for i in range(1, n + 1) if _baseline(shots, i) is None]
+    if missing:
+        check(res, "PDF", "pixel-exact vs HTML baseline", "UNVERIFIED", f"missing baseline pages {missing[:8]} in {shots} (run web_export.mjs shots)"); return None
+    embedded = []
+    for i, p in enumerate(reader.pages, 1):
+        b = _baseline(shots, i)
+        imgs = list(p.images)
+        if len(imgs) == 1:
+            ex = imgs[0].image.convert("RGB")
+            embedded.append(pixel_stats(ex, b) if ex.size == b.size else {"differing_pixels": -1, "max_abs": -1, "note": f"size {ex.size}≠{b.size}"})
+        else:
+            embedded.append({"differing_pixels": -1, "max_abs": -1, "note": f"{len(imgs)} images on page"})
+    eok = all(r["differing_pixels"] == 0 for r in embedded)
+    check(res, "PDF", "pixel mode: embedded page image == HTML baseline bytes-for-pixels (lossless packaging; checked with pypdf)", "PASS" if eok else "BLOCK",
+          "; ".join(f"p{i}:{r['differing_pixels']}px" for i, r in enumerate(embedded, 1)))
+    check(res, "PDF", "PDF rendered-page cross-check (PyMuPDF optional, not installed)", "UNVERIFIED",
+          "PyMuPDF（AGPL-3.0，可选）未安装：只核验了嵌入图像素与封装，未经第二个渲染器栅格化 PDF 页；查看器渲染差异未验证")
+    text = sum(len("".join((p.extract_text() or "").split())) for p in reader.pages)
+    check(res, "PDF", "text layer (pixel mode is image pages by design: NOT selectable, NOT vector-editable)", "INFO", f"{text} selectable chars (expected 0)")
+    return {"mode": "pixel", "dpr": dpr, "engine": "pypdf", "embedded_vs_baseline": embedded}
 
 
 def verify_pdf_pixel(pdf, rep, shots, out, force, pages, res):
@@ -430,7 +479,7 @@ def verify_pptx_render(render_pdf, shots, pages, res, ver):
     check(res, "PPTX", "rendered page count == HTML slides", "PASS" if len(stats) == pages else "BLOCK", f"{len(stats)} vs {pages}")
     worst, wssim = max(r["share_gt40"] for r in stats), min(r["ssim"] for r in stats)
     ok = worst <= lim["share_gt40_max"] and wssim >= lim["ssim_min"]
-    check(res, "PPTX", f"LibreOffice render ({ver}) vs HTML: share Δ>40 ≤ {lim['share_gt40_max']:.0%}, SSIM ≥ {lim['ssim_min']} (calibrated: {lim['calibration']})", "PASS" if ok else "BLOCK",
+    check(res, "PPTX", f"LibreOffice render ({ver}; rasterizer {'PyMuPDF' if _have_pymupdf() else 'pypdfium2'}) vs HTML: share Δ>40 ≤ {lim['share_gt40_max']:.0%}, SSIM ≥ {lim['ssim_min']} (calibrated: {lim['calibration']})", "PASS" if ok else "BLOCK",
           "; ".join(f"p{i}:{r['share_gt40'] * 100:.1f}%/ssim {r['ssim']:.3f}" for i, r in enumerate(stats, 1)))
     check(res, "PPTX", "Microsoft PowerPoint real render", "UNVERIFIED", "not run in this environment (no PowerPoint); LibreOffice is a different layout engine")
     return {"renderer": ver, "per_page": stats}
@@ -483,7 +532,10 @@ def main(argv=None):
             else:
                 check(res, "PDF", "pdf-report sha256 == file sha256", "PASS" if prep.get("pdf_sha256") == __import__("hashlib").sha256(open(a.pdf, "rb").read()).hexdigest() else "BLOCK", f"mode={prep.get('mode')}")
                 if prep.get("mode") != "pixel": check(res, "PDF", "PDF is pixel mode", "BLOCK", f"mode={prep.get('mode')}: only pixel-mode PDFs are supported")
-                else: detail["pdf"] = verify_pdf_pixel(a.pdf, prep, a.shots, outdir, a.force, n_pages, res)
+                elif _have_pymupdf(): detail["pdf"] = verify_pdf_pixel(a.pdf, prep, a.shots, outdir, a.force, n_pages, res)
+                else:
+                    try: detail["pdf"] = verify_pdf_embedded_pypdf(a.pdf, prep, a.shots, n_pages, res)
+                    except ImportError as e: check(res, "PDF", "PDF embedded-image check (neither PyMuPDF nor pypdf installed)", "UNVERIFIED", f"{e}: pip install pypdf（BSD）或 PyMuPDF（AGPL，可选）")
         if a.image_pptx:
             verify_image_pptx(a.image_pptx, json.load(open(a.image_pptx_report, encoding="utf-8")), a.shots, res)
         if a.pptx:
@@ -496,7 +548,7 @@ def main(argv=None):
             elif not a.render_pptx:
                 check(res, "PPTX", "visual fidelity vs HTML (needs LibreOffice/PowerPoint render: --render-pptx or --pptx-render)", "UNVERIFIED", "未提供 PPTX 的真实渲染；上面是结构层核验。PowerPoint 实机: UNVERIFIED")
     except ImportError as e:
-        check(res, "PDF/PPTX", "raster comparison", "UNVERIFIED", f"PyMuPDF/Pillow/numpy missing: {e} (pip install -r requirements-render.txt)")
+        check(res, "PPTX", "LibreOffice render comparison: no PDF rasterizer (install pypdfium2 [Apache-2.0] or PyMuPDF [AGPL, optional])", "UNVERIFIED", f"{e}: pip install pypdfium2 numpy")
     status = rollup(res)
     counts = {s: sum(1 for r in res if r["status"] == s) for s in ("PASS", "BLOCK", "UNVERIFIED", "INFO")}
     out = {"status": status, "exit_code": EXIT_BY_STATUS[status], "counts": counts, "stats": stats, "downgrades": down, "detail": detail, "checks": res}

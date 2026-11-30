@@ -2,6 +2,7 @@
 window.DK_CONTRACT = {
  "dark_luminance": 0.18,
  "contract": {
+  "invisible_ratio": 1.5,
   "version": 1,
   "item_order": {
    "pie": "categories",

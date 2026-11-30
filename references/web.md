@@ -20,6 +20,9 @@
 ```
 - 画布 **1280×720 px**（= 13.333×7.5 in，96 px = 1 in，字号 pt = px×0.75）。运行时整体缩放，布局只在 1280×720 内思考；安全边 ≥ 64 px，右下角 ≥ 1151,651 留给页码类信息。
 - 每页一个 `h1/h2`（大纲、读屏、PPTX 标题占位符）；`data-role` `data-focus` 必填，对应 plan 的 `role` `focus`；`aside.notes` 进入演讲者面板与 PPTX 备注。
+- **设计意图（v25，写在 `.slide` 上，导出进 `plan.composition`，`release` 的 design 步骤据此核对；写错的值记 `W-DESIGN` 并丢弃，不静默生效）**：
+  `data-claim`（页论断）｜`data-focus-el="id"`（主角元素的 HTML id，须是文字/图/图表）｜`data-temperament="open|immersive|editorial|architectural|museum|dense|dramatic"`｜`data-negative="role[:位置]"`（role：`focus|group|pause|direction|image_text`）｜`data-hero-ratio="3"`（主角:最重配角 ≥ 1）｜`data-reading-path="id1,id2"`｜`data-exception="…"`（有意打破网格/规则的理由）｜`data-motif="母题1,母题2"`（汇入 `brief.motif`）。[机]
+  **production 默认**：`data-focus` / `data-rationale` 缺失、deck-meta 受众/目标/主张/brief 仍是「未声明」→ `E-PENDING` → release `BLOCKED`；`--draft` 才退回草稿口径。
 - 自由构图：`.slide` 内元素用 `position:absolute` + px 坐标；本页的视觉概念写进 `data-concept`，取舍写进 `data-rationale`。风格由 deck 自带 `<style>`，运行时只管引擎。
 - 运行时（只读 `web/deck.js`，勿改）：键盘 ←→/空格/Home/End/数字⏎，O 总览，P 演讲者面板（备注、计时、下一页），F 全屏，B 黑屏，? 帮助；触摸滑动；`#页码` + localStorage 刷新恢复；`inert`/`aria-live`；`Deck.show(i)` 终态（QA 与导出用）。
 - 素材来源：`<img>` 或背景元素写 `data-asset='{"source","reference","generation":{tool,prompt,brief},"used_as_evidence"}'`、`data-rights`、`data-duty`、`data-x-role`；导出时逐字进入 plan（`sha256` 由真实字节计算），栅格化不改写来源；生成图不能作证据。
@@ -33,7 +36,9 @@ node scripts/web_export.mjs shots deck.html --shots DIR       # 终态无损 PNG
 node scripts/web_export.mjs pdf deck.html out.pdf --from-shots DIR        # 把这批 PNG 原样装成 16:9 图像页；缺省 --from-shots 时先渲染一次
 node scripts/web_export.mjs pptx-image deck.html out.pptx --from-shots DIR # 展示版 PPTX：每页同一张 PNG，不可编辑
 node scripts/web_export.mjs pptx deck.html out.pptx --assets DIR           # 可编辑 PPTX：终态 DOM → plan.json（内部中间契约）→ compile.py --web
-node scripts/release.mjs deck.html --out dist/NAME [--allow-unverified libreoffice] [--powerpoint-evidence FILE]   # 四种交付 + 核验 + 门禁 + SHA256SUMS + 静态下载页
+node scripts/release.mjs deck.html --out dist/NAME [--allow-unverified libreoffice] [--powerpoint-evidence FILE] [--design-signoff FILE] [--draft]   # 四种交付 + design 步骤（design-report.json / contact-sheet.png / grayscale-sheet.png）+ 核验 + 门禁 + SHA256SUMS + 静态下载页
+node scripts/design_report.py --plan plan.json --shots DIR --out DIR   # design 步骤单独运行：只量事实（占用率/最大连续空白/版面签名/主角重量比/灰度层级/跨页重复），产出「待人看的页与数字依据」
+npm run doctor   # 环境自检；浏览器起不来 = 环境 UNVERIFIED（退出码 4），不是稿件 BLOCK
 python scripts/web_verify.py --pptx … --manifest … --pdf … --image-pptx … --image-pptx-report … --shots DIR --render-pptx --out DIR2 --json r.json
 ```
 没有矢量 PDF 开关：PDF 只有像素一致模式；不再提供经 Chromium 打印排版的矢量 PDF。`plan` 子命令只输出内部中间产物（调试用），不是创作入口。
@@ -63,7 +68,9 @@ CJK 字体缺失时 audit 报 `WARN`（PDF/展示版 PPTX 取决于渲染机；�
 
 - PPTX 与 HTML 的**换行、字重、行高**可能有像素级差异；未装字体被替换。本包只能做对象级（几何、文本、类型）核验；**渲染还原需 LibreOffice 或 PowerPoint 实机**，否则 `UNVERIFIED`。
 - **PDF 与展示版 PPTX**：同一批 2×/3× 无损 PNG（`shots` 写出，`--from-shots` 装配，SHA-256 逐页可查）。PDF 文字不可选中、不可矢量编辑；展示版 PPTX 不可编辑。“一致”只对应**同一渲染环境**（同一 Chromium、视口、DPR、字体、图片、动画终态）：`web_verify.py` 逐页栅格化 PDF 与**独立再渲染一次**的基准逐像素比对（目标差异像素 0），并解包展示版 PPTX 核对原始图像 SHA-256、像素尺寸、页数与顺序。不同设备、播放器的显示差异未验证，不得说成已验证。
-- 无：动画/转场导出、嵌入字体、SVG 原生矢量导入、阴影/发光/混合模式原生化。
+- 无：动画/转场导出、嵌入字体、SVG 原生矢量导入、阴影/发光/混合模式原生化（OOXML 本身支持 outerShdw / 多色 gsLst / prstGeom，v25 **尚未**接通，见 CHANGELOG「未完成」）。
+- **PyMuPDF（AGPL）可选**：缺失时 PDF 封装无损核验用 pypdf（嵌入图逐像素 = 基准），PPTX 渲染对照用 pypdfium2（阈值不变）；PDF「第二渲染器栅格化」记 UNVERIFIED（允许例外，写入 limitations）。
+- 页码：导出强制隐藏页码（`page_numbers.hide` 全页）；下方「右下 ≥ 1151,651 留给页码」只对**不导出**页码的纯 HTML 演示有意义。
 
 ## 六、验收口径
 

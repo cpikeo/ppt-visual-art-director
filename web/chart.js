@@ -13,6 +13,8 @@
   const lum = (hex) => { const f = (v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }; const n = parseInt(hex.slice(1), 16); return .2126 * f(n >> 16 & 255) + .7152 * f(n >> 8 & 255) + .0722 * f(n & 255); };
   const hexOf = (css) => { const m = /rgba?\(([^)]+)\)/.exec(css || ''); if (!m) return null; const p = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); if ((p[3] ?? 1) < .5) return null; return '#' + p.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase(); };
   const surfaceMode = (host) => { for (let e = host; e; e = e.parentElement) { const h = hexOf(getComputedStyle(e).backgroundColor); if (h) return lum(h) < CT.dark_luminance ? 'dark' : 'light'; } return 'light'; };
+  const surfaceHex = (host) => { for (let e = host; e; e = e.parentElement) { const h = hexOf(getComputedStyle(e).backgroundColor); if (h) return h; } return null; };
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
   const pick = (table, kind) => (kind in table ? table[kind] : table['*']);
   const nums = (c) => ((c.data || {}).series || []).flatMap((s) => s.values || []).filter((v) => typeof v === 'number' && Number.isFinite(v));
   const niceFloor = (v) => { const m = Math.abs(v), e = 10 ** Math.floor(Math.log10(m)); for (const k of CT.contract.axis_negative_floor.steps) if (k * e >= m) return -k * e; return -10 * e; };
@@ -67,6 +69,7 @@
     let c; try { c = JSON.parse(host.dataset.chart); } catch (e) { return fail(host, 'invalid JSON'); }
     if (!CT) return fail(host, 'contract.js missing');
     const ink = host.dataset.ink || 'currentColor', R = resolve(c, { mode: surfaceMode(host) }), d = c.data || {};
+    if (c.kind !== 'table') { const sh = surfaceHex(host); const bad = sh ? R.items.map((n) => [n, R.color_map[n]]).filter(([, col]) => col && ratio(col, sh) < CT.contract.invisible_ratio) : []; if (bad.length) return fail(host, `E-CHART series colour ${bad.map(([n, col]) => `「${n}」${col}`).join(', ')} is below ${CT.contract.invisible_ratio}:1 on surface ${sh}: export would BLOCK; set chart.palette / color_map or change the surface`); }
     if (c.kind === 'table') return table(host, d, ink);
     if (c.kind === 'pie' || c.kind === 'donut') return pie(host, c, R, ink);
     if (c.kind === 'scatter') return scatter(host, c, R, ink);
