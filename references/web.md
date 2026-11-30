@@ -56,7 +56,7 @@ CJK 字体缺失时 audit 报 `WARN`（PDF/展示版 PPTX 取决于渲染机；�
 
 **绝不整页截图当 PPTX**（`web_verify.py` 检查：无 ≥90% 页面的图片）。`--web` 只把 `E-OVERLAP` `E-PAGE` 降为 SOFT（版面权威是已验收的 HTML），页码默认隐藏，其余 compile 校验不变；12pt 以下等 `W-PT` 仍提示。
 
-每个源元素在 manifest 里都有 `result`：`native`｜`raster`｜`downgraded`（保留原生对象但丢了阴影/装饰/渐变）｜`skipped`（`data-x=skip`）｜`dropped`（无法转换，如 `data-chart` JSON 无效；`web_verify.py` 判 FAIL）。`sel` 记源元素选择器，`text_len` 供 PDF 文字量核对。不可见元素（`display:none`、opacity≈0、零尺寸）不是内容，不入清单。
+每个源元素在 manifest 里都有 `result`：`native`｜`raster`｜`downgraded`（保留原生对象但丢了阴影/装饰/渐变）｜`skipped`（`data-x=skip`）｜`dropped`（无法转换，如 `data-chart` JSON 无效；`web_verify.py` 判 BLOCK）。`sel` 记源元素选择器，`text_len` 供 PDF 文字量核对。不可见元素（`display:none`、opacity≈0、零尺寸）不是内容，不入清单。
 
 ## 五、能力边界（必须原样告知用户）
 

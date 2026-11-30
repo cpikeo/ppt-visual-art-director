@@ -14,7 +14,7 @@
      BLOCKED 绝不替换已有的同名发行目录：新结果落在 <out>.BLOCKED，旧产物原样保留。
      PASS                  无 BLOCK 且无任何 UNVERIFIED：必须给出与本次可编辑 PPTX SHA-256 相符的 --powerpoint-evidence，并有 LibreOffice 渲染对照。
    普通 UNVERIFIED 不会被汇总成 PASS。 */
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(HERE, '..');
 const argv = process.argv.slice(2), deck = argv[0], opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; }, FORCE = argv.includes('--force');
@@ -30,7 +30,13 @@ const html = fs.readFileSync(deckPath, 'utf8'), meta = (() => { try { return JSO
 const slug = String(meta.deck_id || path.basename(path.dirname(deckPath))).toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-').replace(/^-|-$/g, '') || 'deck';
 fs.mkdirSync(path.dirname(out), { recursive: true });
 const stage = fs.mkdtempSync(path.join(path.dirname(out), `.release-${slug}-`));
-const sh = (label, cmd, args, env = {}) => { const r = spawnSync(cmd, args, { encoding: 'utf8', cwd: ROOT, env: { ...process.env, ...env } }); return { label, code: r.status, out: (r.stdout || '') + (r.stderr || '') }; };
+let current = null;   // 正在运行的子进程：中断时一并结束（同步 spawnSync 会让信号处理器无法运行，所以必须异步）
+const sh = (label, cmd, args, env = {}) => new Promise((resolve) => {
+  const c = spawn(cmd, args, { cwd: ROOT, env: { ...process.env, ...env } }); current = c; let o = '';
+  c.stdout.on('data', (d) => { o += d; }); c.stderr.on('data', (d) => { o += d; });
+  c.on('error', (e) => resolve({ label, code: 127, out: String(e) })); c.on('close', (code) => { current = null; resolve({ label, code, out: o }); });
+});
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { try { current?.kill('SIGKILL'); } catch { /* gone */ } fs.rmSync(stage, { recursive: true, force: true }); process.exit(130); });
 const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 let ok = false;
 try {
@@ -44,19 +50,19 @@ try {
   const E = (...a) => ['scripts/web_export.mjs', ...a], A = path.join(work, 'frames'), B = path.join(work, 'baseline');
   const F = { pdf: `${slug}.pdf`, image: `${slug}-image.pptx`, editable: `${slug}-editable.pptx` };
   const steps = [
-    sh('frames', 'node', E('shots', deckPath, '--shots', A, '--dpr', dpr)),                      // 同一批 PNG：PDF 与展示版 PPTX 的唯一像素来源
-    sh('baseline', 'node', E('shots', deckPath, '--shots', B, '--dpr', dpr)),                    // 另起浏览器上下文再渲染一次：独立基准，同时检验渲染确定性
-    sh('pdf', 'node', E('pdf', deckPath, path.join(dl, F.pdf), '--from-shots', A)),
-    sh('pptx-image', 'node', E('pptx-image', deckPath, path.join(dl, F.image), '--from-shots', A)),
-    sh('pptx', 'node', E('pptx', deckPath, path.join(dl, F.editable), '--assets', path.join(work, 'assets')), { PYTHON: PY }),
+    await sh('frames', 'node', E('shots', deckPath, '--shots', A, '--dpr', dpr)),                      // 同一批 PNG：PDF 与展示版 PPTX 的唯一像素来源
+    await sh('baseline', 'node', E('shots', deckPath, '--shots', B, '--dpr', dpr)),                    // 另起浏览器上下文再渲染一次：独立基准，同时检验渲染确定性
+    await sh('pdf', 'node', E('pdf', deckPath, path.join(dl, F.pdf), '--from-shots', A)),
+    await sh('pptx-image', 'node', E('pptx-image', deckPath, path.join(dl, F.image), '--from-shots', A)),
+    await sh('pptx', 'node', E('pptx', deckPath, path.join(dl, F.editable), '--assets', path.join(work, 'assets')), { PYTHON: PY }),
   ];
   const bad = steps.find((s) => s.code !== 0);
   if (bad) throw new Error(`${bad.label} 失败，未发布任何文件:\n${bad.out.slice(-1500)}`);
-  const au = sh('audit', 'node', E('audit', path.join(site, 'deck.html'), '--shots', path.join(work, 'audit')));   // 退出码 0 PASS / 1 BLOCK / 4 UNVERIFIED，均需解析 JSON
+  const au = await sh('audit', 'node', E('audit', path.join(site, 'deck.html'), '--shots', path.join(work, 'audit')));   // 退出码 0 PASS / 1 BLOCK / 4 UNVERIFIED，均需解析 JSON
   let auditChecks; try { auditChecks = JSON.parse(au.out.slice(au.out.indexOf('{'))).checks.map((c) => ({ ...c, area: 'Web审计/' + c.area })); } catch { auditChecks = [{ area: 'Web审计', name: 'web audit executed on production site', status: 'BLOCK', detail: au.out.slice(-400) }]; }
   for (const f of fs.readdirSync(dl)) if (/\.(plan(\.manifest)?|pdf-report|image-pptx-report)\.json$/.test(f)) fs.renameSync(path.join(dl, f), path.join(/\.plan/.test(f) ? work : rep, f));
   const stem = (n) => n.replace(/\.(pdf|pptx)$/, '');
-  const v = sh('verify', PY, ['scripts/web_verify.py', '--pptx', path.join(dl, F.editable), '--manifest', path.join(work, `${stem(F.editable)}.plan.manifest.json`), '--pdf', path.join(dl, F.pdf), '--pdf-report', path.join(rep, `${stem(F.pdf)}.pdf-report.json`),
+  const v = await sh('verify', PY, ['scripts/web_verify.py', '--pptx', path.join(dl, F.editable), '--manifest', path.join(work, `${stem(F.editable)}.plan.manifest.json`), '--pdf', path.join(dl, F.pdf), '--pdf-report', path.join(rep, `${stem(F.pdf)}.pdf-report.json`),
     '--image-pptx', path.join(dl, F.image), '--image-pptx-report', path.join(rep, `${stem(F.image)}.image-pptx-report.json`), '--shots', B, '--render-pptx', '--out', path.join(work, 'verify'), '--json', path.join(work, 'verify.json')]);
   if (v.code === 2 || !fs.existsSync(path.join(work, 'verify.json'))) throw new Error('verify 输入错误:\n' + v.out.slice(-1500));
   const vr = JSON.parse(fs.readFileSync(path.join(work, 'verify.json'), 'utf8')), checks = [...vr.checks, ...auditChecks];
@@ -107,4 +113,3 @@ try {
   if (gate === 'BLOCKED') process.exitCode = 1;
 } catch (e) { console.error(String(e.message || e)); process.exitCode = 1; }
 finally { if (!ok) fs.rmSync(stage, { recursive: true, force: true }); }
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { fs.rmSync(stage, { recursive: true, force: true }); process.exit(130); });

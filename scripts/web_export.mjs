@@ -42,9 +42,14 @@ function copyAtomic(src, dest) { const t = tmpBeside(dest); fs.copyFileSync(src,
 const inside = (root, p) => { const r = path.relative(fs.realpathSync(root), fs.realpathSync(p)); return r !== '' && !r.startsWith('..') && !path.isAbsolute(r); };
 const SUPPORTED_IMG = ['png', 'jpg', 'jpeg', 'webp'];   // 原生图片：compile.py / python-pptx 能无损嵌入的格式；其余走元素级栅格并记降级
 
+/* 默认安全、可复现的资源策略：只放行 file: / data: / blob: / about:；任何 http(s) 请求一律中止并记入 logs（audit 判 BLOCK）。
+   远程字体、图片、CSS 会让渲染随网络与版本漂移，必须先落到 deck 目录内（assets/）再引用。 */
+async function lockNetwork(ctx, logs) {
+  await ctx.route(/^(?!file:|data:|blob:|about:)/i, (route) => { logs.push('external-request-blocked: ' + route.request().url()); return route.abort(); });
+}
 async function open(browser, { w = 1280, h = 720, dpr = 2, q = 'export', mobile = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr, hasTouch: mobile, reducedMotion: q ? 'reduce' : 'no-preference' });
-  const page = await ctx.newPage(); const logs = [];
+  const page = await ctx.newPage(); const logs = []; await lockNetwork(ctx, logs);
   page.on('console', m => { if (['error', 'warning'].includes(m.type())) logs.push(`${m.type()}: ${m.text()}`); });
   page.on('pageerror', e => logs.push('pageerror: ' + e.message));
   page.on('requestfailed', r => logs.push('requestfailed: ' + r.url()));
@@ -414,7 +419,7 @@ try {
       if (isPdf) {
         /* 像素一致 PDF：这批 PNG 原样装进 16:9 图像页。文字不可选中、不可矢量编辑。 */
         fs.writeFileSync(path.join(work, 'index.html'), `<!doctype html><meta charset=utf-8><style>@page{size:1280px 720px;margin:0}html,body{margin:0;background:#fff}img{display:block;width:1280px;height:720px;break-after:page;image-rendering:pixelated}img:last-child{break-after:auto}</style>${names.map(n => `<img src="${n}">`).join('')}`);
-        const ctx = await browser.newContext(); const pg = await ctx.newPage();
+        const ctx = await browser.newContext(); await lockNetwork(ctx, []); const pg = await ctx.newPage();
         await pg.goto(pathToFileURL(path.join(work, 'index.html')).href, { waitUntil: 'load' });
         await pg.evaluate(() => Promise.all([...document.images].map(im => im.decode())));
         await pg.pdf({ path: tmp, width: '1280px', height: '720px', printBackground: true, preferCSSPageSize: true }); await ctx.close();

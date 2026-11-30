@@ -1680,8 +1680,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # PASS = 对象一致 + 渲染完成 + 声明字体都真实参与渲染。任一缺失只能是 UNVERIFIED：
     # 渲染缺失或字体被替换时，断行与宽度都只代表替代字体，不是目标环境结论。
-    objects = "FAIL" if obj_rep.blocked else "PASS"
-    render_state = "SKIP" if pdf is None else ("FAIL" if render_rep.blocked else "PASS")
+    objects = "BLOCK" if obj_rep.blocked else "PASS"
+    render_state = "UNVERIFIED" if pdf is None else ("BLOCK" if render_rep.blocked else "PASS")
     status, fonts_state = decide_status(f.blocked, render_state, facts["render"])
     facts["layers"] = {"objects": objects, "render": render_state, "fonts": fonts_state,
                        "powerpoint": "NOT VERIFIED", "human": "NOT REVIEWED"}

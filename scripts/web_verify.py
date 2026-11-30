@@ -118,6 +118,12 @@ def _axis_check(c, ch, loc, bad):
         if got is None or abs(got - float(c["axis_min"])) > 1e-6: bad.append(f"{loc} axis min {got} != {c['axis_min']}")
     elif c.get("kind") in LIMITS["chart"]["contract"]["axis_zero_based_kinds"] and vals and min(vals) >= 0:
         if got is None or abs(got) > 1e-9: bad.append(f"{loc} axis min {got} != 0 (zero-based contract)")
+    elif vals and min(vals) < 0 and c.get("kind") in LIMITS["chart"]["contract"]["axis_negative_floor"]["kinds"]:
+        # 含负值：成品下界必须等于契约整齐下界（与 charts.py / web/chart.js 同源），且不得高于最小数据值
+        from charts import _nice_floor
+        want = _nice_floor(min(vals) * LIMITS["chart"]["contract"]["axis_negative_floor"]["factor"])
+        if got is None or abs(got - want) > 1e-9: bad.append(f"{loc} axis min {got} != {want} (negative-floor contract)")
+        elif got > min(vals): bad.append(f"{loc} axis min {got} above data min {min(vals)}")
 
 
 def _chart_check(sh, m, bad):
