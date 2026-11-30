@@ -54,12 +54,41 @@ def apply_gradient(shape, grad: Dict[str, Any]) -> None:
             clr = gsLst[i].find(qn("a:srgbClr"))
             if clr is not None:
                 _alpha_on(clr, float(grad[key]))
+    if grad.get("stops"):  # ≥3 色：重建完整 gsLst
+        for gs in list(gsLst):
+            gsLst.remove(gs)
+        for st in grad["stops"]:
+            gs = etree.SubElement(gsLst, qn("a:gs"))
+            gs.set("pos", str(int(round(float(st["pos"]) * 100000))))
+            clr = etree.SubElement(gs, qn("a:srgbClr"))
+            clr.set("val", str(st["color"]).lstrip("#").upper())
+            if st.get("alpha") is not None:
+                _alpha_on(clr, float(st["alpha"]))
     for old in grad_fill.findall(qn("a:lin")):
         grad_fill.remove(old)
     lin = etree.Element(qn("a:lin"))
     lin.set("ang", str(int(round((float(grad.get("angle", 0)) % 360) * 60000))))
     lin.set("scaled", "0")
     grad_fill.insert(1, lin)
+
+def apply_shadow(shape, sh: Dict[str, Any]) -> None:
+    """单层外阴影 → a:effectLst/a:outerShdw（blur/dist 单位 pt → EMU）。"""
+    spPr = shape._element.spPr
+    eff = spPr.find(qn("a:effectLst"))
+    if eff is None:
+        eff = etree.SubElement(spPr, qn("a:effectLst"))
+    for old in eff.findall(qn("a:outerShdw")):
+        eff.remove(old)
+    o = etree.SubElement(eff, qn("a:outerShdw"))
+    for k, v in (("blurRad", sh["blur_pt"] * 12700), ("dist", sh["dist_pt"] * 12700), ("dir", sh["dir"] * 60000)):
+        o.set(k, str(int(round(v))))
+    o.set("algn", "ctr")
+    o.set("rotWithShape", "0")
+    clr = etree.SubElement(o, qn("a:srgbClr"))
+    clr.set("val", str(sh["color"]).lstrip("#").upper())
+    if sh.get("alpha") is not None:
+        _alpha_on(clr, float(sh["alpha"]))
+
 
 def set_corner_radius(shape, radius_in: float, box: Box) -> None:
     """默认 16.7% 常常过圆或过方；圆角半径按英寸声明，按短边换算后写入 adj。"""

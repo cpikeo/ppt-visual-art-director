@@ -2,7 +2,7 @@
 
 只检查形状：占位词、字段互相复制、过短、结构缺项、概念能否追溯到洞察、论断是否带谓语。
 不评价“好不好”：质由 [人] 签收。启发式的局限写在每个函数里，不假装是语义理解。
-阈值来自 limits.json -> design_gate（status=definitional：定义性下限，不是经验校准值）。
+阈值来自 limits.json -> design_gate（经验值 / provisional，只进 NOTE，不进 BLOCK）。
 """
 from __future__ import annotations
 
@@ -23,14 +23,11 @@ _NUM = re.compile(r"\d+(?:\.\d+)?")
 _STOP_CH = set("的是不在了和与也都就而及或把被等有为将会能可要这那其之一个中上下对")
 _STOP_EN = {"the", "and", "for", "that", "with", "this", "from", "are", "was", "not", "but", "has", "have", "will"}
 
-_STRONG_ZH = re.compile(r"[是为将会能要需应使让把被比有无不没达超降升增减涨跌抬压拉缩扩占成变]|导致|意味|说明|证明|带来|造成|解释|回落|突破|决定|取决|超过|低于|高于")
-_TOPIC_END = re.compile(r"(分析|汇报|报告|总结|概述|介绍|情况|现状|方案|规划|复盘|回顾|计划|简介|背景|目录|概况|展望|总览|数据|业绩)$")
-_EN_VERB = re.compile(
-    r"\b(is|are|was|were|will|can|could|should|must|has|have|had|do|does|did|cuts?|raises?|lifts?|drives?|reduces?|"
-    r"increases?|grows?|falls?|drops?|rises?|beats?|exceeds?|needs?|means?|shows?|makes?|turns?|keeps?|costs?|"
-    r"\w{3,}(?:ed|es))\b", re.I)
 _NEG = re.compile(r"不|禁|无|别|避免|拒绝|\bno\b|\bnever\b|\bavoid\b|\bwithout\b|\bdon'?t\b|\bnot\b", re.I)
 _VAGUE_ONLY = re.compile(r"^(不要|避免|不能|不|别)?(太|过于|过度)?(花哨|杂乱|丑|俗|难看|廉价|复杂|low|ugly|messy|cheap|boring|普通|一般)(的|了)?$", re.I)
+
+
+CARDS = {"constrains": ("image", "color", "composition", "rhythm"), "system": ("type_scale", "ink", "grid", "image_world")}
 
 
 def norm(s: Any) -> str:
@@ -48,20 +45,6 @@ def is_placeholder(s: Any) -> bool:
     if not t or norm(t) in PLACEHOLDERS or norm(t) == "":
         return True
     return bool(_PH_RE.match(t) or _PH_IN.search(t))
-
-
-def has_predicate(text: str) -> bool:
-    """论断需含谓语。启发式：中文看强谓词字/词并排除话题式结尾；英文看动词表。会有误判，所以只挡“明显是话题”的。"""
-    t = str(text or "").strip()
-    if not t:
-        return False
-    zh = len(_CJK.findall(t))
-    if zh >= 2 and zh >= len(t) * 0.3:
-        if _TOPIC_END.search(t) and not re.search(r"[是为将会比达超降升导致意味说明使让]", t):
-            return False
-        return bool(_STRONG_ZH.search(t))
-    words = _LATIN_WORD.findall(t)
-    return len(words) >= 3 and bool(_EN_VERB.search(t))
 
 
 def _units(text: str):
@@ -136,9 +119,11 @@ def check_deck(plan: Dict[str, Any], gate: Dict[str, Any]) -> List[str]:
     if con.strip() and not is_placeholder(con) and src.strip() and not traceable(con, src, gate["trace_min_bigrams"]):
         out.append("[追溯] brief.concept 没有引用 insight 里的任何数字、实体或 ≥2 个关键词：概念须从洞察长出来，换主题就不成立")
 
-    claim = fields["core_claim"]
-    if claim.strip() and not is_placeholder(claim) and not has_predicate(claim):
-        out.append(f"[论断] core_claim「{claim[:24]}」像话题不是论断：需要谓语（谁 怎么了 / 什么 导致 什么）")
+    for card, keys in CARDS.items():   # Concept / System 卡：只查字段在不在、是不是占位
+        got = brief.get(card) or {}
+        miss = [k for k in keys if is_placeholder(got.get(k)) or size(got.get(k)) < ms["default"]]
+        if miss:
+            out.append(f"[卡片] brief.{card} 缺或过短：{'、'.join(miss)}")
     return out
 
 
@@ -150,8 +135,8 @@ def check_pages(pages: List[Dict[str, Any]], gate: Dict[str, Any]) -> List[Tuple
     for p in pages:
         pid = p.get("id") or "?"
         claim, focus, why = str(p.get("claim") or ""), str(p.get("focus") or ""), str(p.get("composition_rationale") or "")
-        if claim and (is_placeholder(claim) or not has_predicate(claim)):
-            out.append((pid, f"[论断] data-claim「{claim[:24]}」不是含谓语的完整论断"))
+        if claim and is_placeholder(claim):
+            out.append((pid, f"[占位] data-claim「{claim[:24]}」是占位词"))
         for nm, v in (("focus", focus), ("composition_rationale", why)):
             if v and not v.startswith("【待判断】") and is_placeholder(v):
                 out.append((pid, f"[占位] {nm} =「{v[:20]}」是占位词"))

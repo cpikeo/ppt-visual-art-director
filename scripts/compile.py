@@ -29,7 +29,7 @@ from lxml import etree
 from charts import add_chart, add_legend
 from checks import design_signals, validate
 from model import CANVAS_EMU, show, write_atomic, place_atomic, temp_beside, EMU, list_indent_for, deck_palette, guard_paths, LIMITS, Report, TEXT_TYPES, crop_geometry, MASK_PRESETS, canvas, default_asset_root, explicit_box, load_plan, package_problems, parse_xml, is_dark, page_bg, page_numbers, page_views, paragraph_runs, pn_box, pn_ink, qn, resolve_asset, resolve_points, text_style, utf8_stdio, alt_text
-from ooxml import stabilize_package, apply_duotone, apply_fill_alpha, apply_gradient, apply_stroke, set_corner_radius, set_run_font, strip_style
+from ooxml import stabilize_package, apply_duotone, apply_fill_alpha, apply_gradient, apply_shadow, apply_stroke, set_corner_radius, set_run_font, strip_style
 
 
 # ---------------------------------------------------------------- 建对象
@@ -121,6 +121,8 @@ def add_shape(slide, page, el):
     shape.name = f"{page['id']}.{el['id']}"
     strip_style(shape)
     shape.shadow.inherit = False
+    if el.get("shadow"):
+        apply_shadow(shape, el["shadow"])
     if el.get("gradient"):
         apply_gradient(shape, el["gradient"])
     elif el.get("color"):

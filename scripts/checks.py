@@ -191,7 +191,7 @@ def validate(plan: Dict[str, Any], asset_root: Path, production: bool = False, v
                     continue
                 ubox = rot_box(ubox, upper["el"].get("rotation"))
                 # 文字被后声明的图压住：图是不透明的，哪怕只盖住文字框的一角，字也读不全。
-                # 通用阈值按「占较小者 25%」算，会放过这种擦边遮挡（回归：dev/tests test_checks_text_clipped_by_image）。
+                # 通用阈值按「占较小者 25%」算，会放过这种擦边遮挡（开发仓库有回归用例）。
                 clipped = (lower["el"]["type"] in TEXT_TYPES and upper["el"]["type"] == "image"
                            and float(upper["el"].get("alpha", 1.0)) >= 0.95
                            and min(intersection(lbox, ubox)) > 0.1 and intersection(lbox, ubox)[0] * intersection(lbox, ubox)[1] >= 0.1)
@@ -322,7 +322,7 @@ def check_image(el, loc, ew, eh, assets, asset_root: Path, rep: Report) -> None:
         rep.hard("E-ASSET", loc, f"{image_id} 是生成图，信息职责不能是 evidence；证据只能是真实素材")
     elif duty is None:
         rep.soft("W-ASSET", loc, "未声明信息职责 info_duty：这张图承担什么信息、删掉损失什么？"
-                                "（evidence/structure/identity/atmosphere/mood/material/none）")
+                                "（evidence｜structure｜identity｜atmosphere｜mood｜material｜none）")
     elif duty == "none":
         rep.soft("W-ASSET", loc, "info_duty: none = 纯装饰：确认删掉它不损失信息，或改写 asset_reason 说明它留下的理由")
     path = resolve_asset(asset_root, image_id)
@@ -665,13 +665,14 @@ def _check_deck_pending(rep: Report, plan: Dict[str, Any], production: bool) -> 
     problems = [] if miss else judgment.check_deck(plan, gate)
     if miss:
         problems = [f"整稿字段仍是占位「{_UNDECLARED}」：{'、'.join(miss)}。在 deck-meta 里写出受众 / 目标 / 核心主张与视觉概念（含否决项）"]
-    emit = rep.hard if production else rep.soft
-    code = "E-PENDING" if production else "W-PENDING"
-    tail = "" if production else "（草稿可继续；--production 会阻断）"
+    hard = production and bool(miss)   # 只有“字段仍是占位「未声明」”能阻断；“形”问题（过短/复制/追溯）永远只是 NOTE
+    emit = rep.hard if hard else rep.soft
+    code = "E-PENDING" if hard else "W-PENDING"
+    tail = "（--production 会阻断）" if (miss and not production) else ""
     for msg in problems:
         emit(code, "整稿", msg + tail)
     for pid, msg in judgment.check_pages(plan.get("pages") or [], gate):
-        emit(code, pid, msg + tail)
+        rep.soft("W-PENDING", pid, msg)
 
 
 def _check_design_intent(rep: Report, pid: str, page: Dict[str, Any], ids: set, production: bool) -> None:

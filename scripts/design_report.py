@@ -110,7 +110,7 @@ def originality(rows: List[Dict[str, Any]], pngs: List[Path], views: List[Dict[s
         if status == "DRIFT":
             add("SOFT", "V-MOTIF", "/".join(sorted({m[0] for m in mem})), f"重复元素 {key[0]} {key[1]}×{key[2]} in 跨页位置差 {off:.2f} in：像同一母题但没对齐（≤ {cfg['motif_exact_in']} in 才算同位）")
     return {"signature_grid": "32x18", "clusters": clusters, "near_duplicates": near, "motif_consistency": motifs,
-            "blind_review": {"protocol": "evidence/blind-review.md", "status": "NOT_RUN_BY_MACHINE", "note": "“换主题测试”只能由人盲评；机器不给原创性评分"}}
+            "blind_review": {"protocol": "references/review.md 一", "status": "NOT_RUN_BY_MACHINE", "note": "“换主题测试”只能由人盲评；机器不给原创性评分"}}
 
 
 def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
@@ -192,7 +192,12 @@ def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
             why.append("转折页：叙事是否在这里真的转向，由人判断")
         if why:
             review.append({"page": r["page"], "id": r["id"], "why": why, "numbers": r["metrics"]})
-    return {"version": 1, "deck_id": plan.get("deck_id"), "scope": SCOPE, "pages": rows, "originality": orig, "findings": findings, "review_list": review,
+    spine = [{"page": i + 1, "role": p.get("role"), "claim": p.get("claim"), "weight": p.get("weight")}
+             for i, p in enumerate(plan.get("pages") or [])]
+    ws = [s["weight"] for s in spine if s["weight"]]
+    if ws and max(ws) < 4:
+        findings.append({"code": "V-RHYTHM", "where": "整稿", "message": "Story Spine 没有分量 ≥ 4 的页：整稿没有高潮"})
+    return {"story_spine": spine, "version": 1, "deck_id": plan.get("deck_id"), "scope": SCOPE, "pages": rows, "originality": orig, "findings": findings, "review_list": review,
             "artifacts": {"contact_sheet": "contact-sheet.png", "grayscale_sheet": "grayscale-sheet.png"},
             "status": "REVIEW" if review or findings else "NO_FINDINGS", "note": "REVIEW = 有页面待人看；本报告不是通过 / 不通过，也不评价好看与否"}
 

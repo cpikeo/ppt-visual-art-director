@@ -999,7 +999,7 @@ def image_probe(path: Path, w: float, h: float, focus: Optional[Dict[str, float]
     # 有效分辨率按"最终留在画面里的那部分像素"算：裁得越紧，同样的框里 ppi 越高。
     return min(px_w * (1 - left - right) / w, px_h * (1 - top - bottom) / h), loss
 
-# 图片蒙版预设 → DrawingML 预设几何。schema 枚举与 compile / verify 共用这一张表（dev/tests 校验一致）。
+# 图片蒙版预设 → DrawingML 预设几何。schema 枚举与 compile 共用这一张表。
 MASK_PRESETS = {"oval": "ellipse", "round_rect": "roundRect", "diamond": "diamond", "triangle": "triangle",
                 "parallelogram": "parallelogram", "trapezoid": "trapezoid", "hexagon": "hexagon",
                 "snip_corner": "snip2DiagRect", "arch": "round2SameRect"}

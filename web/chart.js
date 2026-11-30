@@ -1,4 +1,91 @@
-/* data-chart → HTML 视图。与 PPTX 导出读取同一份 JSON，且缺省值只来自 web/contract.js（由 scripts/limits.json 生成）。
+/* >>> DK_CONTRACT：由 scripts/limits.json 生成（开发仓库的同步脚本），勿手改 */
+window.DK_CONTRACT = {
+ "dark_luminance": 0.18,
+ "contract": {
+  "invisible_ratio": 1.5,
+  "version": 1,
+  "item_order": {
+   "pie": "categories",
+   "donut": "categories",
+   "*": "series"
+  },
+  "data_labels_default": {
+   "pie": true,
+   "donut": true,
+   "*": false
+  },
+  "legend_default": {
+   "pie": false,
+   "donut": false,
+   "*": "multi_series"
+  },
+  "axis_zero_based_kinds": [
+   "bar",
+   "area",
+   "line"
+  ],
+  "axis_negative_floor": {
+   "kinds": [
+    "bar",
+    "line"
+   ],
+   "factor": 1.25,
+   "steps": [
+    1,
+    1.5,
+    2,
+    2.5,
+    3,
+    4,
+    5,
+    6,
+    8,
+    10
+   ]
+  },
+  "highlight": {
+   "kind": "bar",
+   "single_series_only": true,
+   "dim_color": "chart.deemphasis"
+  },
+  "unit": "chart.unit，否则取各系列声明的同一个单位"
+ },
+ "deemphasis": {
+  "light": "#AEB3B8",
+  "dark": "#50565E"
+ },
+ "palette": [
+  "#153259",
+  "#C75C14",
+  "#246B51",
+  "#5D3779",
+  "#E5A906",
+  "#1BA4BF"
+ ],
+ "style": {
+  "light": {
+   "title": "#111827",
+   "body": "#374151",
+   "grid": "#E5E7EB",
+   "rule": "#D1D5DB"
+  },
+  "dark": {
+   "title": "#F3F4F6",
+   "body": "#D1D5DB",
+   "grid": "#333A45",
+   "rule": "#4B5563"
+  }
+ },
+ "font_pt": {
+  "title": 15,
+  "legend": 14,
+  "axis": 14,
+  "label": 14,
+  "table": 18
+ }
+};
+/* <<< DK_CONTRACT */
+/* data-chart → HTML 视图。与 PPTX 导出读取同一份 JSON，且缺省值只来自 本文件顶部的 DK_CONTRACT 块（由 scripts/limits.json 生成）。
    window.DeckChart.resolve(chart, {meta, mode}) 是 HTML 的唯一“解析”入口：web_export.mjs 把它的结果显式写进 plan，
    PPTX 因此不再自行推导 legend / data_labels / palette / color_map / unit / 轴起点。
    支持 bar（竖/横、多系列）、line、pie、donut、table；area / scatter 同样由本文件绘制（宿主保留 data-chart，导出仍是原生图表）。

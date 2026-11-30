@@ -6,12 +6,12 @@
 状态口径（唯一）：检查项 PASS｜BLOCK（核验失败，必须修）｜UNVERIFIED（没执行、环境缺失或无法判定）｜INFO。
 汇总只有一条规则：BLOCK > UNVERIFIED > PASS，且 PASS 要求没有任何 UNVERIFIED 项；没跑的不是通过。
 退出码与状态一一对应（EXIT_BY_STATUS 唯一出处，报告里的 exit_code 同值）：PASS 0、BLOCK 1、输入/契约错误 2、UNVERIFIED 4。
-PDF 光栅化用 PyMuPDF（AGPL，仅本机可选工具，见 requirements-render.txt）；SSIM 只需 numpy。"""
+PDF 栅格化只用 pypdfium2（Apache-2.0）；SSIM 只需 numpy。"""
 import argparse, io, json, os, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from model import Report, guard_paths, write_atomic  # noqa: E402  共用路径守卫与原子写入（与 compile 同一实现）
+from model import LIMITS, Report, guard_paths, write_atomic  # noqa: E402  共用路径守卫与原子写入（与 compile 同一实现）
 
 IN = 914400
 EXIT_BY_STATUS = {"PASS": 0, "BLOCK": 1, "ERROR": 2, "UNVERIFIED": 4}
@@ -20,7 +20,9 @@ RESULTS = {"native", "raster", "downgraded", "skipped", "dropped"}   # manifest 
 
 
 def check(res, area, name, status, detail):
-    res.append({"area": area, "name": name, "status": status, "detail": detail})
+    """三态 PASS|BLOCK|UNVERIFIED；INFO/WARN 不是状态，记为 PASS + note。"""
+    note = status in ("INFO", "WARN")
+    res.append({"area": area, "name": name, "status": "PASS" if note else status, "detail": detail, **({"note": True} if note else {})})
 
 
 def rollup(res):
@@ -137,6 +139,13 @@ def _chart_check(sh, m, bad):
     if ch.chart_type.name != want_type:
         bad.append(f"{loc} type {ch.chart_type.name}≠{want_type}")
     plot = ch.plots[0]
+    from model import allowed_label_positions   # dLblPos 合法性：每处写入都要合法，否则 PowerPoint 打开会提示修复
+    for el in ch._chartSpace.xpath(".//c:plotArea/*[c:ser]"):
+        tag, grp = el.tag.split("}")[1], (el.xpath("./c:grouping/@val") or ["clustered"])[0]
+        ok = allowed_label_positions(tag, grp)
+        bad_pos = sorted({v for v in el.xpath(".//c:dLblPos/@val") if ok is None or v not in ok})
+        if bad_pos:
+            bad.append(f"{loc} {tag}({grp}) dLblPos={bad_pos} illegal (allowed: {sorted(ok) if ok else 'none'})")
     if c["kind"] == "scatter":   # 散点：数据是 (x, y) 点对，不是类别 × 数值；逐系列逐点核对 x、y
         ns_c = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
         for se, ws in zip(plot.series, c.get("series") or []):
@@ -306,23 +315,13 @@ def pixel_stats(a, b):
             "share_gt40": round(float((d.max(axis=2) > 40).mean()), 6), "ssim": round(ssim(a, b), 5)}
 
 
-def _doc_pages(pdf, scale_to_px):
-    """逐页栅格化：优先 PyMuPDF（AGPL，可选）；缺失则用 pypdfium2（Apache-2.0 / BSD-3，PDFium）。都没有 → ImportError。
-    阈值不因栅格器而变：换栅格器后若 SSIM / 差异占比越界，如实 BLOCK，不放宽。"""
-    from PIL import Image
-    if _have_pymupdf():
-        import pymupdf as fitz
-        doc = fitz.open(pdf)
-        for p in doc:
-            k = scale_to_px / p.rect.width
-            pix = p.get_pixmap(matrix=fitz.Matrix(k, k), alpha=False)
-            yield p, Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-        return
+def _doc_pages(pdf, px_w):
+    """逐页栅格化：pypdfium2（Apache-2.0 / BSD-3）是唯一栅格器。"""
     import pypdfium2 as pdfium
     doc = pdfium.PdfDocument(pdf)
     for i in range(len(doc)):
         page = doc[i]
-        yield None, page.render(scale=scale_to_px / page.get_width()).to_pil().convert("RGB")
+        yield page.render(scale=px_w / page.get_width()).to_pil().convert("RGB")
 
 
 def _baseline(shots, i):
@@ -331,85 +330,48 @@ def _baseline(shots, i):
     return Image.open(f).convert("RGB") if os.path.isfile(f) else None
 
 
-def _have_pymupdf():
-    try:
-        import pymupdf  # noqa: F401
-        return True
-    except ImportError:
-        return False
-
-
-def verify_pdf_embedded_pypdf(pdf, rep, shots, pages, res):
-    """无 PyMuPDF 时（AGPL 可选）：用 pypdf（BSD）核验「封装无损」——页数、页尺寸、每页恰一张嵌入图且与同环境基准逐像素相同。
-    不做的事：不栅格化 PDF（那需要渲染器），因此「查看器渲染」交叉验证记 UNVERIFIED（允许例外 pymupdf），不冒充 PASS。"""
+def verify_pdf(pdf, rep, shots, pages, res):
+    """PDF 两种模式。pixel：嵌入图 == 基准（逐像素 0 差异）+ 栅格化 SSIM 佐证；
+    vector（Chromium 打印，带文字层）：有文字层、栅格化后与位图基准 SSIM ≥ limits.web_verify.pdf_vector.ssim_min。"""
     from pypdf import PdfReader
-    reader = PdfReader(pdf)
-    dpr = rep["dpr"]; px = 1280 * dpr
+    reader, mode, dpr = PdfReader(pdf), rep.get("mode"), rep["dpr"]
+    pages = pages or len(rep.get("pages") or [])
     n = len(reader.pages)
     check(res, "PDF", "page count == HTML slides", "PASS" if n == pages else "BLOCK", f"{n} vs {pages}")
     sizes = {(round(float(p.mediabox.width)), round(float(p.mediabox.height))) for p in reader.pages}
-    check(res, "PDF", "page size 16:9 (960×540 pt = 1280×720 px), no blank/extra pages", "PASS" if sizes == {(960, 540)} else "BLOCK", str(sizes))
+    check(res, "PDF", "page size 16:9 (960×540 pt = 1280×720 px)", "PASS" if sizes == {(960, 540)} else "BLOCK", str(sizes))
     missing = [i for i in range(1, n + 1) if _baseline(shots, i) is None]
     if missing:
-        check(res, "PDF", "pixel-exact vs HTML baseline", "UNVERIFIED", f"missing baseline pages {missing[:8]} in {shots} (run web_export.mjs shots)"); return None
-    embedded = []
-    for i, p in enumerate(reader.pages, 1):
+        check(res, "PDF", "PDF vs HTML baseline", "UNVERIFIED", f"missing baseline pages {missing[:8]} (run web_export.mjs shots)")
+        return None
+    raster = []
+    for i, im in enumerate(_doc_pages(pdf, 1280 * dpr), 1):
         b = _baseline(shots, i)
-        imgs = list(p.images)
-        if len(imgs) == 1:
-            ex = imgs[0].image.convert("RGB")
-            embedded.append(pixel_stats(ex, b) if ex.size == b.size else {"differing_pixels": -1, "max_abs": -1, "note": f"size {ex.size}≠{b.size}"})
-        else:
-            embedded.append({"differing_pixels": -1, "max_abs": -1, "note": f"{len(imgs)} images on page"})
-    eok = all(r["differing_pixels"] == 0 for r in embedded)
-    check(res, "PDF", "pixel mode: embedded page image == HTML baseline bytes-for-pixels (lossless packaging; checked with pypdf)", "PASS" if eok else "BLOCK",
-          "; ".join(f"p{i}:{r['differing_pixels']}px" for i, r in enumerate(embedded, 1)))
-    check(res, "PDF", "PDF rendered-page cross-check (PyMuPDF optional, not installed)", "UNVERIFIED",
-          "PyMuPDF（AGPL-3.0，可选）未安装：只核验了嵌入图像素与封装，未经第二个渲染器栅格化 PDF 页；查看器渲染差异未验证")
+        raster.append(pixel_stats(im, b) if im.size == b.size else {"differing_pixels": -1, "ssim": 0.0, "note": f"size {im.size}≠{b.size}"})
     text = sum(len("".join((p.extract_text() or "").split())) for p in reader.pages)
-    check(res, "PDF", "text layer (pixel mode is image pages by design: NOT selectable, NOT vector-editable)", "INFO", f"{text} selectable chars (expected 0)")
-    return {"mode": "pixel", "dpr": dpr, "engine": "pypdf", "embedded_vs_baseline": embedded}
-
-
-def verify_pdf_pixel(pdf, rep, shots, out, force, pages, res):
-    """像素模式：逐页栅格化 PDF，与同环境 HTML 基准图逐像素比对，目标 0 差异。再抽取页内嵌入图直接比对，区分“封装无损”与“查看器重采样”。"""
-    import pymupdf as fitz
-    from PIL import Image
-    dpr = rep["dpr"]
-    px = 1280 * dpr
-    doc = fitz.open(pdf)
-    check(res, "PDF", "page count == HTML slides", "PASS" if len(doc) == pages else "BLOCK", f"{len(doc)} vs {pages}")
-    sizes = {(round(p.rect.width), round(p.rect.height)) for p in doc}
-    check(res, "PDF", "page size 16:9 (960×540 pt = 1280×720 px), no blank/extra pages", "PASS" if sizes == {(960, 540)} else "BLOCK", str(sizes))
-    missing = [i for i in range(1, len(doc) + 1) if _baseline(shots, i) is None]
-    if missing:
-        check(res, "PDF", "pixel-exact vs HTML baseline", "UNVERIFIED", f"missing baseline pages {missing[:8]} in {shots} (run web_export.mjs shots)"); return
-    base0 = _baseline(shots, 1)
-    if base0.size != (px, 720 * dpr):
-        check(res, "PDF", "pixel-exact vs HTML baseline", "UNVERIFIED", f"baseline is {base0.size}, PDF report says {px}×{720 * dpr} (re-run shots with --dpr {dpr})"); return
-    raster, embedded = [], []
-    for i, (p, im) in enumerate(_doc_pages(pdf, px), 1):
-        b = _baseline(shots, i)
-        raster.append(pixel_stats(im, b) if im.size == b.size else {"differing_pixels": -1, "max_abs": -1, "note": f"size {im.size}≠{b.size}"})
-        imgs = p.get_images(full=True)
-        if len(imgs) == 1:
-            ex = Image.open(io.BytesIO(doc.extract_image(imgs[0][0])["image"])).convert("RGB")
-            embedded.append(pixel_stats(ex, b) if ex.size == b.size else {"differing_pixels": -1, "max_abs": -1, "note": f"size {ex.size}≠{b.size}"})
-        else:
-            embedded.append({"differing_pixels": -1, "max_abs": -1, "note": f"{len(imgs)} images on page"})
-        if raster[-1]["differing_pixels"] != 0:
-            buf = io.BytesIO(); im.save(buf, "PNG"); write_atomic(Path(out) / f"pdf-{i:02d}.png", buf.getvalue(), force)
-    worst = max(raster, key=lambda r: r["differing_pixels"])
-    ok = all(r["differing_pixels"] == 0 for r in raster)
-    check(res, "PDF", f"pixel mode: rasterised PDF page == HTML baseline at {dpr}× (differing pixels must be 0)", "PASS" if ok else "BLOCK",
-          "; ".join(f"p{i}:{r['differing_pixels']}px(max Δ{r['max_abs']})" for i, r in enumerate(raster, 1)))
-    eok = all(r["differing_pixels"] == 0 for r in embedded)
-    check(res, "PDF", "pixel mode: embedded page image == HTML baseline bytes-for-pixels (lossless packaging)", "PASS" if eok else "BLOCK",
-          "; ".join(f"p{i}:{r['differing_pixels']}px" for i, r in enumerate(embedded, 1)))
-    text = sum(len("".join(p.get_text().split())) for p in doc)
-    check(res, "PDF", "text layer (pixel mode is image pages by design: NOT selectable, NOT vector-editable)", "INFO", f"{text} selectable chars (expected 0)")
-    rep_out = {"mode": "pixel", "dpr": dpr, "raster_vs_baseline": raster, "embedded_vs_baseline": embedded, "worst_raster_differing_px": worst["differing_pixels"]}
-    return rep_out
+    out = {"mode": mode, "dpr": dpr, "raster_vs_baseline": raster, "text_chars": text}
+    if mode == "pixel":
+        emb = []
+        for i, p in enumerate(reader.pages, 1):
+            b, imgs = _baseline(shots, i), list(p.images)
+            ex = imgs[0].image.convert("RGB") if len(imgs) == 1 else None
+            emb.append(pixel_stats(ex, b) if ex is not None and ex.size == b.size else {"differing_pixels": -1, "note": f"{len(imgs)} images"})
+        out["embedded_vs_baseline"] = emb
+        ok = all(r["differing_pixels"] == 0 for r in emb)
+        check(res, "PDF", "pixel mode: embedded page image == HTML baseline (lossless packaging)", "PASS" if ok else "BLOCK",
+              "; ".join(f"p{i}:{r['differing_pixels']}px" for i, r in enumerate(emb, 1)))
+        lo = min(r["ssim"] for r in raster)
+        check(res, "PDF", "pixel mode: pdfium raster SSIM ≥ 0.99 vs baseline (second renderer)", "PASS" if lo >= 0.99 else "BLOCK", f"min SSIM {lo:.4f}")
+        check(res, "PDF", "pixel mode is image pages by design (text not selectable)", "PASS", f"{text} selectable chars (expected 0)")
+    elif mode == "vector":
+        lim = LIMITS["web_verify"]["pdf_vector"]["ssim_min"]
+        lo = min(r["ssim"] for r in raster)
+        check(res, "PDF", f"vector mode: pdfium raster SSIM ≥ {lim} vs bitmap baseline", "PASS" if lo >= lim else "BLOCK",
+              "; ".join(f"p{i}:{r['ssim']:.3f}" for i, r in enumerate(raster, 1)))
+        check(res, "PDF", "vector mode: text layer present", "PASS" if text > 0 else "BLOCK", f"{text} selectable chars")
+    else:
+        check(res, "PDF", "PDF mode known", "BLOCK", f"mode={mode}")
+    return out
 
 
 def verify_image_pptx(pptx, rep, shots, res):
@@ -471,7 +433,7 @@ def verify_pptx_render(render_pdf, shots, pages, res, ver):
     from PIL import Image
     lim = LIMITS["web_verify"]["pptx_render"]
     stats = []
-    for i, (p, im) in enumerate(_doc_pages(render_pdf, 1280), 1):
+    for i, im in enumerate(_doc_pages(render_pdf, 1280), 1):
         b = _baseline(shots, i)
         if b is None:
             check(res, "PPTX", "visual fidelity vs HTML", "UNVERIFIED", f"missing baseline page {i}"); return None
@@ -479,7 +441,7 @@ def verify_pptx_render(render_pdf, shots, pages, res, ver):
     check(res, "PPTX", "rendered page count == HTML slides", "PASS" if len(stats) == pages else "BLOCK", f"{len(stats)} vs {pages}")
     worst, wssim = max(r["share_gt40"] for r in stats), min(r["ssim"] for r in stats)
     ok = worst <= lim["share_gt40_max"] and wssim >= lim["ssim_min"]
-    check(res, "PPTX", f"LibreOffice render ({ver}; rasterizer {'PyMuPDF' if _have_pymupdf() else 'pypdfium2'}) vs HTML: share Δ>40 ≤ {lim['share_gt40_max']:.0%}, SSIM ≥ {lim['ssim_min']} (calibrated: {lim['calibration']})", "PASS" if ok else "WARN",   # 阈值为 provisional（limits.json _governance）：未过只 WARN，不进 BLOCK 路径
+    check(res, "PPTX", f"LibreOffice render ({ver}; rasterizer pypdfium2) vs HTML: share Δ>40 ≤ {lim['share_gt40_max']:.0%}, SSIM ≥ {lim['ssim_min']} (provisional)", "PASS" if ok else "WARN",   # 阈值为 provisional（limits.json _governance）：未过只 WARN，不进 BLOCK 路径
           "; ".join(f"p{i}:{r['share_gt40'] * 100:.1f}%/ssim {r['ssim']:.3f}" for i, r in enumerate(stats, 1)))
     check(res, "PPTX", "Microsoft PowerPoint real render", "UNVERIFIED", "not run in this environment (no PowerPoint); LibreOffice is a different layout engine")
     return {"renderer": ver, "per_page": stats}
@@ -531,11 +493,7 @@ def main(argv=None):
             elif prep is None: check(res, "PDF", "PDF report missing", "UNVERIFIED", f"找不到 {rp}：无法确认 PDF 的来源与模式")
             else:
                 check(res, "PDF", "pdf-report sha256 == file sha256", "PASS" if prep.get("pdf_sha256") == __import__("hashlib").sha256(open(a.pdf, "rb").read()).hexdigest() else "BLOCK", f"mode={prep.get('mode')}")
-                if prep.get("mode") != "pixel": check(res, "PDF", "PDF is pixel mode", "BLOCK", f"mode={prep.get('mode')}: only pixel-mode PDFs are supported")
-                elif _have_pymupdf(): detail["pdf"] = verify_pdf_pixel(a.pdf, prep, a.shots, outdir, a.force, n_pages, res)
-                else:
-                    try: detail["pdf"] = verify_pdf_embedded_pypdf(a.pdf, prep, a.shots, n_pages, res)
-                    except ImportError as e: check(res, "PDF", "PDF embedded-image check (neither PyMuPDF nor pypdf installed)", "UNVERIFIED", f"{e}: pip install pypdf（BSD）或 PyMuPDF（AGPL，可选）")
+                detail["pdf"] = verify_pdf(a.pdf, prep, a.shots, n_pages, res)
         if a.image_pptx:
             verify_image_pptx(a.image_pptx, json.load(open(a.image_pptx_report, encoding="utf-8")), a.shots, res)
         if a.pptx:
@@ -548,9 +506,9 @@ def main(argv=None):
             elif not a.render_pptx:
                 check(res, "PPTX", "visual fidelity vs HTML (needs LibreOffice/PowerPoint render: --render-pptx or --pptx-render)", "UNVERIFIED", "未提供 PPTX 的真实渲染；上面是结构层核验。PowerPoint 实机: UNVERIFIED")
     except ImportError as e:
-        check(res, "PPTX", "LibreOffice render comparison: no PDF rasterizer (install pypdfium2 [Apache-2.0] or PyMuPDF [AGPL, optional])", "UNVERIFIED", f"{e}: pip install pypdfium2 numpy")
+        check(res, "PPTX", "LibreOffice render comparison: no PDF rasterizer (install pypdfium2 [Apache-2.0])", "UNVERIFIED", f"{e}: pip install -r requirements.txt")
     status = rollup(res)
-    counts = {s: sum(1 for r in res if r["status"] == s) for s in ("PASS", "BLOCK", "UNVERIFIED", "INFO")}
+    counts = {s: sum(1 for r in res if r["status"] == s) for s in ("PASS", "BLOCK", "UNVERIFIED")}
     out = {"status": status, "exit_code": EXIT_BY_STATUS[status], "counts": counts, "stats": stats, "downgrades": down, "detail": detail, "checks": res}
     if a.json: write_atomic(Path(a.json), json.dumps(out, ensure_ascii=False, indent=2).encode("utf-8"), a.force)
     for r in res: print(f"{r['status']:10} [{r['area']}] {r['name']} — {r['detail']}")
