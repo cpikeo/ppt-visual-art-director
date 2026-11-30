@@ -317,10 +317,10 @@ function key(e) {
   if (m) { e.preventDefault(); m(); }
 }
 
-/* 静态下载：只在页内带有发布清单（status=PASS）、且文件真实存在（HTTP HEAD）时出现；file:// 无法证明存在，不显示。 */
+/* 静态下载：只在页内带有发布清单（gate = PASS 或 PASS_WITH_LIMITATIONS，与 release.mjs 同口径；BLOCKED 不出现）、且文件真实存在（HTTP HEAD）时出现；file:// 无法证明存在，不显示。 */
 async function downloads() {
   let rel; try { rel = JSON.parse(document.getElementById('deck-release')?.textContent || 'null'); } catch (_) { return; }
-  if (EXPORT || !rel || rel.gate !== 'PASS' || !Array.isArray(rel.files) || !/^https?:$/.test(location.protocol)) return;
+  if (EXPORT || !rel || !['PASS', 'PASS_WITH_LIMITATIONS'].includes(rel.gate) || !Array.isArray(rel.files) || !/^https?:$/.test(location.protocol)) return;
   const ok = [];
   for (const f of rel.files) {
     try {
@@ -330,7 +330,7 @@ async function downloads() {
   }
   if (!ok.length) return;
   const mb = (n) => (n / 1048576).toFixed(n > 1048576 ? 1 : 2) + ' MB';
-  dlMenu.innerHTML = '<h2>下载（构建期生成 · 已校验）</h2>' + ok.map((f) => `<a href="${f.path}" download="${f.name}"><b>${f.label || f.name}</b><span>${f.name}${f.bytes ? ' · ' + mb(f.bytes) : ''}</span><code title="SHA-256 ${f.sha256 || ''}">sha256 ${(f.sha256 || '').slice(0, 12)}…</code></a>`).join('');
+  dlMenu.innerHTML = `<h2>下载（构建期生成 · 已校验${rel.gate === 'PASS_WITH_LIMITATIONS' ? ' · 含披露的限制，见 release.json' : ''}）</h2>` + ok.map((f) => `<a href="${f.path}" download="${f.name}"><b>${f.label || f.name}</b><span>${f.name}${f.bytes ? ' · ' + mb(f.bytes) : ''}</span><code title="SHA-256 ${f.sha256 || ''}">sha256 ${(f.sha256 || '').slice(0, 12)}…</code></a>`).join('');
   const b = $('[data-a=dl]', bar); b.hidden = false;
 }
 

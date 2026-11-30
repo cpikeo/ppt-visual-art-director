@@ -812,8 +812,13 @@ def check_asset(loc: str, image_id: str, asset: Dict[str, Any], asset_root: Path
         rep.soft("W-ASSET", loc, f"{image_id} 权利未确认（pending）；交付前确认或改用已清权素材")
     elif rights == "cleared" and not asset.get("reference"):
         rep.soft("W-ASSET", loc, f"{image_id} 声明已清权但没有 reference（授权页/合同/编号）")
-    if is_generated and asset.get("used_as_evidence"):
-        rep.hard("E-ASSET", loc, f"{image_id} 是生成图，不能作证据")
+    if (is_generated or asset.get("derived_from_generated")) and asset.get("used_as_evidence"):
+        rep.hard("E-ASSET", loc, f"{image_id} 是生成图（或由生成图栅格而来），不能作证据")
+    declared_hash = asset.get("sha256")
+    if declared_hash:   # 登记的哈希必须等于真实字节：来源链上任何一环被替换都会在这里暴露
+        real = resolve_asset(asset_root, image_id)
+        if real is not None and str(declared_hash).lower() != hashlib.sha256(real.read_bytes()).hexdigest():
+            rep.hard("E-ASSET", loc, f"{image_id} 登记的 sha256 与实际文件不符")
     if not is_generated:
         if asset.get("used_as_evidence") and rights != "cleared":
             rep.soft("W-ASSET", loc, f"{image_id} 作证据但权利未确认")

@@ -68,20 +68,22 @@
     const ink = host.dataset.ink || 'currentColor', R = resolve(c, { mode: surfaceMode(host) }), d = c.data || {};
     if (c.kind === 'table') return table(host, d, ink);
     if (c.kind === 'pie' || c.kind === 'donut') return pie(host, c, R, ink);
-    if (!['bar', 'line'].includes(c.kind)) return;
+    if (c.kind === 'scatter') return scatter(host, c, R, ink);
+    if (c.combo_line_series || (c.kind === 'line' && c.horizontal) || c.stacked) return fail(host, 'unsupported variant (combo / stacked / horizontal line): author must draw it, or drop the variant');
+    if (!['bar', 'line', 'area'].includes(c.kind)) return fail(host, 'unsupported kind ' + c.kind);
     const cats = d.categories || [], ser = d.series || [];
     if (!cats.length || !ser.length || ser.some((s) => s.values.length !== cats.length || s.values.some((v) => !Number.isFinite(v)))) return fail(host, 'bad series');
-    const W = 640, H = 360, L = c.horizontal ? 110 : 48, B = 40, T = 28, Rr = c.kind === "line" ? 36 : 16, pw = W - L - Rr, ph = H - T - B, n = cats.length, k = ser.length, u = R.unit, labels = R.data_labels;
+    const W = 640, H = 360, L = c.horizontal ? 110 : 48, B = 40, T = 28, Rr = c.kind === "bar" ? 16 : 36, pw = W - L - Rr, ph = H - T - B, n = cats.length, k = ser.length, u = R.unit, labels = R.data_labels;
     const all = nums(c), mn = all.length ? Math.min(...all) : 0, lo = R.axis_min != null ? R.axis_min : (mn < 0 && CT.contract.axis_negative_floor.kinds.includes(c.kind) ? niceFloor(mn * CT.contract.axis_negative_floor.factor) : 0);
     const hi = R.axis_max != null ? R.axis_max : (Math.max(...all, 0) * 1.1 || 1), span = hi - lo || 1;
     const base = Math.min(Math.max(0, lo), hi);          // 柱的基线：0（若在轴内）
     const vy = (v) => T + ph - ((v - lo) / span) * ph, vx = (v) => L + ((v - lo) / span) * pw;
     const col = (j, i) => R.highlight != null && R.highlight !== i ? R.dim_color : R.color_map[R.items[j]];
     let g = '';
-    if (c.kind === 'line') {
+    if (c.kind === 'line' || c.kind === 'area') {
       const x = (i) => L + (n === 1 ? pw / 2 : (pw * i) / (n - 1));
       g += `<line x1="${L}" y1="${vy(base)}" x2="${L + pw}" y2="${vy(base)}" stroke="${ink}" stroke-opacity=".5"/>`;
-      ser.forEach((s, j) => { const cl = R.color_map[R.items[j]]; g += `<polyline fill="none" stroke="${cl}" stroke-width="3" points="${s.values.map((v, i) => `${x(i)},${vy(v)}`).join(' ')}"/>` + s.values.map((v, i) => `<circle cx="${x(i)}" cy="${vy(v)}" r="4" fill="${cl}"/>${labels ? `<text x="${x(i)}" y="${vy(v) - 10}" text-anchor="middle" font-size="16" fill="${ink}">${num(v, u)}</text>` : ''}`).join(''); });
+      ser.forEach((s, j) => { const cl = R.color_map[R.items[j]]; if (c.kind === 'area') g += `<polygon fill="${cl}" fill-opacity=".35" points="${x(0)},${vy(base)} ${s.values.map((v, k2) => `${x(k2)},${vy(v)}`).join(' ')} ${x(n - 1)},${vy(base)}"/>`; g += `<polyline fill="none" stroke="${cl}" stroke-width="3" points="${s.values.map((v, i) => `${x(i)},${vy(v)}`).join(' ')}"/>` + s.values.map((v, i) => `<circle cx="${x(i)}" cy="${vy(v)}" r="4" fill="${cl}"/>${labels ? `<text x="${x(i)}" y="${vy(v) - 10}" text-anchor="middle" font-size="16" fill="${ink}">${num(v, u)}</text>` : ''}`).join(''); });
       cats.forEach((t, i) => { g += `<text x="${x(i)}" y="${H - 14}" text-anchor="middle" font-size="16" fill="${ink}">${esc(t)}</text>`; });
     } else if (c.horizontal) {
       const bh = ph / n, w = (bh * 0.7) / k;
@@ -92,6 +94,19 @@
       g += `<line x1="${L}" y1="${vy(base)}" x2="${L + pw}" y2="${vy(base)}" stroke="${ink}" stroke-opacity=".5"/>`;
       cats.forEach((t, i) => { g += `<text x="${L + bw * i + bw / 2}" y="${H - 14}" text-anchor="middle" font-size="16" fill="${ink}">${esc(t)}</text>`; ser.forEach((s, j) => { const v = s.values[i], y0 = Math.min(vy(v), vy(base)), h = Math.abs(vy(v) - vy(base)), xx = L + bw * i + bw * 0.15 + w * j; g += `<rect x="${xx}" y="${y0}" width="${w}" height="${h}" fill="${col(j, i)}"/>${labels ? `<text x="${xx + w / 2}" y="${y0 - 6}" text-anchor="middle" font-size="16" fill="${ink}">${num(v, u)}</text>` : ''}`; }); });
     }
+    const legend = R.legend ? `<g font-size="16" fill="${ink}">${ser.map((s, j) => `<rect x="${L + j * 130}" y="4" width="12" height="12" fill="${R.color_map[R.items[j]]}"/><text x="${L + j * 130 + 18}" y="15">${esc(s.name)}</text>`).join('')}</g>` : '';
+    host.innerHTML = `<svg xmlns="${NS}" viewBox="0 0 ${W} ${H}" width="100%" height="100%" role="img" aria-label="${esc(c.title || '图表')}" style="font-family:inherit">${legend}${g}</svg>`;
+  }
+  /* 散点：数据 {series:[{name,points:[[x,y]…]}]}，轴从 0 起（契约 axis_zero_based_kinds 不含 scatter 时按数据范围取整）。 */
+  function scatter(host, c, R, ink) {
+    const ser = (c.data || {}).series || [], pts = ser.flatMap((s) => s.points || []);
+    if (!ser.length || !pts.length || pts.some((p) => p.length !== 2 || !p.every(Number.isFinite))) return fail(host, 'bad points');
+    const W = 640, H = 360, L = 56, B = 40, T = 28, Rr = 24, pw = W - L - Rr, ph = H - T - B, xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const ax = (a, lo0, hi0) => { const lo = lo0 != null ? lo0 : Math.min(0, ...a), hi = hi0 != null ? hi0 : Math.max(...a) * 1.1 || 1; return [lo, hi - lo || 1]; };
+    const [x0, xs_] = ax(xs), [y0, ys_] = ax(ys, R.axis_min, R.axis_max), X = (v) => L + ((v - x0) / xs_) * pw, Y = (v) => T + ph - ((v - y0) / ys_) * ph;
+    let g = `<line x1="${L}" y1="${Y(Math.max(0, y0))}" x2="${L + pw}" y2="${Y(Math.max(0, y0))}" stroke="${ink}" stroke-opacity=".5"/><line x1="${X(Math.max(0, x0))}" y1="${T}" x2="${X(Math.max(0, x0))}" y2="${T + ph}" stroke="${ink}" stroke-opacity=".5"/>`;
+    [0, .5, 1].forEach((t) => { g += `<text x="${L + pw * t}" y="${H - 14}" text-anchor="middle" font-size="16" fill="${ink}">${num(x0 + xs_ * t)}</text><text x="${L - 8}" y="${T + ph * (1 - t) + 5}" text-anchor="end" font-size="16" fill="${ink}">${num(y0 + ys_ * t)}</text>`; });
+    ser.forEach((s, j) => { const cl = R.color_map[R.items[j]]; g += s.points.map((p) => `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="6" fill="${cl}"/>`).join(''); });
     const legend = R.legend ? `<g font-size="16" fill="${ink}">${ser.map((s, j) => `<rect x="${L + j * 130}" y="4" width="12" height="12" fill="${R.color_map[R.items[j]]}"/><text x="${L + j * 130 + 18}" y="15">${esc(s.name)}</text>`).join('')}</g>` : '';
     host.innerHTML = `<svg xmlns="${NS}" viewBox="0 0 ${W} ${H}" width="100%" height="100%" role="img" aria-label="${esc(c.title || '图表')}" style="font-family:inherit">${legend}${g}</svg>`;
   }

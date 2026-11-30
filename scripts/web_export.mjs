@@ -129,6 +129,13 @@ function extractSlide(idx, cfg) {
     if (imgs.some((k) => !(k.dataset.rights || k.closest('[data-rights]')))) v.add('pending');
     if (v.has('blocked')) return 'blocked'; if (!v.size || [...v].some((x) => x !== 'cleared')) return 'pending'; return 'cleared';
   };
+  /* 素材来源：data-asset='{"source","reference","generation":{tool,prompt,brief?},"used_as_evidence"}' 放在 img / 背景元素 / 其祖先上；
+     rights 仍由 data-rights 继承。这里只收集事实（自身、祖先、子孙），栅格化与否都不改写它们；sha256 一律在 Node 侧由真实字节算出。 */
+  const provOf = (el) => {
+    const metas = [], seen = new Set(), take = (k) => { if (!k || seen.has(k)) return; seen.add(k); try { const m = JSON.parse(k.dataset.asset); if (m && typeof m === 'object') metas.push(m); } catch (_) { metas.push({ _invalid: k.dataset.asset.slice(0, 60) }); } };
+    take(el.closest('[data-asset]')); el.querySelectorAll('[data-asset]').forEach(take);
+    return { rights: rightsOf(el), metas };
+  };
   const marks = {};
   const mark = (el) => { const id = 'r' + idx + '_' + (++n); el.setAttribute('data-dk-eid', id); marks[id] = el.tagName.toLowerCase() + (el.id ? '#' + el.id : ''); return id; };   // marks: 源元素选择器，写进 manifest 便于逐元素追溯
   const gradient = (bg, id) => {
@@ -220,12 +227,12 @@ function extractSlide(idx, cfg) {
     let emitted = false;
     if (/^url\(/.test(bgImg)) {
       const url = /url\(["']?([^"')]+)["']?\)/.exec(bgImg)[1];
-      items.push({ item: { id: pid + '_bg', type: 'image', ...inch(b), overlap_allowed: true, image_role: el.dataset.xRole || 'background', info_duty: el.dataset.duty || 'atmosphere', alpha: op < 1 ? +op.toFixed(3) : undefined, _src: url, _rights: rightsOf(el), _eid: mark(el), _emode: 'self', _pos: cs.backgroundPosition, alt: el.dataset.alt, asset_reason: el.dataset.reason || 'CSS background image' }, strategy: 'native-image', src: 'css-background' });
+      items.push({ item: { id: pid + '_bg', type: 'image', ...inch(b), overlap_allowed: true, image_role: el.dataset.xRole || 'background', info_duty: el.dataset.duty, alpha: op < 1 ? +op.toFixed(3) : undefined, _src: url, _prov: provOf(el), _eid: mark(el), _emode: 'self', _pos: cs.backgroundPosition, alt: el.dataset.alt, asset_reason: el.dataset.reason || 'CSS background image' }, strategy: 'native-image', src: 'css-background' });
       emitted = true;
     } else if (bgImg !== 'none') {
       const g = gradient(bgImg, pid);
       if (g) { items.push({ item: { ...base, id: pid, gradient: g }, strategy: 'native-shape(gradient)', src: 'css-gradient' }); emitted = true; }
-      else { const rid = mark(el); flag(pid, 'W-RASTER', 'complex background-image rasterized (self only)'); items.push({ item: { id: pid, type: 'image', ...inch(b), overlap_allowed: true, image_role: 'texture', info_duty: 'atmosphere', _raster: rid, _rights: rightsOf(el), _mode: 'self', alt: '' }, strategy: 'raster', src: 'complex-bg' }); emitted = true; }
+      else { const rid = mark(el); flag(pid, 'W-RASTER', 'complex background-image rasterized (self only)'); items.push({ item: { id: pid, type: 'image', ...inch(b), overlap_allowed: true, image_role: 'texture', info_duty: 'atmosphere', _raster: rid, _prov: provOf(el), _mode: 'self', alt: '' }, strategy: 'raster', src: 'complex-bg' }); emitted = true; }
     }
     if (!emitted && bg && bg.a > 0) {
       const a = +(bg.a * op).toFixed(3);
@@ -260,12 +267,12 @@ function extractSlide(idx, cfg) {
     if (why) {
       const rid = mark(el), b = rel(el.getBoundingClientRect());
       flag(rid, 'W-RASTER', `${el.tagName.toLowerCase()}#${el.id || ''} rasterized (${why}); not editable`);
-      items.push({ item: { id: 'x' + rid, type: 'image', ...inch(b), overlap_allowed: true, image_role: 'illustration', info_duty: el.dataset.duty || 'structure', alt: el.dataset.alt || el.getAttribute('aria-label') || '', asset_reason: `rasterized ${why}`, _raster: rid, _rights: rightsOf(el), _mode: 'tree' }, strategy: 'raster', src: why }); return;
+      items.push({ item: { id: 'x' + rid, type: 'image', ...inch(b), overlap_allowed: true, image_role: el.dataset.xRole || 'illustration', info_duty: el.dataset.duty || 'structure', alt: el.dataset.alt || el.getAttribute('aria-label') || '', asset_reason: `rasterized ${why}`, _raster: rid, _prov: provOf(el), _mode: 'tree' }, strategy: 'raster', src: why }); return;
     }
     if (el.tagName === 'IMG') {
       const b = layoutBox(el, cs), fit = cs.objectFit, ar = el.naturalWidth / el.naturalHeight, br = b.w / b.h, rad = parseFloat(cs.borderTopLeftRadius) || 0;
-      if (rad > 0 || (fit !== 'cover' && Math.abs(ar - br) > .02)) { const rid = mark(el); flag(rid, 'W-RASTER', `img rasterized (${rad > 0 ? 'border-radius' : 'object-fit:' + fit + ' ≠ cover'})`); items.push({ item: { id: 'x' + rid, type: 'image', ...inch(b), overlap_allowed: true, image_role: el.dataset.xRole || 'illustration', info_duty: el.dataset.duty || 'atmosphere', alt: el.alt, asset_reason: 'rasterized img', _raster: rid, _rights: rightsOf(el), _mode: 'tree' }, strategy: 'raster', src: 'img' }); return; }
-      items.push({ item: { id: 'i' + idx + '_' + (el.id || ++n), type: 'image', ...inch(b), overlap_allowed: true, image_role: el.dataset.xRole || 'illustration', info_duty: el.dataset.duty || 'atmosphere', alpha: op < 1 ? +op.toFixed(3) : undefined, _src: el.currentSrc || el.src, _rights: rightsOf(el), _eid: mark(el), _emode: 'tree', _pos: cs.objectPosition, alt: el.alt || undefined, asset_reason: el.dataset.reason || el.alt || 'image' }, strategy: 'native-image', src: 'img' }); return;
+      if (rad > 0 || (fit !== 'cover' && Math.abs(ar - br) > .02)) { const rid = mark(el); flag(rid, 'W-RASTER', `img rasterized (${rad > 0 ? 'border-radius' : 'object-fit:' + fit + ' ≠ cover'})`); items.push({ item: { id: 'x' + rid, type: 'image', ...inch(b), overlap_allowed: true, image_role: el.dataset.xRole || 'illustration', info_duty: el.dataset.duty, alt: el.alt, asset_reason: 'rasterized img', _raster: rid, _prov: provOf(el), _mode: 'tree' }, strategy: 'raster', src: 'img' }); return; }
+      items.push({ item: { id: 'i' + idx + '_' + (el.id || ++n), type: 'image', ...inch(b), overlap_allowed: true, image_role: el.dataset.xRole || 'illustration', info_duty: el.dataset.duty, alpha: op < 1 ? +op.toFixed(3) : undefined, _src: el.currentSrc || el.src, _prov: provOf(el), _eid: mark(el), _emode: 'tree', _pos: cs.objectPosition, alt: el.alt || undefined, asset_reason: el.dataset.reason || el.alt || 'image' }, strategy: 'native-image', src: 'img' }); return;
     }
     if (hasBox(cs) && (!top || cs.backgroundImage !== 'none')) emitBox(el, cs, op, top);
     const kids = [...el.childNodes], textual = kids.some(k => k.nodeType === 3 && k.textContent.trim());
@@ -312,7 +319,7 @@ async function buildPlan(browser, assetsDir) {
         else {
           const id = 'img' + (++aid); ext = ext === 'jpeg' ? 'jpg' : ext;
           fs.writeFileSync(path.join(assetsDir, `${id}.${ext}`), buf);
-          assets[id] = { source: `web deck asset ${path.basename(String(it._src).slice(0, 80))}`, rights: it._rights || 'pending', reference: String(it._src).slice(0, 60) }; it.image_id = id;
+          assets[id] = nativeAsset(it, id, buf); it.image_id = id;
           const pos = (it._pos || '50% 50%').split(' ').map(v => v.endsWith('%') ? parseFloat(v) / 100 : v === 'left' || v === 'top' ? 0 : v === 'right' || v === 'bottom' ? 1 : .5);
           it.crop_focus = { x: pos[0] ?? .5, y: pos[1] ?? .5 };
         }
@@ -324,7 +331,7 @@ async function buildPlan(browser, assetsDir) {
         const rf = ex.flags.find(f => f.id === it._raster);
         it._rinfo = { dpr: 2, px_w: Math.round(clip.width * 2), px_h: Math.round(clip.height * 2), scope: it._mode === 'tree' ? 'element + descendants' : 'element only', why: rf ? rf.msg : undefined };
         await page.evaluate(() => { document.documentElement.classList.remove('dk-iso'); document.querySelectorAll('[data-dk-iso]').forEach(e => e.removeAttribute('data-dk-iso')); });
-        const id = it.id; assets[id] = { source: 'rasterized from web deck (element-level)', rights: it._rights || 'pending', generated: false, reference: it._raster }; it.image_id = id;
+        const id = it.id; assets[id] = rasterAsset(it); it.image_id = id;
         it.x = +(clip.x / 96).toFixed(4); it.y = +(clip.y / 96).toFixed(4); it.w = +(clip.width / 96).toFixed(4); it.h = +(clip.height / 96).toFixed(4);
         fs.renameSync(path.join(assetsDir, file), path.join(assetsDir, id + '.png'));
       }
@@ -348,7 +355,7 @@ async function buildPlan(browser, assetsDir) {
 
 function chartSummary(c) {   // 逐图核验用：HTML 声明经契约解析后的数据、颜色、标签、图例、单位、轴起点
   const d = c.data || {};
-  return { kind: c.kind, horizontal: c.horizontal, stacked: c.stacked, categories: d.categories, series: (d.series || []).map(x => ({ name: x.name, values: x.values })), headers: d.headers, rows: d.rows ? d.rows.length : undefined, cells: d.rows ? d.rows.map(r => r.map(String)) : undefined, column_align: c.column_align,
+  return { kind: c.kind, horizontal: c.horizontal, stacked: c.stacked, categories: d.categories, series: (d.series || []).map(x => ({ name: x.name, values: x.values, points: x.points })), headers: d.headers, rows: d.rows ? d.rows.length : undefined, cells: d.rows ? d.rows.map(r => r.map(String)) : undefined, column_align: c.column_align,
     legend: c.legend, data_labels: c.data_labels, palette: c.palette, color_map: c.color_map, unit: c.unit, axis_min: c.value_axis?.min, highlight: c.highlight_category };
 }
 
@@ -371,6 +378,25 @@ async function renderStatic(browser, dpr, onPage) {
 }
 async function deckTitle() { try { return JSON.parse(/<script[^>]*id="deck-meta"[^>]*>([\s\S]*?)<\/script>/.exec(fs.readFileSync(deckPath, 'utf8'))?.[1] || '{}').title; } catch { return ''; } }
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+
+/* DOM → plan 的素材来源映射：唯一一处。原生图与元素级栅格走同一份事实（来源、权利、生成、证据），栅格化不改写、不洗白。
+   sha256 只由真实字节计算；作者在 data-asset 里声明的 sha256 与字节不符时记 mismatch（由 checks.py 以 E-ASSET 阻断）。 */
+function nativeAsset(it, id, buf) {
+  const m = (it._prov?.metas || [])[0] || {}, g = m.generation, hash = sha(buf);
+  const a = { source: m.source || `web deck asset ${path.basename(String(it._src).slice(0, 80))}`, rights: it._prov?.rights || 'pending', reference: m.reference || String(it._src).slice(0, 60), sha256: hash };
+  if (m.notes) a.notes = String(m.notes);
+  if (g) a.generation = { status: 'generated', ...g, file: id, sha256: g.sha256 && String(g.sha256).toLowerCase() !== hash ? String(g.sha256) : hash };
+  a.generated = !!g;
+  if (m.used_as_evidence === true || it.info_duty === 'evidence') a.used_as_evidence = true;
+  return a;
+}
+function rasterAsset(it) {
+  const ms = it._prov?.metas || [], gen = ms.some((m) => m.generation), ev = ms.some((m) => m.used_as_evidence === true) || it.info_duty === 'evidence';
+  const a = { source: ms.length ? `rasterized from web deck: ${[...new Set(ms.map((m) => m.source).filter(Boolean))].join(' | ') || 'element-level'}` : 'rasterized from web deck (element-level)', rights: it._prov?.rights || 'pending', reference: ms.find((m) => m.reference)?.reference || it._raster };
+  if (gen) a.derived_from_generated = true;
+  if (ev) a.used_as_evidence = true;
+  return a;
+}
 const DPR = Number(opt('--dpr', '2'));
 if (![1, 2, 3].includes(DPR)) die(['--dpr 只能是 1|2|3']);
 if (rest.includes('--mode')) die(['--mode 已移除：PDF 只有像素一致模式（与展示版 PPTX 同一批 PNG）；不再提供独立打印排版的矢量 PDF']);
@@ -489,7 +515,7 @@ try {
     for (let i = 0; i < count; i++) {
       await page.evaluate((k) => window.Deck.show(k), i);
       const s = await page.evaluate((idx) => {
-        const S = document.querySelectorAll('.dk-stage > .slide')[idx], SR = S.getBoundingClientRect(), out = { overflow: [], small: [], broken: [], contrast: [], contrastUnknown: [], fonts: [], motion: { n: 0, steps: 0, ends: 0, bad: [] }, textLen: 0 };
+        const S = document.querySelectorAll('.dk-stage > .slide')[idx], SR = S.getBoundingClientRect(), out = { overflow: [], small: [], broken: [], chartErr: [], contrast: [], contrastUnknown: [], fonts: [], motion: { n: 0, steps: 0, ends: 0, bad: [] }, textLen: 0 };
         const rgba = (c) => { const m = /rgba?\(([^)]+)\)/.exec(c); if (!m) return null; const p = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); return { r: p[0], g: p[1], b: p[2], a: p[3] ?? 1 }; };
         const lum = (c) => { const f = v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }; return .2126 * f(c.r) + .7152 * f(c.g) + .0722 * f(c.b); };
         const avail = (name) => { const t = 'mmmmwwwiii测试あ한', c = document.createElement('canvas').getContext('2d'); const w = (f) => { c.font = `40px ${f}`; return c.measureText(t).width; }; return w(`"${name}", monospace`) !== w('monospace') || w(`"${name}", serif`) !== w('serif'); };
@@ -516,6 +542,7 @@ try {
           const out2 = (r.left < SR.left - 2 || r.top < SR.top - 2 || r.right > SR.right + 2 || r.bottom > SR.bottom + 2);
           if (out2 && own && !el.hasAttribute('data-bleed') && !el.closest('[data-bleed]')) out.overflow.push(`${id} text outside stage`);
           if (el.tagName === 'IMG' && (!el.complete || el.naturalWidth === 0)) out.broken.push(el.src.slice(-60));
+          if (el.dataset.chartError) out.chartErr.push(`${id} ${el.dataset.chartError}`);   // chart.js 无法画出的图：HTML 不能静默空白而 PPTX 却有原生图
           if (el.tagName === 'IMG' && el.naturalWidth && el.naturalWidth < r.width * 1.0) out.small.push(`img ${el.naturalWidth}px < ${Math.round(r.width)} rendered`);
           if (el.dataset.m) { out.motion.n++; if (!['fade', 'rise', 'sink', 'slide', 'scale', 'wipe', 'mask', 'grow', 'growx', 'draw', 'count', 'drift'].includes(el.dataset.m)) out.motion.bad.push(el.dataset.m);
             const end = (+(el.dataset.at ?? .6)) + (+(el.dataset.dur ?? .72)); if (el.dataset.m !== 'drift') out.motion.ends = Math.max(out.motion.ends, end); }
@@ -532,6 +559,7 @@ try {
     add('Web', 'no console errors / failed requests', logs.length ? 'BLOCK' : 'PASS', logs.slice(0, 5).join(' | ') || 'clean');
     add('设计', 'text overflow / outside stage', all('overflow').length ? 'BLOCK' : 'PASS', all('overflow').slice(0, 6).join('; ') || 'none');
     add('设计', 'min text size ≥ 16px / image resolution', all('small').length ? 'WARN' : 'PASS', all('small').slice(0, 6).join('; ') || 'none');
+    add('设计', 'charts drawn (HTML ↔ PPTX parity)', all('chartErr').length ? 'BLOCK' : 'PASS', all('chartErr').join('; ') || 'none');
     add('设计', 'broken images', all('broken').length ? 'BLOCK' : 'PASS', all('broken').join('; ') || 'none');
     add('设计', 'text contrast on flat backgrounds (WCAG AA; image/gradient bg = UNVERIFIED)', all('contrast').length ? 'BLOCK' : all('contrastUnknown').length ? 'UNVERIFIED' : 'PASS',
       all('contrast').slice(0, 6).join('; ') || (all('contrastUnknown').length ? `${all('contrastUnknown').length} text runs over image/gradient/unknown background cannot be computed statically — needs human review: ${all('contrastUnknown').slice(0, 4).join('; ')}` : 'none'));

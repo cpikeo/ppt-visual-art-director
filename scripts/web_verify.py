@@ -113,7 +113,7 @@ def _axis_check(c, ch, loc, bad):
         got = ch.value_axis.minimum_scale
     except (AttributeError, ValueError):
         return
-    vals = [float(v) for se in c.get("series") or [] for v in se["values"]]
+    vals = [float(v) for se in c.get("series") or [] for v in (se.get("values") or [p[1] for p in se.get("points") or []])]
     if c.get("axis_min") is not None:
         if got is None or abs(got - float(c["axis_min"])) > 1e-6: bad.append(f"{loc} axis min {got} != {c['axis_min']}")
     elif c.get("kind") in LIMITS["chart"]["contract"]["axis_zero_based_kinds"] and vals and min(vals) >= 0:
@@ -137,6 +137,15 @@ def _chart_check(sh, m, bad):
     if ch.chart_type.name != want_type:
         bad.append(f"{loc} type {ch.chart_type.name}≠{want_type}")
     plot = ch.plots[0]
+    if c["kind"] == "scatter":   # 散点：数据是 (x, y) 点对，不是类别 × 数值；逐系列逐点核对 x、y
+        ns_c = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+        for se, ws in zip(plot.series, c.get("series") or []):
+            xs = [float(v.text) for v in se._element.xpath("./c:xVal//c:pt/c:v")]
+            ys = [float(v) for v in se.values]
+            if str(se.name) != str(ws["name"]) or list(zip(xs, ys)) != [tuple(map(float, p)) for p in ws["points"]]:
+                bad.append(f"{loc} scatter series '{ws['name']}' points mismatch")
+        if len(plot.series) != len(c.get("series") or []): bad.append(f"{loc} scatter series count")
+        return
     cats = [str(x) for x in plot.categories]
     if c.get("categories") is not None and cats != [str(x) for x in c["categories"]]:
         bad.append(f"{loc} categories {cats}≠{c['categories']}")

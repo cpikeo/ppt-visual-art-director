@@ -1,6 +1,23 @@
 # Changelog
 
-## 24.0.0
+## 24.1.0
+
+审计基线：`87b65c6`（仓库 HEAD，自称 v24.0.0）。逐文件核对发现：24.0.0 一节声明新增的 `dev/`（`check_versions.mjs`、`tests/*`、`release/pack_skill.py`、`fixtures/regression`、`samples/tidal`、`evidence/metrics.json`）**一个都不在仓库里**，`package-lock.json` 仍是 23.1.0，`npm run check|test|pack` 全部指向不存在的文件。24.0.0 一节中凡依赖这些文件的“修复”均**未经证实，视为撤回**；以下为 24.1.0 真实完成并有可重跑测试的内容。
+
+### 修复（每项均有 `dev/tests/*` 覆盖）
+- **开发体系恢复**：新增 `dev/check_versions.mjs`（版本、清单 SHA-256、引用闭包、状态口径、CHANGELOG 声明的文件必须存在）、`dev/tests/{contract_parity,export_p0,interaction,release_gate}.mjs`、`dev/tests/test_engine.py`、`dev/release/pack_skill.py`（白名单打包 + 独立解压核验）、`dev/samples/tidal`（8 页中文样本，含程序化素材与字体子集）、`dev/fixtures/make_assets.py`。`package.json` / `package-lock.json` / `SKILL.md` / `PACKAGE-MANIFEST.json` / 本文件统一 24.1.0。
+- **素材来源链（DOM → plan）**：`web_export.mjs` 原先在原生图上丢失 `generated` / `generation` / 证据职责，栅格化时硬写 `generated: false`、`image_role: illustration`，并把未声明职责的图编造成 `atmosphere`。现在 `data-asset='{source,reference,generation,used_as_evidence}'` 经唯一映射（`nativeAsset` / `rasterAsset`）进入 plan：`sha256` 只由真实字节计算；栅格化保留 `rights`，并以 `derived_from_generated` 标记生成图来源；未声明 `data-duty` 不再编造职责（交由 `W-ASSET` 提示）；`data-x-role` 在栅格化时不再被覆盖。`plan.schema.json` 新增 `asset.sha256`、`asset.derived_from_generated`；`checks.py` 校验 sha256 与字节一致，并阻断“由生成图栅格而来的证据图”。
+- **图表跨格式一致**：`web/chart.js` 原先对 area / scatter 静默不画（HTML 空白、PPTX 有原生图），对 stacked / combo 画成错误形态。现在补齐 area、scatter；无法画出的变体写 `data-chart-error`，`audit` 新增 “charts drawn (HTML ↔ PPTX parity)” 检查并 BLOCK。`web_verify.py` 原先对 scatter 抛 `KeyError: 'values'` 被误判为不可读，现按 (x, y) 点对逐点核验；`chartSummary` 携带 `points`。
+- **下载入口状态口径**：`web/deck.js` 原先只在 `gate === 'PASS'` 时显示下载，而 `release.mjs` 在本环境下只可能给出 `PASS_WITH_LIMITATIONS`；现与门禁同口径（BLOCKED 不显示），并在菜单里提示“含披露的限制”。`release_gate.mjs` 经真实 HTTP 回归。
+
+### 样本发现的设计问题（机器检查实际拦住的）
+- 小字号 13.5pt（`W-PT`）、环形图色与深底对比 1.3:1（`E-CHART`）、散点缺轴名与期间/口径（`W-CHART`）、图注色对比 3.65:1：均在 `dev/samples/tidal` 上被发现并改正。设计成立与否仍须人看图。
+
+### 未验证（UNVERIFIED，不算通过）
+- LibreOffice 渲染对照（本环境无 `soffice`）；Microsoft PowerPoint 实机；可编辑 PPTX 像素级比对；Safari / Firefox。图片底上的文字对比度（样本第 1 页）静态无法计算，需人工看图。
+- 本版**未**达成“代码 −20%”目标：新增来源链与图表能力使运行时代码小幅增加；真实数字见 `dev/evidence/metrics.json`，不删有效能力凑数。
+
+## 24.0.0（部分条目已在 24.1.0 撤回，见上）
 
 审计基线：`46909fc`（v23.2.0）。重新核实发现 v23.2.0 的 CHANGELOG 所声明的 `dev/`（版本检查、测试、打包）与 `dev/fixtures/regression` **从未进入仓库**，`npm run check|test|pack` 全部指向不存在的文件，`package-lock.json` 仍是 23.1.0；以下为本版真实补齐与修复，每项都有可重跑的测试。
 

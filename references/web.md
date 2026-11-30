@@ -22,7 +22,8 @@
 - 每页一个 `h1/h2`（大纲、读屏、PPTX 标题占位符）；`data-role` `data-focus` 必填，对应 plan 的 `role` `focus`；`aside.notes` 进入演讲者面板与 PPTX 备注。
 - 自由构图：`.slide` 内元素用 `position:absolute` + px 坐标；本页的视觉概念写进 `data-concept`，取舍写进 `data-rationale`。风格由 deck 自带 `<style>`，运行时只管引擎。
 - 运行时（只读 `web/deck.js`，勿改）：键盘 ←→/空格/Home/End/数字⏎，O 总览，P 演讲者面板（备注、计时、下一页），F 全屏，B 黑屏，? 帮助；触摸滑动；`#页码` + localStorage 刷新恢复；`inert`/`aria-live`；`Deck.show(i)` 终态（QA 与导出用）。
-- 图表：`<div data-chart='{"kind":"bar|line|table|…","data":…}'>`，**HTML 视图由 `web/chart.js` 用同一份 JSON 画（bar/line/table；其余 kind 由 deck 自画）**，数据、系列色、图例与 PPTX 同源；导出时整块变成原生图表/表格。缺省值（`data_labels` `legend` 色序 `color_map` 单位 轴起点 高亮退隐色）只来自 `limits.json` 的 `chart.contract`（`web/contract.js` 由它生成）；HTML 解析一次（`DeckChart.resolve`），导出把解析结果显式写进 plan，PPTX 不再推导。HTML 支持 bar/line/pie/donut/table；area/scatter 由 deck 自画。字段名见 `plan.schema.json` 的 `chart`。
+- 素材来源：`<img>` 或背景元素写 `data-asset='{"source","reference","generation":{tool,prompt,brief},"used_as_evidence"}'`、`data-rights`、`data-duty`、`data-x-role`；导出时逐字进入 plan（`sha256` 由真实字节计算），栅格化不改写来源；生成图不能作证据。
+- 图表：`<div data-chart='{"kind":"bar|line|table|…","data":…}'>`，**HTML 视图由 `web/chart.js` 用同一份 JSON 画（bar/line/table；其余 kind 由 deck 自画）**，数据、系列色、图例与 PPTX 同源；导出时整块变成原生图表/表格。缺省值（`data_labels` `legend` 色序 `color_map` 单位 轴起点 高亮退隐色）只来自 `limits.json` 的 `chart.contract`（`web/contract.js` 由它生成）；HTML 解析一次（`DeckChart.resolve`），导出把解析结果显式写进 plan，PPTX 不再推导。HTML 画出 bar/line/area/pie/donut/scatter/table；stacked、combo、横向折线暂不支持，`chart.js` 写 `data-chart-error`，`audit` BLOCK（不得静默空白）。字段名见 `plan.schema.json` 的 `chart`。
 
 ## 三、命令（Node ≥ 20；`npm ci`；`npx playwright install chromium`（Playwright 精确锁 1.65.1）；`pip install -r requirements.txt`，渲染核对另装 `requirements-render.txt` 与 LibreOffice）
 

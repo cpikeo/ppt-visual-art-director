@@ -1,6 +1,6 @@
 {
   "name": "ppt-visual-art-director",
-  "version": "24.0.0",
+  "version": "24.1.0",
   "private": true,
   "type": "module",
   "description": "PPT Visual Art Director: one HTML source → Web deck, pixel-identical PDF, image-only PPTX, editable PPTX (Python engine in scripts/ is an internal exporter).",
