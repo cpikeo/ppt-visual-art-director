@@ -14,7 +14,7 @@
 <main class="deck"><section class="slide" data-role data-focus data-rationale>…<aside class="notes">备注</aside></section></main>
 <script src="web/chart.js"></script><script src="web/deck.js"></script>
 ```
-`.slide` 内元素用 `position:absolute` + px 坐标；安全边 ≥ 64 px；每页一个 `h1/h2`；`aside.notes` 进演讲者面板与 PPTX 备注。风格写在 deck 自带 `<style>`，运行时（`web/`）不要改。素材放 `assets/`，只读 deck 目录内文件。
+`.slide` 内元素用 `position:absolute` + px 坐标；安全边 ≥ 64 px；每页一个 `h1/h2`；`aside.notes` 进演讲者面板与 PPTX 备注。风格写在 deck 自带 `<style>`，运行时（`web/`）不要改；选择器以 `.slide` 为根，**不要依赖 `.deck`**（运行时把页移入 `.dk-stage`，写在 `.deck` 上的字体会丢，回落 system-ui 并产生 `W-FONT-GENERIC`）。素材放 `assets/`，只读 deck 目录内文件。
 
 ## 二、字段表（每个字段都有消费者）
 | 字段（写在 `.slide` 或元素上） | 消费者 |
@@ -23,12 +23,13 @@
 | `data-claim` `data-weight` `data-concept` | plan 页字段；design-report 的 Story Spine |
 | `data-focus-el` `data-temperament` `data-negative` `data-hero-ratio` `data-reading-path` `data-exception` `data-motif` | `designComposition` → design_report（写错值记 `W-DESIGN` 并丢弃） |
 | `data-transition` `data-transition-why` | `deck.js` 转场；`audit` note |
-| `data-m` `data-at` `data-dur` `data-stagger` `data-step` `data-dir` `data-drift` | `deck.js`；`audit` 实测 |
+| `data-m` `data-at` `data-dur` `data-stagger` `data-start` `data-step` `data-dir` `data-drift` | `deck.js`；`audit` 实测。**时间字段单位是秒**（`data-at="0.9"` 才是 0.9 s；写 900 会被当成 900 秒） |
 | `data-asset` `data-rights` `data-duty` `data-x-role` `data-crop-zoom` `data-duotone` | plan 素材登记与 `srcRect`/duotone；`E-ASSET` 等 |
 | `data-chart='{"kind","data",…}'` | `chart.js` 画 HTML 视图；导出为原生图表/表格 |
 | `data-x="raster｜skip"` | 元素级栅格（披露 `W-RASTER`）｜仅 HTML 保留 |
 | `data-bleed` `data-alt` | 出血声明；图片替代文字 |
 
+`audit` 的文本溢出为 BLOCK，且不看 `overflow` 取值：绝对定位文本框内容超出自身框或舞台（含默认 `overflow:visible`）即报。装不下先删字、扩框、拆页，不缩字号。
 `production`（release 默认）：`data-focus`/`data-rationale` 缺失，或 deck-meta 仍是「未声明」→ `E-PENDING` BLOCKED。“形”问题（过短、复制、缺卡片字段）只给 note；质量由 [人] 签收。`--draft` 才退回草稿口径。
 **图表**：`kind` ∈ bar｜line｜area｜pie｜donut｜scatter｜table；HTML 视图由 `chart.js` 与导出共用同一份 JSON 与 `limits.json` 契约（缺省色序、标签、图例、轴起点）。stacked、combo、横向折线不画：`data-chart-error` → `audit` BLOCK。字段名见 `plan.schema.json` 的 `chart`（内部中间契约，不是创作面）。
 
@@ -50,6 +51,6 @@
 绝不整页截图当 PPTX（`web_verify` 检查无 ≥ 90% 页面的图片）。页码：HTML 页码类信息自己画；可编辑 PPTX 仍默认隐藏页码（页码占位符映射**尚未实现**）。
 
 ## 五、能力边界（原样告知用户）
-- PPTX 与 HTML 的换行、字重、行高可能有像素级差异；对象级核验是脚本做的，**渲染还原需 LibreOffice 或 PowerPoint 实机**，否则 `UNVERIFIED`。
+- PPTX 与 HTML 的换行、字重、行高可能有像素级差异；渲染还原核验口径见 `ops.md` 一、五。
 - PDF 位图：与展示版 PPTX 同一批无损 PNG，文字不可选；与独立再渲染的基准逐像素比对（只对同一渲染环境成立）。PDF 矢量（`--vector-pdf`）：Chromium 打印，有文字层与大纲，与位图基线做 SSIM 对拍，不合格则丢弃并回退位图 PDF。
-- 不支持：动画/转场导出、字体嵌入（用 `ops.md` 的本地化流程）、SVG 原生矢量导入。
+- 不支持：动画/转场导出、字体嵌入（本地化流程见 `ops.md` 四）、SVG 原生矢量导入。

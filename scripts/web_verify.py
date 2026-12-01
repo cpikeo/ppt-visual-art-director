@@ -147,7 +147,6 @@ def _chart_check(sh, m, bad):
         if bad_pos:
             bad.append(f"{loc} {tag}({grp}) dLblPos={bad_pos} illegal (allowed: {sorted(ok) if ok else 'none'})")
     if c["kind"] == "scatter":   # 散点：数据是 (x, y) 点对，不是类别 × 数值；逐系列逐点核对 x、y
-        ns_c = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
         for se, ws in zip(plot.series, c.get("series") or []):
             xs = [float(v.text) for v in se._element.xpath("./c:xVal//c:pt/c:v")]
             ys = [float(v) for v in se.values]
@@ -164,7 +163,6 @@ def _chart_check(sh, m, bad):
         bad.append(f"{loc} series data mismatch")
     if bool(ch.has_legend) != bool(c.get("legend")):
         bad.append(f"{loc} legend {ch.has_legend}≠{c.get('legend')}")
-    ns = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
     shows = ch._chartSpace.xpath('.//c:dLbls/c:showVal[@val="1"] | .//c:dLbls/c:showCatName[@val="1"] | .//c:dLbls/c:showPercent[@val="1"]')
     if bool(shows) != bool(c.get("data_labels")):
         bad.append(f"{loc} data_labels {bool(shows)}≠{c.get('data_labels')}")

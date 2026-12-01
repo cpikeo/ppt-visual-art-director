@@ -231,11 +231,6 @@
    "dark": "#F3F4F6"
   }
  },
- "preview": {
-  "dpi": 110,
-  "blank_ink_ratio": 0.002,
-  "contact_sheet_width_px": 1800
- },
  "web_verify": {
   "pptx_render": {
    "share_gt40_max": 0.24,
@@ -244,13 +239,6 @@
   "pdf_vector": {
    "ssim_min": 0.9
   }
- },
- "render_check": {
-  "span_tol_in": 0.2,
-  "line_tol_in": 0.05,
-  "orphan_min_chars": 4,
-  "rotation_min_deg": 5,
-  "rotation_tol_deg": 20
  },
  "font_aliases": {
   "微软雅黑": [

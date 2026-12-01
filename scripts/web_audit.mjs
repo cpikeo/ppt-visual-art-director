@@ -103,10 +103,12 @@ export async function runAudit(C, browser) {
             out.textLen += el.textContent.length;
             const fs = parseFloat(cs.fontSize);
             if (fs < MINPX && !el.closest('[data-x=skip]')) out.small.push(`${id} ${fs}px`);
-            if (el.scrollWidth > el.clientWidth + 2 && cs.overflow !== 'visible')
-              out.overflow.push(`${id} scrollW ${el.scrollWidth}>${el.clientWidth}`);
-            if (el.scrollHeight > el.clientHeight + 2 && cs.overflowY !== 'visible' && cs.display !== 'inline')
-              out.overflow.push(`${id} scrollH ${el.scrollHeight}>${el.clientHeight}`);
+            /* 26.1：溢出判定不再依赖 overflow 取值。绝对定位文本框默认 overflow:visible，文字溢出框外（或被舞台裁掉）
+               过去恰好逃过检查；scrollWidth/Height 对 visible 同样给出内容真实范围。行内元素无盒，跳过。 */
+            if (!(el instanceof SVGElement) && cs.display !== 'inline' && el.clientWidth > 0) {
+              if (el.scrollWidth > el.clientWidth + 2) out.overflow.push(`${id} scrollW ${el.scrollWidth}>${el.clientWidth}`);
+              if (el.scrollHeight > el.clientHeight + 2) out.overflow.push(`${id} scrollH ${el.scrollHeight}>${el.clientHeight}`);
+            }
             const f = cs.fontFamily.split(',')[0].replace(/["']/g, '').trim();
             if (!seen.has(f)) {
               seen.add(f);
@@ -192,7 +194,8 @@ export async function runAudit(C, browser) {
                 out.contrast.push(`${id} ${ratio.toFixed(2)}:1 (${fs}px)`);
             }
           }
-          const out2 = r.left < SR.left - 2 || r.top < SR.top - 2 || r.right > SR.right + 2 || r.bottom > SR.bottom + 2;
+          const svgEl = el instanceof SVGElement,
+            out2 = r.left < SR.left - 2 || r.top < SR.top - 2 || Math.max(r.right, svgEl ? 0 : r.left + el.scrollWidth * (SR.width / S.offsetWidth)) > SR.right + 2 || Math.max(r.bottom, svgEl ? 0 : r.top + el.scrollHeight * (SR.height / S.offsetHeight)) > SR.bottom + 2;
           if (out2 && own && !el.hasAttribute('data-bleed') && !el.closest('[data-bleed]'))
             out.overflow.push(`${id} text outside stage`);
           if (el.tagName === 'IMG' && (!el.complete || el.naturalWidth === 0)) out.broken.push(el.src.slice(-60));

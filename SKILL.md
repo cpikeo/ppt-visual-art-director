@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
 description: 做/评审演示（汇报、路演、发布、融资）：先定受众、洞察、叙事与视觉概念，以 HTML 为唯一源，导出 Web、PDF（位图/矢量）、展示版与可编辑 PPTX。不做纯文案、Word，也不改既有 PPTX（可读其内容当素材重做）。
-version: 26.0.0
+version: 26.1.0
 ---
 
 # PPT 视觉艺术指导
@@ -45,4 +45,4 @@ node scripts/release.mjs deck.html --out dist/NAME [--vector-pdf]   # 全部交�
 
 ## 四、验收
 
-检查项只有 **PASS｜BLOCK｜UNVERIFIED**（提示是 PASS 上的 `note`）；发行门禁 **PASS｜PASS_WITH_LIMITATIONS｜BLOCKED**。UNVERIFIED 永远不是 PASS，没做的核验不说成做了。口径只在 `ops.md`，看图顺序与交付回复在 `review.md`。
+检查项 **PASS｜BLOCK｜UNVERIFIED**；发行门禁 **PASS｜PASS_WITH_LIMITATIONS｜BLOCKED**。UNVERIFIED 永远不是 PASS。口径只在 `ops.md`，看图顺序与交付回复在 `review.md`。

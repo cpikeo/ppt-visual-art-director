@@ -6,7 +6,7 @@
 - **检查项**：`PASS｜BLOCK｜UNVERIFIED`。提示（原 WARN/INFO）是 PASS 上的 `note:true`，不是第四个状态，不进 BLOCK。UNVERIFIED 永远不是 PASS。
 - **发行门禁**：`BLOCKED`（任一 BLOCK、步骤失败、渲染不确定、未获允许的 UNVERIFIED，不生成可下载清单，旧产物不被替换）｜`PASS_WITH_LIMITATIONS`（无 BLOCK，UNVERIFIED 只剩允许的例外并逐条写入 `release.json` 的 limitations）｜`PASS`（无任何 UNVERIFIED，须有与本次可编辑 PPTX SHA-256 相符的 `--powerpoint-evidence` 与 LibreOffice 对照）。允许的例外：`powerpoint`（永久）、`libreoffice` / `contrast`（显式 `--allow-unverified`）。
 - **退出码**：0 PASS｜1 BLOCK｜2 输入/路径错误｜3 成品包不合格（`compile.py`）｜**4 环境 UNVERIFIED（Chromium 起不来等，不是稿件问题）**。
-- **写出规则**：已存在默认不覆盖（`--force` 才替换，脚本从不替用户追加）；先写暂存再原子放入；输出不得是符号链接/目录/输入文件。规范实现是 `scripts/model.py` 的 `guard_paths` / `write_atomic`，`web_export.mjs` 的 `guardOut` / `placeAtomic` 与之同口径，两处同口径。
+- **写出规则**：已存在默认不覆盖（`--force` 才替换，脚本从不替用户追加）；先写暂存再原子放入；输出不得是符号链接/目录/输入文件。规范实现是 `scripts/model.py` 的 `guard_paths` / `write_atomic`；`web_export.mjs` 的 `guardOut` / `placeAtomic` 与之同口径。
 - **阈值**：`limits.json`。`definitional`（标准或定义给定：画布、对比度、图表契约）可进 BLOCK；其余全是经验值（provisional），只进 note。
 
 ## 二、诊断码（只列主链路会输出的码）
