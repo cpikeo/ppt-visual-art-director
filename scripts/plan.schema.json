@@ -79,10 +79,8 @@
    }
   },
   "schema_version": {
-   "enum": [
-    1,
-    2
-   ]
+   "const": 2,
+   "description": "契约版本；与 web_extract.mjs 产出一致，不符即 E-SCHEMA"
   }
  },
  "$defs": {
@@ -151,23 +149,6 @@
      "items": {
       "$ref": "#/$defs/str"
      }
-    },
-    "art": {
-     "type": "object",
-     "additionalProperties": false,
-     "properties": {
-      "light": {
-       "$ref": "#/$defs/str"
-      },
-      "material": {
-       "$ref": "#/$defs/str"
-      }
-     },
-     "required": [
-      "light",
-      "material"
-     ],
-     "description": "艺术指导五参数：写就五项齐填（光/景别/材质/色域/颗粒）；不用图像世界时整个 art 省略"
     },
     "motif": {
      "type": "array",
@@ -399,30 +380,6 @@
     },
     "speaker_notes": {
      "type": "string"
-    },
-    "depth": {
-     "type": "object",
-     "additionalProperties": false,
-     "properties": {
-      "background": {
-       "type": "array",
-       "items": {
-        "$ref": "#/$defs/str"
-       }
-      },
-      "midground": {
-       "type": "array",
-       "items": {
-        "$ref": "#/$defs/str"
-       }
-      },
-      "foreground": {
-       "type": "array",
-       "items": {
-        "$ref": "#/$defs/str"
-       }
-      }
-     }
     },
     "design_state": {
      "enum": [

@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
 description: 做/评审演示（汇报、路演、发布、融资）：先定受众、洞察、叙事与视觉概念，以 HTML 为唯一源，导出 Web、PDF（位图/矢量）、展示版与可编辑 PPTX。不做纯文案、Word，也不改既有 PPTX（可读其内容当素材重做）。
-version: 26.1.0
+version: 26.2.0
 ---
 
 # PPT 视觉艺术指导

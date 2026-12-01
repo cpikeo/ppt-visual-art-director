@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 export function makeExtract(C) {
   const { SUPPORTED_IMG, deckPath, inside, open, sha } = C;
-  /* 设计意图的 HTML 写法（data-*）→ plan 字段。契约单一出处：本表；web.md 字段表与之一致（开发仓库有对拍测试）。 */
+  /* 设计意图的 HTML 写法（data-*）→ plan 字段。契约单一出处：本表；web.md 字段表与之一致（dev/tests/contract.test.mjs 对拍）。 */
   const DESIGN_ATTRS = {
     'focus-el': 'focus_element',
     temperament: 'temperament',
@@ -15,8 +15,12 @@ export function makeExtract(C) {
     exception: 'exception',
     motif: 'brief.motif',
   };
-  const TEMPERAMENTS = ['open', 'immersive', 'editorial', 'architectural', 'museum', 'dense', 'dramatic'];
-  const NEG_ROLES = ['focus', 'group', 'pause', 'direction', 'image_text'];
+  /* 枚举唯一出处：plan.schema.json。extract 只读不抄，避免两份真相。 */
+  const SCHEMA = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'plan.schema.json'), 'utf8'));
+  const ROLES = SCHEMA.$defs.page.properties.role.enum;
+  const COMP = SCHEMA.$defs.page.properties.composition.properties;
+  const TEMPERAMENTS = COMP.temperament.enum;
+  const NEG_ROLES = COMP.negative_space.properties.role.enum;
   /* ---------------- in-page extraction (runs in the browser) ---------------- */
   function extractSlide(idx, cfg) {
     const S = document.querySelectorAll('.dk-stage > .slide')[idx];
@@ -755,12 +759,12 @@ export function makeExtract(C) {
       flags,
       marks,
       bg: bgc && bgc.a > 0 ? hex(bgc) : '#FFFFFF',
-      role: S.dataset.role || 'build',
+      role: S.dataset.role || '',
       focus: S.dataset.focus || '',
       rationale: S.dataset.rationale || '',
       concept: S.dataset.concept || '',
       claim: S.dataset.claim || '',
-      weight: +S.dataset.weight || 0,
+      weight: S.dataset.weight || '',
       design: {
         focusEl: S.dataset.focusEl || '',
         temperament: S.dataset.temperament || '',
@@ -1005,17 +1009,24 @@ export function makeExtract(C) {
         notes_declared: !!ex.notes,
         notes_len: ex.notes.length,
       });
+      // Story Spine 字段：缺失或非法不静默改写。回落值只为让 plan 过 schema，同时把页标 draft，production 以 E-PENDING 拦下。
+      const spineBad = (m) => report.flags.push({ page: i + 1, id: ex.id, code: 'W-DESIGN', msg: m });
+      const roleOk = ROLES.includes(ex.role);
+      if (!roleOk) spineBad(ex.role ? `data-role="${ex.role}" 不在 ${ROLES.join('|')}` : 'data-role 缺失（必填）；暂按 build 处理');
+      const wNum = Number(ex.weight);
+      const weightOk = ex.weight !== '' && Number.isInteger(wNum) && wNum >= 1 && wNum <= 5;
+      if (ex.weight !== '' && !weightOk) spineBad(`data-weight="${ex.weight}" 须为 1–5 的整数，已丢弃`);
       pages.push({
         id: ex.id,
-        role: ex.role,
+        role: roleOk ? ex.role : 'build',
         focus: ex.focus || `【待判断】${ex.title}`,
         composition_rationale: ex.rationale || undefined,
         claim: ex.claim || undefined,
-        weight: ex.weight || undefined,
+        weight: weightOk ? wNum : undefined,
         concept: ex.concept || undefined,
         background: ex.bg,
         speaker_notes: ex.notes || undefined,
-        design_state: ex.focus ? 'judged' : 'draft',
+        design_state: ex.focus && ex.rationale && roleOk ? 'judged' : 'draft',
         composition: designComposition(ex, els, report, i),
         ...(ex._focusElement ? { focus_element: ex._focusElement } : {}),
         elements: els,

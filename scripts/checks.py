@@ -32,9 +32,10 @@ def validate(plan: Dict[str, Any], asset_root: Path, production: bool = False, v
         rep.soft("W-RHYTHM", "整稿", f"rhythm 有 {len(rhythm)} 条，页数 {len(pages)}；按页一一对应")
     brief = plan.get("brief") or {}
     uses_images = any(el.get("type") == "image" for v in views for el in v["elems"])
-    if uses_images and not brief.get("art"):
-        rep.info("I-ART", "brief", "本稿有图像，但没有写艺术指导五参数（光/景别/材质/色域/颗粒）：图的选法没有共同世界")
-    if brief.get("art") and not uses_images:
+    image_world = (brief.get("system") or {}).get("image_world")
+    if uses_images and not image_world:
+        rep.info("I-ART", "brief", "本稿有图像，但 brief.system.image_world 为空：图的选法没有共同的光、景别、材质、色域世界")
+    if image_world and not uses_images:
         rep.info("I-ART", "brief", "写了图像世界但没有用图：确认这是纯排版稿，或补上素材")
     page_ids = {p.get("id") for p in pages}
     for hidden in pn_cfg["hide"]:
@@ -62,7 +63,6 @@ def validate(plan: Dict[str, Any], asset_root: Path, production: bool = False, v
         focus = page.get("focus_element")
         if focus and focus not in ids:
             rep.hard("E-REF", pid, f"focus_element「{focus}」不是本页元素 id")
-        _check_depth(rep, pid, page, ids)
         _check_design_intent(rep, pid, page, ids, production)
 
         boxes = view["boxes"]
@@ -604,34 +604,6 @@ def check_chart(loc: str, el: Dict[str, Any], plan: Dict[str, Any], page: Dict[s
 INVISIBLE_RATIO = LIMITS["chart"]["contract"]["invisible_ratio"]   # 系列色对承载面低于此值：肉眼几乎看不见，直接阻断（limits.json 是唯一出处；web/chart.js 同值）
 
 CAPS_LABEL = re.compile(r"^[A-Z][A-Z0-9 &/·.\-–—]{2,23}$")
-
-def _check_depth(rep: Report, pid: str, page: Dict[str, Any], ids: set) -> None:
-    """`depth` 声明前/中/背景各是哪些元素；叠放顺序就是声明顺序，所以意图必须与顺序一致。"""
-    depth = page.get("depth")
-    if not depth:
-        return
-    order = [e.get("id") for e in page.get("elements") or []]
-    rank = {"background": 0, "midground": 1, "foreground": 2}
-    seen: Dict[str, str] = {}
-    pos: Dict[str, int] = {}
-    for layer in rank:
-        for eid in depth.get(layer) or []:
-            if eid not in ids:
-                rep.hard("E-REF", pid, f"depth.{layer} 里的「{eid}」不是本页元素 id")
-            elif eid in seen:
-                rep.hard("E-LAYER", f"{pid}/{eid}", f"同一元素同时声明为 {seen[eid]} 与 {layer}")
-            else:
-                seen[eid] = layer
-                if eid in order:
-                    pos[eid] = order.index(eid)
-    # 只比顶层元素；组内顺序不参与
-    ranked = sorted(pos.items(), key=lambda kv: kv[1])
-    for (a, _), (b, _) in zip(ranked, ranked[1:]):
-        if rank[seen[a]] > rank[seen[b]]:
-            rep.hard("E-LAYER", f"{pid}/{a}",
-                     f"「{a}」声明为 {seen[a]}，却叠在 {seen[b]} 的「{b}」之下：叠放就是声明顺序，把它写到「{b}」之后")
-            break
-
 
 def _visual_weight(el: Dict[str, Any], box: Tuple[float, float, float, float]) -> float:
     """视觉重量的粗估（平方英寸）：文字取字面“墨量”（字号² × 字数），其余取占面积。

@@ -23,7 +23,7 @@
 | `W-GRAY` `W-CONTRAST` `I-CONTRAST` `W-BUSY` `W-PPI` `W-CROP` | 系列灰度差、文字压图对比度、纹理过强、分辨率、裁切 |
 | `W-FUSION` `I-FUSION` `W-IMG-REUSE` `I-ART` | 同页图明度/冷暖/色度差；同图复用；有图未写 `brief.system.image_world` |
 | `W-FOCUS` `W-DOMINANT` `W-CLAIM` `W-EMPTY` `W-RHYTHM` `W-MONOTONY` `W-ANCHOR` `W-RULE` `W-LABEL` `W-GEOM` `W-REF` `W-SHAPE` `W-PAGE` `I-PAGE` `I-OPEN` `I-GRID` `I-GROUP` | 设计意图记录：主角不明、没写论断、页数与 `rhythm` 不符等；说不清就是未决 |
-| `V-SPACE` `V-RHYTHM` `V-HERO` `V-MOTIF` `V-ORIG` `V-GRAY` | `design_report.py`：声明与量测不符、连续页版面相同、主角重量比、母题位置、近重复页；输出在 `design-report.json`，须 [人] 看图 |
+| `V-SPACE` `V-RHYTHM` `V-SPINE` `V-HERO` `V-MOTIF` `V-ORIG` `V-GRAY` | `design_report.py`：声明与量测不符、连续页版面相同、Story Spine 缺失/扁平/无顶点/首尾职能、主角重量比、母题位置、近重复页；输出在 `design-report.json`，须 [人] 看图 |
 | `W-DESIGN` `W-RASTER` `W-SHADOW` `W-DECOR` `W-FONT-VARIANT` `W-FONT-GENERIC` `W-WEIGHT` `W-RTL` `W-TEXT-CLAMP` `W-TEXT-INDENT` `W-TEXT-STROKE` `W-TEXT-TRANSFORM` `I-SKIP` | 导出降级与披露（`web.md` 四）：逐项列在 manifest 与 `release.json` |
 
 ## 三、可导出材质配方（光影不再静默丢失）
@@ -37,7 +37,7 @@
 预渲染图是整稿“同一个光向”的一部分：在 `brief.system.image_world` 写明光向，所有预渲染图共用。
 
 ## 四、字体落地（本地 assets + 子集化 + 许可）
-1. 选字体并确认许可（开源免费商用：思源黑体/宋体 SIL OFL；系统字体不得分发）。2. 把字体文件放进 `assets/fonts/`，用 `@font-face` 的本地 `url()` 引用（远程字体被阻断）。3. 子集化（`pip install fonttools brotli`）：`pyftsubset X.otf --text-file=deck.txt --flavor=woff2 --output-file=assets/fonts/X.subset.woff2`，`deck.txt` 为 deck 全部文字去重。4. 在 `assets/fonts/LICENSES.md` 逐个登记：字体名、版本、许可证、来源 URL、是否子集化。5. **PPTX 不嵌入字体**：可编辑 PPTX 取决于目标机是否安装同名字体，缺失即 `UNVERIFIED`；需要稳定外观时交付 PDF。
+1. 选字体并确认许可（开源免费商用：思源黑体/宋体 SIL OFL；系统字体不得分发）。2. 把字体文件放进 `assets/fonts/`，用 `@font-face` 的本地 `url()` 引用（远程字体被阻断）。3. 子集化（`pip install fonttools brotli`）：`pyftsubset X.otf --text-file=deck.txt --flavor=woff2 --output-file=assets/fonts/X.subset.woff2`，`deck.txt` 为 deck 全部文字去重——**含属性里的字**（`data-chart` 的类别名、`data-alt`），否则这些字落在子集外：无 CJK 回落字体的机器上图表标签会整段消失，且 audit 不会报（字形覆盖校验尚未实现）。4. 在 `assets/fonts/LICENSES.md` 逐个登记：字体名、版本、许可证、来源 URL、是否子集化。5. **PPTX 不嵌入字体**：可编辑 PPTX 取决于目标机是否安装同名字体，缺失即 `UNVERIFIED`；需要稳定外观时交付 PDF。
 
 ## 五、能力边界
 | 能力 | 级别 |

@@ -194,9 +194,25 @@ def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
             review.append({"page": r["page"], "id": r["id"], "why": why, "numbers": r["metrics"]})
     spine = [{"page": i + 1, "role": p.get("role"), "claim": p.get("claim"), "weight": p.get("weight")}
              for i, p in enumerate(plan.get("pages") or [])]
+    # Story Spine 跨页一致性：只量事实（缺失、扁平、无顶点、首尾职能），好不好由人判断
     ws = [s["weight"] for s in spine if s["weight"]]
-    if ws and max(ws) < 4:
-        findings.append({"code": "V-RHYTHM", "where": "整稿", "message": "Story Spine 没有分量 ≥ 4 的页：整稿没有高潮"})
+    n = len(spine)
+    if n >= 3:
+        if not ws:
+            add("SOFT", "V-SPINE", "整稿", "没有任何页写 data-weight：Story Spine 无法判断高潮与停顿")
+        else:
+            if len(ws) < n:
+                add("SOFT", "V-SPINE", "整稿", f"{n - len(ws)} 页没有有效 data-weight：分量只写了一部分，Story Spine 不完整")
+            if max(ws) < 5:
+                add("SOFT", "V-RHYTHM", "整稿", "没有分量 5 的页：schema 定义 5 = 全稿最重，整稿没有顶点")
+            if len(ws) == n and len(set(ws)) == 1:
+                add("SOFT", "V-RHYTHM", "整稿", f"所有页分量都是 {ws[0]}：整稿没有轻重")
+            elif len(ws) == n and sum(1 for w in ws if w >= 4) > n / 2:
+                add("SOFT", "V-RHYTHM", "整稿", "过半页分量 ≥ 4：页页都重等于没有高潮")
+        if spine[0]["role"] != "open":
+            add("SOFT", "V-SPINE", "第 1 页", f"首页职能是 {spine[0]['role']}，不是 open：确认这份稿不需要建立问题")
+        if spine[-1]["role"] not in ("close", "hold"):
+            add("SOFT", "V-SPINE", f"第 {n} 页", f"末页职能是 {spine[-1]['role']}，不是 close：确认整稿有收束")
     return {"story_spine": spine, "version": 1, "deck_id": plan.get("deck_id"), "scope": SCOPE, "pages": rows, "originality": orig, "findings": findings, "review_list": review,
             "artifacts": {"contact_sheet": "contact-sheet.png", "grayscale_sheet": "grayscale-sheet.png"},
             "status": "REVIEW" if review or findings else "NO_FINDINGS", "note": "REVIEW = 有页面待人看；本报告不是通过 / 不通过，也不评价好看与否"}

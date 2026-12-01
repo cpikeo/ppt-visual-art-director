@@ -19,11 +19,11 @@
 ## 二、字段表（每个字段都有消费者）
 | 字段（写在 `.slide` 或元素上） | 消费者 |
 | --- | --- |
-| `data-role` `data-focus` `data-rationale`（必填） | 导出进 plan；`E-PENDING` 检查；`audit` 动态 |
-| `data-claim` `data-weight` `data-concept` | plan 页字段；design-report 的 Story Spine |
+| `data-role`（`open｜build｜turn｜breathe｜hold｜close`）`data-focus` `data-rationale`（必填） | 导出进 plan；缺失或非法 → `W-DESIGN` + 该页记 draft → production `E-PENDING`，不再静默当 `build` |
+| `data-claim` `data-weight`（整数 1–5，5 = 全稿最重）`data-concept` | plan 页字段；design-report 的 Story Spine（`V-SPINE` `V-RHYTHM` 量缺失、扁平、无顶点）；非法 weight 记 `W-DESIGN` 并丢弃 |
 | `data-focus-el` `data-temperament` `data-negative` `data-hero-ratio` `data-reading-path` `data-exception` `data-motif` | `designComposition` → design_report（写错值记 `W-DESIGN` 并丢弃） |
 | `data-transition` `data-transition-why` | `deck.js` 转场；`audit` note |
-| `data-m` `data-at` `data-dur` `data-stagger` `data-start` `data-step` `data-dir` `data-drift` | `deck.js`；`audit` 实测。**时间字段单位是秒**（`data-at="0.9"` 才是 0.9 s；写 900 会被当成 900 秒） |
+| `data-m` `data-at` `data-dur` `data-stagger` `data-start` `data-step` `data-dir` `data-drift` `data-ease`（`out｜io｜soft｜lin`）`data-origin`（grow 的变换原点） | `deck.js`；`audit` 实测。**时间字段单位是秒**（`data-at="0.9"` 才是 0.9 s；写 900 会被当成 900 秒） |
 | `data-asset` `data-rights` `data-duty` `data-x-role` `data-crop-zoom` `data-duotone` | plan 素材登记与 `srcRect`/duotone；`E-ASSET` 等 |
 | `data-chart='{"kind","data",…}'` | `chart.js` 画 HTML 视图；导出为原生图表/表格 |
 | `data-x="raster｜skip"` | 元素级栅格（披露 `W-RASTER`）｜仅 HTML 保留 |
@@ -31,7 +31,7 @@
 
 `audit` 的文本溢出为 BLOCK，且不看 `overflow` 取值：绝对定位文本框内容超出自身框或舞台（含默认 `overflow:visible`）即报。装不下先删字、扩框、拆页，不缩字号。
 `production`（release 默认）：`data-focus`/`data-rationale` 缺失，或 deck-meta 仍是「未声明」→ `E-PENDING` BLOCKED。“形”问题（过短、复制、缺卡片字段）只给 note；质量由 [人] 签收。`--draft` 才退回草稿口径。
-**图表**：`kind` ∈ bar｜line｜area｜pie｜donut｜scatter｜table；HTML 视图由 `chart.js` 与导出共用同一份 JSON 与 `limits.json` 契约（缺省色序、标签、图例、轴起点）。stacked、combo、横向折线不画：`data-chart-error` → `audit` BLOCK。字段名见 `plan.schema.json` 的 `chart`（内部中间契约，不是创作面）。
+**图表**：宿主宽高比取 16:9（内部画布 640×360，其余比例按 meet 居中留边，图左缘就不再对齐版面轴）。`kind` ∈ bar｜line｜area｜pie｜donut｜scatter｜table；HTML 视图由 `chart.js` 与导出共用同一份 JSON 与 `limits.json` 契约（缺省色序、标签、图例、轴起点）。stacked、combo、横向折线不画：`data-chart-error` → `audit` BLOCK。字段名见 `plan.schema.json` 的 `chart`（内部中间契约，不是创作面）。
 
 ## 三、运行时
 键盘 ←→/空格/Home/End/数字⏎，O 总览，P 演讲者面板，F 全屏，B 黑屏；触摸滑动；`#页码` 刷新恢复；`Deck.show(i)` 终态（QA 与导出用）。
