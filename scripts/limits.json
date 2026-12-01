@@ -13,7 +13,7 @@
    "number": 24,
    "body": 14,
    "text": 14,
-   "caption": 12,
+   "caption": 14,
    "footer": 12
   },
   "default_pt": {
@@ -21,8 +21,8 @@
    "number": 72,
    "body": 20,
    "text": 20,
-   "caption": 13,
-   "footer": 13
+   "caption": 14,
+   "footer": 12
   },
   "line_spacing": {
    "title": 1.12,
@@ -124,8 +124,9 @@
  "contrast": {
   "normal": 4.5,
   "large": 3.0,
-  "large_pt": 24,
-  "dark_background_luminance": 0.18
+  "large_pt": 18,
+  "dark_background_luminance": 0.18,
+  "large_bold_pt": 14
  },
  "chart": {
   "min_contrast": {
@@ -339,20 +340,6 @@
    "transform",
    "clipPath",
    "strokeDashoffset"
-  ],
-  "role_transition": {
-   "turn": [
-    "wipe"
-   ],
-   "breathe": [
-    "fade"
-   ],
-   "open": [
-    "fade"
-   ],
-   "close": [
-    "lift"
-   ]
-  }
+  ]
  }
 }

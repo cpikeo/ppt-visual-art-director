@@ -368,6 +368,11 @@ def contrast_ratio(a: str, b: str) -> float:
     hi, lo = max(la, lb), min(la, lb)
     return (hi + 0.05) / (lo + 0.05)
 
+def contrast_limit(size_pt: float, bold: bool = False) -> float:
+    """文字对比度门槛（WCAG 口径，唯一实现）：≥ large_pt，或粗体 ≥ large_bold_pt 算大字。web_audit.mjs 读同一份 limits.json。"""
+    c = LIMITS["contrast"]
+    return c["large"] if size_pt >= c["large_pt"] or (bold and size_pt >= c["large_bold_pt"]) else c["normal"]
+
 def mix_toward(fg: str, bg: str, t: float) -> str:
     """把 fg 向 bg 混合 t（0=原色，1=bg），只用于图表退隐色。"""
     fa, ba = hex_rgb(fg), hex_rgb(bg)
@@ -585,8 +590,7 @@ def gray_conflicts(colors: List[str], floor: Optional[float] = None) -> List[Tup
 #   承载面  chart_surface        图表后面真实的底：页面底色 + 其下覆盖整张图的色块（同 resolve_bg）
 # 旧写法只看页面底色：图放在深色面板上、页面却是浅色时，轴、图例、直标全部错色。
 
-LABEL_INK_MIN = 4.5          # 14pt 直标按正文算（limits.contrast.normal）
-INSIDE_POSITIONS = {"ctr", "inEnd", "inBase"}
+LABEL_INK_MIN = LIMITS["contrast"]["normal"]          # 14pt 直标按正文算，同一份 limits.json
 
 # PowerPoint 对 dLblPos 的取值限制按图表类型而不同；XSD 只认枚举，不认这张表，
 # 写错不会被 XSD 拦下，但 PowerPoint 会提示“需要修复”。来源：ECMA-376 §21.2.2.48 与 python-pptx 分析文档。
@@ -1514,7 +1518,6 @@ def write_atomic(path: Path, data: bytes, force: bool = False, verify: Any = Non
 
 
 PENDING = "【待判断】"          # web 导出在 HTML 没写 data-focus 时的占位：设计判断还没做，不是理由
-SCHEMA_VERSION = 2
 
 
 def pending_fields(page: Dict[str, Any]) -> List[str]:

@@ -1,4 +1,4 @@
-/* >>> DK_CONTRACT：由 scripts/limits.json 生成（开发仓库的同步脚本），勿手改 */
+/* >>> DK_CONTRACT：scripts/limits.json 的派生副本（浏览器读不到该文件）；改数值先改 limits.json 再同步到此块，web_audit 逐键比对，漂移 BLOCK */
 window.DK_CONTRACT = {
  "dark_luminance": 0.18,
  "contract": {
@@ -85,7 +85,7 @@ window.DK_CONTRACT = {
  }
 };
 /* <<< DK_CONTRACT */
-/* data-chart → HTML 视图。与 PPTX 导出读取同一份 JSON，且缺省值只来自 本文件顶部的 DK_CONTRACT 块（由 scripts/limits.json 生成）。
+/* data-chart → HTML 视图。与 PPTX 导出读取同一份 JSON，且缺省值只来自 本文件顶部的 DK_CONTRACT 块（limits.json 的派生副本，audit 比对）。
    window.DeckChart.resolve(chart, {meta, mode}) 是 HTML 的唯一“解析”入口：web_export.mjs 把它的结果显式写进 plan，
    PPTX 因此不再自行推导 legend / data_labels / palette / color_map / unit / 轴起点。
    支持 bar（竖/横、多系列）、line、pie、donut、table；area / scatter 同样由本文件绘制（宿主保留 data-chart，导出仍是原生图表）。

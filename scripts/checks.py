@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
-from model import page_views, chart_data_problems, LABEL_INK_MIN, backdrop_image, zone_contrast, zone_probe, page_bg, CARRIERS, LIMITS, Report, TEXT_TYPES, intersection, union_box, all_elements, canvas, chart_color_map, chart_flags, chart_readout_problems, gray_conflicts, chart_style, chart_surface, chart_surface_known, chart_items, chart_palette, contrast_ratio, explicit_box, fit_height_in, image_probe, image_signature, page_numbers, paragraph_runs, pn_box, resolve_asset, resolve_bg, resolve_points, rot_box, rotated_ancestors, substantive_overlap, text_style
+from model import page_views, chart_data_problems, LABEL_INK_MIN, backdrop_image, zone_contrast, zone_probe, page_bg, CARRIERS, LIMITS, Report, TEXT_TYPES, intersection, union_box, all_elements, canvas, chart_color_map, chart_flags, chart_readout_problems, gray_conflicts, chart_style, chart_surface, chart_surface_known, chart_items, chart_palette, contrast_ratio, contrast_limit, explicit_box, fit_height_in, image_probe, image_signature, page_numbers, paragraph_runs, pn_box, resolve_asset, resolve_bg, resolve_points, rot_box, rotated_ancestors, substantive_overlap, text_style
 
 LAYER_STRATEGIES = ("layered", "interlock", "diagonal", "bleed")   # 声明了这些构图，图片之间的层叠才算有依据
 
@@ -191,7 +191,7 @@ def validate(plan: Dict[str, Any], asset_root: Path, production: bool = False, v
                     continue
                 ubox = rot_box(ubox, upper["el"].get("rotation"))
                 # 文字被后声明的图压住：图是不透明的，哪怕只盖住文字框的一角，字也读不全。
-                # 通用阈值按「占较小者 25%」算，会放过这种擦边遮挡（开发仓库有回归用例）。
+                # 通用阈值按「占较小者 25%」算，会放过这种擦边遮挡。
                 clipped = (lower["el"]["type"] in TEXT_TYPES and upper["el"]["type"] == "image"
                            and float(upper["el"].get("alpha", 1.0)) >= 0.95
                            and min(intersection(lbox, ubox)) > 0.1 and intersection(lbox, ubox)[0] * intersection(lbox, ubox)[1] >= 0.1)
@@ -270,8 +270,7 @@ def check_text(plan, page, el, loc, ew, eh, asset_root: Path, rep: Report) -> No
     if bg is None:
         check_text_on_image(plan, page, el, loc, st, asset_root, rep)
     else:
-        limit = LIMITS["contrast"]["large"] if st["size"] >= LIMITS["contrast"]["large_pt"] \
-            else LIMITS["contrast"]["normal"]
+        limit = contrast_limit(st["size"], st["bold"])
         ratio = contrast_ratio(st["color"], bg)
         if ratio < limit:
             rep.soft("W-CONTRAST", loc, f"{st['color']} on {bg} = {ratio:.2f}:1，低于 {limit}:1")
@@ -300,7 +299,7 @@ def check_text_on_image(plan, page, el, loc, st, asset_root: Path, rep: Report) 
         rep.info("I-CONTRAST", loc, "文字下方有图片，但读不到像素；对比需看真实渲染")
         return
     zone = LIMITS["image"]["zone"]
-    limit = LIMITS["contrast"]["large"] if st["size"] >= LIMITS["contrast"]["large_pt"] else LIMITS["contrast"]["normal"]
+    limit = contrast_limit(st["size"], st["bold"])
     share, worst = zone_contrast(st["color"], probe, limit)
     if share < zone["min_ok_share"]:
         rep.soft("W-CONTRAST", loc, f"{st['color']} 压在图上：仅 {share:.0%} 的落点像素达到 {limit}:1"

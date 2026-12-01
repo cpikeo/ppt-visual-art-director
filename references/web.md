@@ -14,7 +14,7 @@
 <main class="deck"><section class="slide" data-role data-focus data-rationale>…<aside class="notes">备注</aside></section></main>
 <script src="web/chart.js"></script><script src="web/deck.js"></script>
 ```
-`.slide` 内元素用 `position:absolute` + px 坐标；安全边 ≥ 64 px；每页一个 `h1/h2`；`aside.notes` 进演讲者面板与 PPTX 备注。风格写在 deck 自带 `<style>`，运行时（`web/`）不要改；选择器以 `.slide` 为根，**不要依赖 `.deck`**（运行时把页移入 `.dk-stage`，写在 `.deck` 上的字体会丢，回落 system-ui 并产生 `W-FONT-GENERIC`）。素材放 `assets/`，只读 deck 目录内文件。
+`.slide` 内元素用 `position:absolute` + px 坐标；安全边建议 ≥ 64 px [注，无机器核验]；每页一个 `h1/h2`；`aside.notes` 进演讲者面板与 PPTX 备注。风格写在 deck 自带 `<style>`，运行时（`web/`）不要改；选择器以 `.slide` 为根，**不要依赖 `.deck`**（运行时把页移入 `.dk-stage`，写在 `.deck` 上的字体会丢，回落 system-ui 并产生 `W-FONT-GENERIC`）。素材放 `assets/`，只读 deck 目录内文件。
 
 ## 二、字段表（每个字段都有消费者）
 | 字段（写在 `.slide` 或元素上） | 消费者 |
@@ -24,6 +24,7 @@
 | `data-focus-el` `data-temperament` `data-negative` `data-hero-ratio` `data-reading-path` `data-exception` `data-motif` | `designComposition` → design_report（写错值记 `W-DESIGN` 并丢弃） |
 | `data-transition` `data-transition-why` | `deck.js` 转场；`audit` note |
 | `data-m` `data-at` `data-dur` `data-stagger` `data-start` `data-step` `data-dir` `data-drift` `data-ease`（`out｜io｜soft｜lin`）`data-origin`（grow 的变换原点） | `deck.js`；`audit` 实测。**时间字段单位是秒**（`data-at="0.9"` 才是 0.9 s；写 900 会被当成 900 秒） |
+| `data-x-type`（`title｜body｜text｜number｜caption｜footer`） | 文字语义角色：缺省 H1/H2 = `title`、其余 `text`；非法值记 `W-DESIGN` 并按缺省处理。角色决定字号下限（`craft.md` 二、`limits.json` `type`） |
 | `data-asset` `data-rights` `data-duty` `data-x-role` `data-crop-zoom` `data-duotone` | plan 素材登记与 `srcRect`/duotone；`E-ASSET` 等 |
 | `data-chart='{"kind","data",…}'` | `chart.js` 画 HTML 视图；导出为原生图表/表格 |
 | `data-x="raster｜skip"` | 元素级栅格（披露 `W-RASTER`）｜仅 HTML 保留 |
@@ -54,3 +55,5 @@
 - PPTX 与 HTML 的换行、字重、行高可能有像素级差异；渲染还原核验口径见 `ops.md` 一、五。
 - PDF 位图：与展示版 PPTX 同一批无损 PNG，文字不可选；与独立再渲染的基准逐像素比对（只对同一渲染环境成立）。PDF 矢量（`--vector-pdf`）：Chromium 打印，有文字层与大纲，与位图基线做 SSIM 对拍，不合格则丢弃并回退位图 PDF。
 - 不支持：动画/转场导出、字体嵌入（本地化流程见 `ops.md` 四）、SVG 原生矢量导入。
+- 图表：HTML 创作面只画 bar｜line｜area｜pie｜donut｜scatter｜table；plan 层的堆叠、百分比堆叠、组合（`plan.schema.json`）不是创作面，HTML 写了会 `data-chart-error`。无：双数值轴、瀑布、桑基、甘特、气泡、雷达、趋势线。
+- 未验证：PowerPoint 实机、Safari、Firefox（一律 `UNVERIFIED`）。

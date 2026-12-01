@@ -19,7 +19,7 @@
 | `E-CHART` `W-CHART` `W-NOTE` `W-SUM` `W-CHART-CONTRACT` | 口径、截轴说明、颜色映射、合计≠100、`chart.js` 报错；改措辞、拆图、补映射 |
 | `E-OVERLAP` `E-PAGE` `E-GEOM` `E-ID` `E-LAYER` `E-REF` `E-SHAPE` `E-TEXT` | 结构错误：实质重叠、压页码保留框、缺坐标、id 重复、叠放矛盾、引用不存在、空形状/空文本 |
 | `E-SCHEMA` `E-EXIST` `E-FORMAT` `E-RUNTIME` | plan 不符 schema；输出已存在；非合格 `.pptx`；未预料异常（退出 3） |
-| `W-PT` `W-FIT` `W-PUNCT` `W-SPACE` `I-SPACE` | 字号低于下限（`craft.md` S0）；装载估算溢出；标点与中西文空格 |
+| `W-PT` `W-FIT` `W-PUNCT` `W-SPACE` `I-SPACE` | 字号低于 `limits.json` `type.min_pt`（语义角色见 `craft.md` 二）；装载估算溢出；标点与中西文空格 |
 | `W-GRAY` `W-CONTRAST` `I-CONTRAST` `W-BUSY` `W-PPI` `W-CROP` | 系列灰度差、文字压图对比度、纹理过强、分辨率、裁切 |
 | `W-FUSION` `I-FUSION` `W-IMG-REUSE` `I-ART` | 同页图明度/冷暖/色度差；同图复用；有图未写 `brief.system.image_world` |
 | `W-FOCUS` `W-DOMINANT` `W-CLAIM` `W-EMPTY` `W-RHYTHM` `W-MONOTONY` `W-ANCHOR` `W-RULE` `W-LABEL` `W-GEOM` `W-REF` `W-SHAPE` `W-PAGE` `I-PAGE` `I-OPEN` `I-GRID` `I-GROUP` | 设计意图记录：主角不明、没写论断、页数与 `rhythm` 不符等；说不清就是未决 |
@@ -40,10 +40,6 @@
 1. 选字体并确认许可（开源免费商用：思源黑体/宋体 SIL OFL；系统字体不得分发）。2. 把字体文件放进 `assets/fonts/`，用 `@font-face` 的本地 `url()` 引用（远程字体被阻断）。3. 子集化（`pip install fonttools brotli`）：`pyftsubset X.otf --text-file=deck.txt --flavor=woff2 --output-file=assets/fonts/X.subset.woff2`，`deck.txt` 为 deck 全部文字去重——**含属性里的字**（`data-chart` 的类别名、`data-alt`），否则这些字落在子集外：无 CJK 回落字体的机器上图表标签会整段消失，且 audit 不会报（字形覆盖校验尚未实现）。4. 在 `assets/fonts/LICENSES.md` 逐个登记：字体名、版本、许可证、来源 URL、是否子集化。5. **PPTX 不嵌入字体**：可编辑 PPTX 取决于目标机是否安装同名字体，缺失即 `UNVERIFIED`；需要稳定外观时交付 PDF。
 
 ## 五、能力边界
-| 能力 | 级别 |
-| --- | --- |
-| 16:9（1280×720 px）唯一画布 | 完整 |
-| 文本、形状、折线路径、组、图片裁切；原生图表（柱、条、堆叠、百分比堆叠、组合、线、面积、饼、环、散点）与表格 | 完整（HTML 视图画 bar/line/area/pie/donut/scatter/table） |
-| 无：双数值轴、瀑布、桑基、甘特、气泡、雷达、趋势线；动画导出；字体嵌入；PowerPoint 实机、Safari、Firefox 验证 | 不支持 / UNVERIFIED |
+见 `web.md` 五（唯一出处）。
 
 `design-report.json` 的 `review_list` 是“须人看的页”；`--design-signoff` 绑定该报告的 SHA-256，换稿即失效。

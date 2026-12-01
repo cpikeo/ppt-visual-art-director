@@ -8,6 +8,7 @@ export async function runAudit(C, browser) {
     J,
     LIM,
     MIN_PX,
+    CONTRAST,
     deckArg,
     deckPath,
     die,
@@ -46,7 +47,7 @@ export async function runAudit(C, browser) {
   for (let i = 0; i < count; i++) {
     await page.evaluate((k) => window.Deck.show(k), i);
     const s = await page.evaluate(
-      ([idx, MINPX]) => {
+      ([idx, MINPX, CT]) => {
         const S = document.querySelectorAll('.dk-stage > .slide')[idx],
           SR = S.getBoundingClientRect(),
           out = {
@@ -86,6 +87,29 @@ export async function runAudit(C, browser) {
           };
           return w(`"${name}", monospace`) !== w('monospace') || w(`"${name}", serif`) !== w('serif');
         };
+        /* 文字真实越出框的高度（布局 px）。scrollHeight 会把行内盒的 content area 也算进来：
+           line-height 小于字体内容区（CJK 字体约 1.45em，展示行距 1.05–1.15）时，行内盒越出行盒，会把没有溢出的文本框误判为溢出。
+           这里改量“行盒”（高 = line-height，以各行内盒的中线为中心）相对框的越界量。 */
+        const lineOverflow = (el, cs) => {
+          const box = el.getBoundingClientRect(),
+            k = el.offsetHeight ? box.height / el.offsetHeight : 1,
+            rg = document.createRange();
+          rg.selectNodeContents(el);
+          const lh = (parseFloat(cs.lineHeight) || 0) * k;
+          let top = Infinity,
+            bottom = -Infinity;
+          for (const q of rg.getClientRects()) {
+            if (!q.width) continue;
+            const half = (lh || q.height) / 2,
+              mid = (q.top + q.bottom) / 2;
+            top = Math.min(top, mid - half);
+            bottom = Math.max(bottom, mid + half);
+          }
+          if (bottom < top) return 0;
+          const bt = (parseFloat(cs.borderTopWidth) || 0) * k,
+            bb = (parseFloat(cs.borderBottomWidth) || 0) * k;
+          return Math.max(bottom - (box.bottom - bb), box.top + bt - top) / k;
+        };
         const seen = new Set();
         S.querySelectorAll('*').forEach((el) => {
           const cs = getComputedStyle(el);
@@ -102,12 +126,15 @@ export async function runAudit(C, browser) {
           if (own) {
             out.textLen += el.textContent.length;
             const fs = parseFloat(cs.fontSize);
-            if (fs < MINPX && !el.closest('[data-x=skip]')) out.small.push(`${id} ${fs}px`);
+            /* 字号下限按语义角色（limits.json type.min_pt）：footer（页码、页脚等非信息 chrome）用 footer 下限，其余正文类用 text 下限。
+               标题/数字的更高下限（24pt）是 compile 的 W-PT 提示，不在这里 BLOCK。 */
+            const minPx = el.dataset.xType === 'footer' ? MINPX.footer : MINPX.text;
+            if (fs < minPx && !el.closest('[data-x=skip]')) out.small.push(`${id} ${fs}px`);
             /* 26.1：溢出判定不再依赖 overflow 取值。绝对定位文本框默认 overflow:visible，文字溢出框外（或被舞台裁掉）
                过去恰好逃过检查；scrollWidth/Height 对 visible 同样给出内容真实范围。行内元素无盒，跳过。 */
             if (!(el instanceof SVGElement) && cs.display !== 'inline' && el.clientWidth > 0) {
               if (el.scrollWidth > el.clientWidth + 2) out.overflow.push(`${id} scrollW ${el.scrollWidth}>${el.clientWidth}`);
-              if (el.scrollHeight > el.clientHeight + 2) out.overflow.push(`${id} scrollH ${el.scrollHeight}>${el.clientHeight}`);
+              if (el.scrollHeight > el.clientHeight + 2 && lineOverflow(el, cs) > 2) out.overflow.push(`${id} scrollH ${el.scrollHeight}>${el.clientHeight}`);
             }
             const f = cs.fontFamily.split(',')[0].replace(/["']/g, '').trim();
             if (!seen.has(f)) {
@@ -189,13 +216,13 @@ export async function runAudit(C, browser) {
               const a = lum(fg) + 0.05,
                 b = lum(bg) + 0.05,
                 ratio = Math.max(a, b) / Math.min(a, b),
-                large = fs >= 24 || (fs >= 18.66 && +cs.fontWeight >= 700);
-              if (ratio < (large ? 3 : 4.5) * (fg.a < 1 ? 1 : 1))
+                large = fs >= CT.largePx || (fs >= CT.largeBoldPx && +cs.fontWeight >= 700);
+              if (ratio < (large ? CT.large : CT.normal))
                 out.contrast.push(`${id} ${ratio.toFixed(2)}:1 (${fs}px)`);
             }
           }
           const svgEl = el instanceof SVGElement,
-            out2 = r.left < SR.left - 2 || r.top < SR.top - 2 || Math.max(r.right, svgEl ? 0 : r.left + el.scrollWidth * (SR.width / S.offsetWidth)) > SR.right + 2 || Math.max(r.bottom, svgEl ? 0 : r.top + el.scrollHeight * (SR.height / S.offsetHeight)) > SR.bottom + 2;
+            out2 = r.left < SR.left - 2 || r.top < SR.top - 2 || Math.max(r.right, svgEl ? 0 : r.left + el.scrollWidth * (SR.width / S.offsetWidth)) > SR.right + 2 || Math.max(r.bottom, svgEl ? 0 : r.top + (own && el.scrollHeight > el.clientHeight && lineOverflow(el, cs) <= 2 ? el.clientHeight : el.scrollHeight) * (SR.height / S.offsetHeight)) > SR.bottom + 2;
           if (out2 && own && !el.hasAttribute('data-bleed') && !el.closest('[data-bleed]'))
             out.overflow.push(`${id} text outside stage`);
           if (el.tagName === 'IMG' && (!el.complete || el.naturalWidth === 0)) out.broken.push(el.src.slice(-60));
@@ -232,7 +259,7 @@ export async function runAudit(C, browser) {
         out.hasNotes = !!(S.querySelector('aside.notes') || S.dataset.notes);
         return out;
       },
-      [i, MIN_PX],
+      [i, MIN_PX, CONTRAST],
     );
     await shot(page, `slide-${String(i + 1).padStart(2, '0')}.png`);
     // B3：静态无法判定的文字底（图片/渐变/多层），用“隐藏文字后的真实像素”实测：文字框内逐像素对比度，取最不利 5%（p5）与中位数
@@ -246,7 +273,7 @@ export async function runAudit(C, browser) {
       const buf = await page.screenshot();
       await st.evaluate((n) => n.remove());
       const res = await page.evaluate(
-        async ([b64, rects, LIMIT]) => {
+        async ([b64, rects, CT]) => {
           const img = new Image();
           img.src = 'data:image/png;base64,' + b64;
           await img.decode();
@@ -286,12 +313,12 @@ export async function runAudit(C, browser) {
               id: q.id,
               p5: +p5.toFixed(2),
               med: +med.toFixed(2),
-              need: q.fs >= 24 || (q.fs >= 18.66 && q.bold) ? 3 : 4.5,
+              need: q.fs >= CT.largePx || (q.fs >= CT.largeBoldPx && q.bold) ? CT.large : CT.normal,
               px: ratios.length,
             };
           });
         },
-        [buf.toString('base64'), s.unkRects, null],
+        [buf.toString('base64'), s.unkRects, CONTRAST],
       );
       for (const r of res) {
         if (r.unmeasurable) s.contrastResidual.push(r.id);
@@ -308,6 +335,21 @@ export async function runAudit(C, browser) {
     logs.length ? 'BLOCK' : 'PASS',
     logs.slice(0, 5).join(' | ') || 'clean',
   );
+  /* chart.js 内嵌的 DK_CONTRACT 是 limits.json 的派生副本（浏览器端读不到该文件）。两者漂移会让 HTML 图表与原生 PPTX 图表各说各话：这里逐键比对，漂移 BLOCK。 */
+  {
+    const want = {
+      dark_luminance: LIM.contrast.dark_background_luminance,
+      contract: LIM.chart.contract,
+      deemphasis: LIM.chart.deemphasis,
+      palette: LIM.defaults.palette,
+      style: LIM.chart.style,
+      font_pt: LIM.chart.font_pt,
+    };
+    const got = await page.evaluate(() => window.DK_CONTRACT || null);
+    const canon = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+    const drift = got ? Object.keys(want).filter((k) => canon(got[k]) !== canon(want[k])) : ['(window.DK_CONTRACT 缺失)'];
+    add('图表', 'chart.js DK_CONTRACT = limits.json（HTML 图表与原生图表同一契约）', drift.length ? 'BLOCK' : 'PASS', drift.length ? `漂移：${drift.join(', ')}` : 'identical');
+  }
   add(
     '设计',
     'text overflow / outside stage',
@@ -316,7 +358,7 @@ export async function runAudit(C, browser) {
   );
   add(
     '设计',
-    `min text size ≥ ${MIN_PX}px (limits.json min_pt.text ${LIM.type.min_pt.text}pt) / image resolution`,
+    `min text size ≥ ${MIN_PX.text}px (limits.json min_pt.text ${LIM.type.min_pt.text}pt; footer ${LIM.type.min_pt.footer}pt) / image resolution`,
     all('small').length ? 'WARN' : 'PASS',
     all('small').slice(0, 6).join('; ') || 'none',
   );

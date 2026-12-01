@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 export function makeExtract(C) {
   const { SUPPORTED_IMG, deckPath, inside, open, sha } = C;
-  /* 设计意图的 HTML 写法（data-*）→ plan 字段。契约单一出处：本表；web.md 字段表与之一致（dev/tests/contract.test.mjs 对拍）。 */
+  /* 设计意图的 HTML 写法（data-*）→ plan 字段。契约单一出处：本表；web.md 字段表与之一致。 */
   const DESIGN_ATTRS = {
     'focus-el': 'focus_element',
     temperament: 'temperament',
@@ -19,10 +19,11 @@ export function makeExtract(C) {
   const SCHEMA = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'plan.schema.json'), 'utf8'));
   const ROLES = SCHEMA.$defs.page.properties.role.enum;
   const COMP = SCHEMA.$defs.page.properties.composition.properties;
+  const TEXT_TYPES = SCHEMA.$defs.textType.enum;
   const TEMPERAMENTS = COMP.temperament.enum;
   const NEG_ROLES = COMP.negative_space.properties.role.enum;
   /* ---------------- in-page extraction (runs in the browser) ---------------- */
-  function extractSlide(idx, cfg) {
+  function extractSlide([idx, TEXT_TYPES]) {
     const S = document.querySelectorAll('.dk-stage > .slide')[idx];
     const SR = S.getBoundingClientRect(),
       items = [],
@@ -393,9 +394,14 @@ export function makeExtract(C) {
         bx.x -= dw / 2;
         bx.w += dw;
       }
+      /* 文字语义角色：H1/H2 = title，其余默认 text；data-x-type 只能显式声明 plan.schema.json 的 textType（body|caption|footer|number…）。
+         角色决定字号下限（limits.json type.min_pt）：caption = 口径/来源/图注（≥ 14pt）；footer = 页码、页脚等非信息 chrome（≥ 12pt）。 */
       const tag = el.tagName,
-        type = el.dataset.xType || (/^H[12]$/.test(tag) ? 'title' : 'text');
+        declared = el.dataset.xType,
+        okType = declared && TEXT_TYPES.includes(declared),
+        type = okType ? declared : /^H[12]$/.test(tag) ? 'title' : 'text';
       const id = el.id || el.dataset.id || 'e' + ++n;
+      if (declared && !okType) flag(id, 'W-DESIGN', `data-x-type="${declared}" 不是合法文字角色（${TEXT_TYPES.join('｜')}），已按默认角色处理`);
       const ls = lhpx / (parseFloat(cs.fontSize) * natural(base.font));
       const it = {
         id: 't' + idx + '_' + id.replace(/[^\w-]/g, ''),
@@ -841,7 +847,7 @@ export function makeExtract(C) {
     for (let i = 0; i < count; i++) {
       await page.evaluate((k) => window.Deck.show(k), i);
       await page.waitForTimeout(60);
-      const ex = await page.evaluate(extractSlide, i);
+      const ex = await page.evaluate(extractSlide, [i, TEXT_TYPES]);
       motifs.push(
         ...(ex.design?.motif || '')
           .split(/[,，]/)

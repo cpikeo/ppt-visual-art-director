@@ -16,7 +16,8 @@ INK_DELTA = 40                   # 与页底色的通道差超过它算“有内
 CELL_MIN = 20                    # 格内内容覆盖 ≥ 约 8% 才算占用：发丝线、页码、脚注线不切碎空白
 
 
-def page_metrics(png: Path, page_w_in: float, page_h_in: float) -> Dict[str, Any]:
+def occupancy(png: Path) -> List[List[bool]]:
+    """真实渲染图 → GRID_H×GRID_W 的占用矩阵（True = 该格有内容）。"""
     from PIL import Image, ImageChops
 
     with Image.open(png) as img:
@@ -26,7 +27,11 @@ def page_metrics(png: Path, page_w_in: float, page_h_in: float) -> Dict[str, Any
         diff = ImageChops.difference(rgb, Image.new("RGB", rgb.size, bg)).convert("L")
         mask = diff.point(lambda v: 255 if v > INK_DELTA else 0)
         cells = mask.resize((GRID_W, GRID_H), Image.BOX).tobytes()
-    occ = [[cells[r * GRID_W + c] > CELL_MIN for c in range(GRID_W)] for r in range(GRID_H)]
+    return [[cells[r * GRID_W + c] > CELL_MIN for c in range(GRID_W)] for r in range(GRID_H)]
+
+
+def page_metrics(png: Path, page_w_in: float, page_h_in: float) -> Dict[str, Any]:
+    occ = occupancy(png)
     total = GRID_W * GRID_H
     ink = sum(sum(row) for row in occ) / total
     area, (c0, r0, cw, rh) = _largest_empty(occ)
@@ -39,7 +44,7 @@ def page_metrics(png: Path, page_w_in: float, page_h_in: float) -> Dict[str, Any
 
 def _layout(occ: List[List[bool]], cols: int = 4, rows: int = 3, floor: float = 0.06) -> str:
     """版面签名：4×3 分区里哪些区有内容（占用 ≥ 6%），行主序的 0/1 串，用于跨页比较构图。"""
-    cw, rh = GRID_W // cols, GRID_H // rows
+    cw, rh = len(occ[0]) // cols, len(occ) // rows
     out = []
     for r in range(rows):
         for c in range(cols):
@@ -49,22 +54,28 @@ def _layout(occ: List[List[bool]], cols: int = 4, rows: int = 3, floor: float = 
 
 
 def _largest_empty(occ: List[List[bool]]) -> Tuple[int, Tuple[int, int, int, int]]:
-    """最大全空矩形（直方图栈法，O(行×列)）。返回 (格数, (列, 行, 宽, 高))。"""
-    heights = [0] * GRID_W
+    """最大全空矩形（直方图单调栈，O(行×列)）。返回 (格数, (列, 行, 宽, 高))；全占用返回 (0, (0, 0, 0, 0))。
+
+    栈里只存有效列下标 0..cols-1。每行末尾用一根虚拟的“高度 0”哨兵列把栈清空——哨兵只参与比较与出栈，
+    绝不入栈；栈本身逐行新建，因此任何行都不会读到越界下标。尺寸取自输入矩阵，不依赖全局网格常量。
+    同面积并列时取先出现者（自上而下、自左而右），结果确定。
+    """
+    cols = len(occ[0]) if occ else 0
+    heights = [0] * cols
     best, box = 0, (0, 0, 0, 0)
-    for r in range(GRID_H):
-        for c in range(GRID_W):
-            heights[c] = 0 if occ[r][c] else heights[c] + 1
+    for r, row in enumerate(occ):
+        for c in range(cols):
+            heights[c] = 0 if row[c] else heights[c] + 1
         stack: List[int] = []
-        for c in range(GRID_W + 1):
-            cur = heights[c] if c < GRID_W else 0
+        for c in range(cols + 1):
+            cur = heights[c] if c < cols else 0          # c == cols 是哨兵：高度 0，清空栈
             while stack and heights[stack[-1]] >= cur:
                 h = heights[stack.pop()]
                 left = stack[-1] + 1 if stack else 0
-                width = c - left
-                if h * width > best:
-                    best, box = h * width, (left, r - h + 1, width, h)
-            stack.append(c)
+                if h * (c - left) > best:
+                    best, box = h * (c - left), (left, r - h + 1, c - left, h)
+            if c < cols:
+                stack.append(c)
     return best, box
 
 

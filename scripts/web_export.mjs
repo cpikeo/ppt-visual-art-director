@@ -44,9 +44,12 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
   };
   const deckPath = path.resolve(deckArg);
   const deckUrl = pathToFileURL(deckPath).href;
-  /* 阈值单一事实来源：scripts/limits.json。审计的最小字号 = 正文下限 pt × 4/3（容差 0.01px）（与 compile.py 的 W-PT 同源） */
+  /* 阈值单一事实来源：scripts/limits.json。pt → px 只在这里换算一次（px = pt × 4/3，容差 0.01px）：
+     审计的最小字号（text / footer 两个语义角色）与对比度“大字”门槛都从 limits.json 派生，与 checks.py 的 W-PT / contrast_limit 同源。 */
   const LIM = JSON.parse(fs.readFileSync(path.join(HERE, 'limits.json'), 'utf8')),
-    MIN_PX = +((LIM.type.min_pt.text * 4) / 3 - 0.01).toFixed(2);
+    px = (pt) => +((pt * 4) / 3 - 0.01).toFixed(2),
+    MIN_PX = { text: px(LIM.type.min_pt.text), footer: px(LIM.type.min_pt.footer) },
+    CONTRAST = { normal: LIM.contrast.normal, large: LIM.contrast.large, largePx: px(LIM.contrast.large_pt), largeBoldPx: px(LIM.contrast.large_bold_pt) };
   /* ---- 路径守卫 + 原子写入：与 scripts/model.py 的 guard_paths / place_atomic 同口径 ----
    输出不得是符号链接 / 目录 / 硬链接 / 输入文件；扩展名必须匹配；已存在默认不覆盖（--force 才替换）；
    先写同目录临时文件，再 link（目标已存在则原子失败）或 rename（--force）放入；失败不留半成品。 */
@@ -460,7 +463,7 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
       }
     } else if (cmd === 'audit') {
       await runAudit(
-        { FORCE, J, LIM, MIN_PX, deckArg, deckPath, die, open, opt, emit, placeAtomic, setExit, tmpBeside, writeAtomic },
+        { FORCE, J, LIM, MIN_PX, CONTRAST, deckArg, deckPath, die, open, opt, emit, placeAtomic, setExit, tmpBeside, writeAtomic },
         browser,
       );
     } else {
