@@ -22,4 +22,4 @@
 - 不再支持：蒙版预设、柔边、圆形图（HTML `mask` / `border-radius` 的图会触发整元素栅格并披露 `W-RASTER`）。需要斜切/圆形，先用预渲染图（`data-x="raster"` 或在素材里裁好）。
 
 ## 四、融合量测 [机]
-`W-FUSION` / `I-FUSION` 只量同页图的明度 L*、冷暖 b*、色度 C*（承载层 `background` 不参与明度与色度比较）；有意差异写 `data-exception`。**它不代表好看**，由人签收。
+`S-IMAGE-TONE`（复核信号，不是警告，不影响门禁）只量同页图的明度 L*、冷暖 b*、色度 C*（承载层 `background` 不参与明度与色度比较）；有意差异写 `data-exception`，已声明则不再提示。**它不代表好看**，由人签收。

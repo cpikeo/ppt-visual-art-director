@@ -135,6 +135,21 @@ def _deck_signals(rep: Report, plan: Dict[str, Any], views: List[Dict[str, Any]]
                 break
 
 
+def field_signals(rep: Report, plan: Dict[str, Any]) -> None:
+    """字段文本 Lint 的复核信号（L-COPY / L-CARD）。原先只由 compile 路径的 checks 产出，design-report 与 release 读不到；
+    现在与其他信号同出一处。整稿字段仍是占位时不做复制比较（占位词互相相似没有意义）。"""
+    import brief_lint
+    from checks import _UNDECLARED
+    cfg = LIMITS["brief_lint"]
+    brief = plan.get("brief") or {}
+    undeclared = any(_UNDECLARED in str(plan.get(k) or "") for k in ("audience", "goal", "core_claim")) or \
+        any(_UNDECLARED in str(brief.get(k) or "") for k in ("insight", "concept")) or \
+        any(_UNDECLARED in str(v) for v in (brief.get("veto") or []))
+    for lint in ([] if undeclared else brief_lint.check_deck(plan, cfg)) + brief_lint.check_pages(plan.get("pages") or [], cfg):
+        if lint.kind in ("copy", "card_empty"):
+            rep.signal("L-COPY" if lint.kind == "copy" else "L-CARD", lint.where, lint.observation, lint.question)
+
+
 def review_signals(plan: Dict[str, Any], views: Optional[List[Dict[str, Any]]] = None) -> Report:
     """页面级 + 整稿级信号。返回的 Report 只有 signals，没有 items。"""
     rep = Report()
@@ -143,4 +158,5 @@ def review_signals(plan: Dict[str, Any], views: Optional[List[Dict[str, Any]]] =
         _page_signals(rep, page, view)
     if len(plan.get("pages") or []) >= 2:
         _deck_signals(rep, plan, views, LIMITS["evidence"])
+    field_signals(rep, plan)
     return rep

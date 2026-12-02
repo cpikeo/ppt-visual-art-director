@@ -9,6 +9,8 @@
 - **写出规则**：已存在默认不覆盖（`--force` 才替换，脚本从不替用户追加）；先写暂存再原子放入；输出不得是符号链接/目录/输入文件。规范实现是 `scripts/model.py` 的 `guard_paths` / `write_atomic`；`web_export.mjs` 的 `guardOut` / `placeAtomic` 与之同口径。
 - **阈值**：`limits.json`。`definitional`（标准或定义给定：画布、对比度、图表契约）可进 BLOCK；其余全是经验值（provisional）：默认只进 note / limitations，不进 BLOCK。**唯一例外**：LibreOffice 对照设有「明显还原失败」硬线（`pptx_render.share_gt40_block` / `ssim_block`，同样 provisional），越线 BLOCK，介于暂定线与硬线之间 WARN（门禁降级）。校准状态见 `_governance.calibration`，未校准前不得宣称“稳定生产质量”。
 
+**测量状态**（`design-report.json`）：`MEASURED｜UNAVAILABLE｜NOT_APPLICABLE｜ERROR`。占用类量测以“页底色 = 众数色”为参照，底色覆盖不足 50% 像素（满版图、渐变、多色分区）时标 `UNAVAILABLE` 并给原因，不输出数字；未声明 `focus_element` 的尺寸/灰度代理为 `NOT_APPLICABLE`；单页 PNG 读不出为 `ERROR` + 该页 `RENDER_FAILED`，其余页照常。`release.json` 的 `design.visual_evidence` 记录 生成｜渲染｜评审 三维度。本机无 LibreOffice 时 `release` 默认 BLOCKED（渲染对照缺失不是 PASS），显式 `--allow-unverified libreoffice` 才降为 `PASS_WITH_LIMITATIONS`。
+
 ## 二、诊断码（只列主链路会输出的码）
 前缀：`E-` 必须改（compile 硬错）｜`W-` 记录缺口或导出降级，须判断并写理由｜`I-` 提示看哪一页｜`S-` `L-` 复核信号（`review_signals.py` / `brief_lint.py`，事实 + 复核问题，不是警告，不计入 warn）｜`V-` 视觉证据报告（`design_report.py`，只量事实、不评美）。
 
@@ -22,10 +24,10 @@
 | `E-SCHEMA` `E-EXIST` `E-FORMAT` `E-RUNTIME` | plan 不符 schema；输出已存在；非合格 `.pptx`；未预料异常（退出 3） |
 | `W-PT` `W-FIT` `W-PUNCT` `W-SPACE` `I-SPACE` | 字号低于 `limits.json` `type.min_pt`（语义角色见 `craft.md` 二）；装载估算溢出；标点与中西文空格 |
 | `W-GRAY` `W-CONTRAST` `I-CONTRAST` `W-BUSY` `W-PPI` `W-CROP` | 系列灰度差、文字压图对比度、纹理过强、分辨率、裁切 |
-| `W-FUSION` `I-FUSION` `I-ART` | 同页图明度/冷暖/色度差（同图复用已转为复核信号 `S-IMAGE-REUSE`）；有图未写 `brief.system.image_world` |
+| `I-ART` | 有图未写 `brief.system.image_world` |
 | `W-FOCUS` `W-CLAIM` `W-EMPTY` `W-RHYTHM` `W-GEOM` `W-REF` `W-SHAPE` `W-PAGE` `I-PAGE` `I-GRID` `I-GROUP` | 设计记录的缺口或自相矛盾（focus 缺失、没写论断、页数与 `rhythm` 不符等）；这是记录一致性，不评价构图 |
-| `S-SIZE-PROXY` `S-LAYOUT-REPEAT` `S-RULE-UNDER-TITLE` `S-CAPS-LABEL` `S-IMAGE-REUSE` `S-OPENING` `S-FOCUS-KIND` `L-COPY` `L-CARD` | **复核信号** `[NOTE]`：plan 几何与字段层面的可核对现象 + 复核问题（主角尺寸代理 ≠ 视觉重量；骨架重复 ≠ 缺陷；字段相似 ≠ 重复思考）。写进 `compile` 报告的 `review_signals`，不进 `issues` |
-| `V-EMPTY-RECT` `V-DECLARED-SPACE` `V-LAYOUT-REPEAT` `V-GRAY-PROXY` `V-VISUAL-SIM` `V-POSITION-OFFSET` `V-SPINE-FIELDS` `V-SPINE-SHAPE` | `design_report.py`（**视觉证据报告**）的 observation：最大空白矩形、声明与测量并列、像素分区签名连续相近、灰度偏离代理、像素分布相似、重复元素位置差、Story Spine 记录。每条含 事实 / 证据 / 位置 / 复核问题；旧码 V-SPACE→V-EMPTY-RECT / V-DECLARED-SPACE，V-RHYTHM→V-LAYOUT-REPEAT / V-SPINE-SHAPE，V-ORIG→V-VISUAL-SIM，V-MOTIF→V-POSITION-OFFSET，V-HERO→S-SIZE-PROXY，V-GRAY→V-GRAY-PROXY。须 [人] 看图回答 |
+| `S-SIZE-PROXY` `S-LAYOUT-REPEAT` `S-RULE-UNDER-TITLE` `S-CAPS-LABEL` `S-IMAGE-REUSE` `S-IMAGE-TONE` `S-OPENING` `S-FOCUS-KIND` `L-COPY` `L-CARD` | **复核信号** `[NOTE]`：plan 几何与字段层面的可核对现象 + 复核问题（主角尺寸代理 ≠ 视觉重量；骨架重复 ≠ 缺陷；字段相似 ≠ 重复思考）。写进 `compile` 报告的 `review_signals`，不进 `issues` |
+| `V-EMPTY-RECT` `V-DECLARED-SPACE` `V-LAYOUT-REPEAT` `V-GRAY-PROXY` `V-VISUAL-SIM` `V-POSITION-OFFSET` `V-SPINE-FIELDS` `V-SPINE-SHAPE` | `design_report.py`（**视觉证据报告**）的 observation：最大空白矩形、声明与测量并列、像素分区签名连续相近、灰度偏离代理、像素分布相似、重复元素位置差、Story Spine 记录。每条含 事实 / 证据 / 位置 / 复核问题；须 [人] 看图回答 |
 | `W-DESIGN` `W-RASTER` `W-SHADOW` `W-DECOR` `W-FONT-VARIANT` `W-FONT-GENERIC` `W-WEIGHT` `W-RTL` `W-TEXT-CLAMP` `W-TEXT-INDENT` `W-TEXT-STROKE` `W-TEXT-TRANSFORM` `I-SKIP` | 导出降级与披露（`web.md` 四）：逐项列在 manifest 与 `release.json` |
 
 ## 三、可导出材质配方（光影不再静默丢失）

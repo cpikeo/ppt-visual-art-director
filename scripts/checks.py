@@ -383,11 +383,11 @@ def _check_fusion(rep: Report, pid: str, page: Dict[str, Any], view: Dict[str, A
     if not over:
         return
     declared = str((page.get("composition") or {}).get("exception") or "").strip()
-    msg = f"同页 {len(sigs)} 张图的{'；'.join(over)}：它们是同一个世界吗？统一选图或裁切，或把差异当作表达写进 composition.exception"
     if declared:
-        rep.info("I-FUSION", pid, msg + "（已声明破格理由）")
-    else:
-        rep.soft("W-FUSION", pid, msg)
+        return      # 作者已声明这是有意的并置
+    rep.signal("S-IMAGE-TONE", pid, f"同页 {len(sigs)} 张图的{'；'.join(over)}",
+               "这些图属于同一个光色世界吗？差异是表达所需（远近、证据 vs 氛围），还是选图不统一？",
+               "明度 L*、冷暖 b*、色度 C* 的跨图差；不是画面好看与否，承载层（background）不参与 L*/C*")
 
 def check_path(page: Dict[str, Any], el, loc, boxes, rep: Report) -> None:
     pts = resolve_points(el, boxes)
@@ -615,7 +615,7 @@ _UNDECLARED = "未声明"
 
 def _check_deck_pending(rep: Report, plan: Dict[str, Any], production: bool) -> None:
     """整稿字段的记录缺口（占位词、空值、缺结构）→ W-PENDING；production 下“未声明”占位 → E-PENDING。
-    字段互相复制、概念卡空项只是文本 Lint（brief_lint.py），进 review_signals，不进 SOFT / HARD。"""
+    字段互相复制、概念卡空项只是文本 Lint（brief_lint.py）：由 review_signals.field_signals 产出（compile 与 design_report 共用），不进 SOFT / HARD。"""
     import brief_lint
     cfg = LIMITS["brief_lint"]
     miss = [k for k in ("audience", "goal", "core_claim") if _UNDECLARED in str(plan.get(k) or "")]
@@ -632,8 +632,6 @@ def _check_deck_pending(rep: Report, plan: Dict[str, Any], production: bool) -> 
     for lint in ([] if miss else brief_lint.check_deck(plan, cfg)) + brief_lint.check_pages(plan.get("pages") or [], cfg):
         if lint.kind in ("placeholder", "structure"):
             rep.soft("W-PENDING", lint.where, f"{lint.observation}：{lint.question}")
-        else:
-            rep.signal("L-COPY" if lint.kind == "copy" else "L-CARD", lint.where, lint.observation, lint.question)
 
 
 def _check_design_intent(rep: Report, pid: str, page: Dict[str, Any], ids: set, production: bool) -> None:

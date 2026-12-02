@@ -10,7 +10,11 @@
   - 它不知道一块空白是留白、是图片的天空、还是渐变底色里恰好接近页底色的部分；
   - 页底色取全页众数色：满版图、渐变背景、深浅分区的页，页底色会不具代表性，数字要对照渲染图读；
   - 占用格 = 格内偏离页底色的像素覆盖 ≥ CELL_MIN/255 的格子，细线和页码会被忽略。
-这两个常量是工程取值，没有对真实稿件校准；改变它们会改变所有数字。
+这些常量是工程取值，没有对真实稿件校准；改变它们会改变所有数字。
+
+适用条件（v26.7）：以上全部占用量测都以“页底色 = 全页众数色”为参照。满版图、渐变底、深浅分区的页，
+众数色只覆盖很小一部分像素，参照本身就不成立；此时不再输出看似精确的占用数字，而是把占用类量测标为 UNAVAILABLE
+（background_share 低于 BG_MIN_SHARE），由人看渲染图判断。
 """
 from __future__ import annotations
 
@@ -23,6 +27,7 @@ from typing import Any, Dict, List, Sequence, Tuple
 GRID_W, GRID_H = 96, 54          # 占用网格（16:9 约 0.14 in/格；其他比例按页面等分）
 INK_DELTA = 40                   # 与页底色的通道差超过它，该像素记为“偏离底色”
 CELL_MIN = 20                    # 格内偏离底色的像素覆盖 ≥ 20/255（≈ 8%）才记为占用格
+BG_MIN_SHARE = 0.50              # 页底色（众数色，±INK_DELTA）至少覆盖这么多像素，占用量测才有参照；工程取值，未校准
 GRAY_SIZE = (640, 360)           # 灰度代理的采样尺寸（只用于比例映射，不保持宽高比也成立）
 
 Box = Tuple[float, float, float, float]
@@ -40,9 +45,19 @@ class PageMeasure:
     largest_empty_rect_share: float  # 最大全空矩形 / 全部格（只是一块，不是留白总量）
     largest_empty_rect_in: List[float]   # [x, y, w, h]，英寸，页面坐标
     zone_signature: str          # 4×3 分区占用 0/1 串（行主序）
+    background_share: float      # 与页底色相差 ≤ INK_DELTA 的像素占全页比例（参照是否成立的依据）
+
+    @property
+    def reliable(self) -> bool:
+        return self.background_share >= BG_MIN_SHARE
 
     def public(self) -> Dict[str, Any]:
-        return {"content_pixel_share": self.content_pixel_share, "unoccupied_cell_share": self.unoccupied_cell_share,
+        """MEASURED：全部占用量测；UNAVAILABLE：参照不成立，只给 background_share 与原因，不给伪精确数字。"""
+        if not self.reliable:
+            return {"status": "UNAVAILABLE", "background_share": self.background_share,
+                    "reason": f"页底色（众数色）只覆盖 {self.background_share:.0%} 的像素 < {BG_MIN_SHARE:.0%}：满版图、渐变或多色分区使“偏离底色”失去参照，占用类量测不输出"}
+        return {"status": "MEASURED", "background_share": self.background_share,
+                "content_pixel_share": self.content_pixel_share, "unoccupied_cell_share": self.unoccupied_cell_share,
                 "largest_empty_rect_share": self.largest_empty_rect_share,
                 "largest_empty_rect_in": self.largest_empty_rect_in, "zone_signature": self.zone_signature}
 
@@ -57,6 +72,8 @@ def measure(png: Path, page_w_in: float, page_h_in: float) -> PageMeasure:
         bg = max(small.getcolors(maxcolors=GRID_W * GRID_H * 16), key=lambda c: c[0])[1]
         diff = ImageChops.difference(rgb, Image.new("RGB", rgb.size, bg)).convert("L")
         cells = diff.point(lambda v: 255 if v > INK_DELTA else 0).resize((GRID_W, GRID_H), Image.BOX).tobytes()
+        sd = ImageChops.difference(small, Image.new("RGB", small.size, bg)).convert("L").histogram()
+        background_share = round(sum(sd[:INK_DELTA + 1]) / float(sum(sd)), 3)
         gray = rgb.convert("L").resize(GRAY_SIZE)
     occ = [[cells[r * GRID_W + c] > CELL_MIN for c in range(GRID_W)] for r in range(GRID_H)]
     total = GRID_W * GRID_H
@@ -69,7 +86,7 @@ def measure(png: Path, page_w_in: float, page_h_in: float) -> PageMeasure:
         content_pixel_share=round(n_occ / total, 3), unoccupied_cell_share=round(1 - n_occ / total, 3),
         largest_empty_rect_share=round(area / total, 3),
         largest_empty_rect_in=[round(c0 * sx, 2), round(r0 * sy, 2), round(cw * sx, 2), round(rh * sy, 2)],
-        zone_signature=zone_signature(occ))
+        zone_signature=zone_signature(occ), background_share=background_share)
 
 
 def zone_signature(occ: List[List[bool]], cols: int = 4, rows: int = 3, floor: float = 0.06) -> str:

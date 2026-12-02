@@ -34,6 +34,7 @@ SCOPE = ("机器只测量可核对的事实（像素占用、最大连续空白�
          "这些数字都是有限的代理量，不代表留白是否有功能、构图是否成立、主角是否突出、整稿是否有节奏或是否原创。")
 
 METRIC_SEMANTICS = {
+    "background_share": "与页底色（全页众数色）相差 ≤ 40/255 的像素占全页比例。它是占用类量测的适用条件：低于 50%（过半页面不是底色）时参照不成立，占用类量测标 UNAVAILABLE（满版图、渐变底、多色分区）。",
     "content_pixel_share": "栅格化后偏离页底色的占用格比例。不代表页面密度是否合理；满版图/渐变底会使页底色失真。",
     "unoccupied_cell_share": "未占用格比例（含被切碎的小块）。是空格总量，不是留白设计。",
     "largest_empty_rect_share": "最大连续全空矩形占画布比例，只是一块矩形，不是整页留白总量，不代表留白有无功能。",
@@ -44,27 +45,12 @@ METRIC_SEMANTICS = {
     "visual_similarity": "两页占用网格（32×18）的像素分布差异比例；相近不代表创意重复，不同不代表原创。",
     "repeated_element_offsets": "同类型同尺寸元素的跨页最大位置差；不代表母题使用是否正确。",
 }
-LEGACY_FIELD_MAP = {
-    "findings → observations（每条含 observation / evidence / review_question）": "release.mjs 已迁移；外部消费者请读 observations",
-    "review_list → attention_list": "语义也变了：它只是“机器额外点名的页”，不是复核范围；复核范围见 review_scope",
-    "metrics.ink_share → measurements.content_pixel_share": "",
-    "metrics.empty_share → measurements.largest_empty_rect_share": "语义修正：它从来只是最大矩形，不是留白总量",
-    "metrics.empty_box_in → measurements.largest_empty_rect_in": "",
-    "metrics.layout_signature → measurements.zone_signature": "",
-    "metrics.hero → measurements.size_proxy": "",
-    "metrics.gray → measurements.gray_deviation_proxy": "",
-    "originality → visual_similarity": "不再给出“原创性”字样；blind_review 移入 review_scope",
-    "originality.near_duplicates → visual_similarity.near_pairs": "",
-    "originality.clusters → visual_similarity.groups": "",
-    "originality.motif_consistency → visual_similarity.repeated_element_offsets": "",
-    "V-SPACE → V-EMPTY-RECT / V-DECLARED-SPACE": "不再用 temperament 阈值判对错；声明只作为核对问题",
-    "V-RHYTHM → V-LAYOUT-REPEAT（像素）/ V-SPINE-SHAPE（weight 分布）": "",
-    "V-HERO → S-SIZE-PROXY（review_signals.py）": "",
-    "V-GRAY → V-GRAY-PROXY": "",
-    "V-ORIG → V-VISUAL-SIM": "",
-    "V-MOTIF → V-POSITION-OFFSET": "",
-    "V-SPINE → V-SPINE-FIELDS / V-SPINE-SHAPE": "",
+STATUS_VOCABULARY = {
+    "MEASURED": "获得有效测量结果", "UNAVAILABLE": "无法可靠获取（原因在 reason）", "NOT_APPLICABLE": "当前场景不适用（原因在 reason）",
+    "ERROR": "测量执行失败（原因在 error）；不使用默认值或猜测值顶替",
 }
+EVIDENCE_NOTE = ("evidence.generation / render 由本工具按事实写入；review 恒为 NOT_OBSERVED——机器无法观察作品。"
+                 "REVIEWED 只在 release.mjs 校验到绑定本次渲染的有效签收后写入 release.json。")
 PER_PAGE_QUESTIONS = ["构图与视觉主次是否服务本页论断？", "层级、字体与中文排版是否成立？", "图像的主体、景别、裁切与融合是否成立？",
                       "色彩、材质、光影与空间是否属于同一个世界？", "删掉每个图形元素后，重心与读序是否仍成立？"]
 SEQUENCE_QUESTIONS = ["开场、推进、转折、高潮、停顿与收束是否读得出来？", "品牌与视觉系统在整稿内是否一致，母题是否被有意使用与回扣？",
@@ -74,18 +60,29 @@ TEXT_TYPES = M.TEXT_TYPES
 
 def _sheet(pngs: List[Path], out: Path, gray: bool, cols: int = 3, tw: int = 384) -> None:
     from PIL import Image, ImageDraw
-    with Image.open(pngs[0]) as im0:
-        th = max(round(tw * im0.height / im0.width), 1)     # 跟随页面真实比例（4:3 / 自定义），不假设 16:9
+    th = round(tw * 9 / 16)
+    for p0 in pngs:                                          # 跟随页面真实比例（4:3 / 自定义），取第一张可读的页；都不可读才用 16:9 占位
+        try:
+            with Image.open(p0) as im0:
+                th = max(round(tw * im0.height / im0.width), 1)
+            break
+        except OSError:
+            continue
     rows = (len(pngs) + cols - 1) // cols
     sheet = Image.new("RGB", (cols * (tw + 12) + 12, rows * (th + 34) + 12), (24, 24, 24))
     d = ImageDraw.Draw(sheet)
     for i, p in enumerate(pngs):
-        with Image.open(p) as im:
-            t = im.convert("L").convert("RGB") if gray else im.convert("RGB")
-            t = t.resize((tw, th), Image.LANCZOS)
         x, y = 12 + (i % cols) * (tw + 12), 12 + (i // cols) * (th + 34)
-        sheet.paste(t, (x, y))
-        d.text((x, y + th + 8), f"p{i + 1:02d}", fill=(220, 220, 220))
+        try:
+            with Image.open(p) as im:
+                t = im.convert("L").convert("RGB") if gray else im.convert("RGB")
+                t = t.resize((tw, th), Image.LANCZOS)
+            sheet.paste(t, (x, y))
+            d.text((x, y + th + 8), f"p{i + 1:02d}", fill=(220, 220, 220))
+        except OSError:                                      # 不可读的页如实标出，不留一块看似“空白页”的底色
+            d.rectangle((x, y, x + tw, y + th), outline=(200, 80, 80))
+            d.text((x + 8, y + 8), "RENDER_FAILED", fill=(200, 80, 80))
+            d.text((x, y + th + 8), f"p{i + 1:02d}", fill=(220, 220, 220))
     sheet.save(out, "PNG")
 
 
@@ -136,22 +133,28 @@ def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
 
     for i, (page, view, png) in enumerate(zip(pages, views, pngs)):
         pid = ids[i]
-        pm = spatial.measure(png, w_in, h_in)
-        measures.append(pm)
+        try:
+            pm = spatial.measure(png, w_in, h_in)
+            measure_error = None
+        except Exception as e:  # noqa: BLE001  任一页的像素读取失败只影响该页：记 ERROR，不让整份报告消失，也不用默认值顶替
+            pm, measure_error = None, f"{type(e).__name__}: {e}"
+        measures.append(pm if pm is not None and pm.reliable else None)
         comp = page.get("composition") or {}
         focus_id = page.get("focus_element")
         declared = {k: comp.get(k) for k in ("temperament", "negative_space", "hero_ratio", "reading_path", "exception") if comp.get(k) is not None}
         if focus_id:
             declared["focus_element"] = focus_id
-        box = pm.largest_empty_rect_in
-        rect_txt = f"矩形 x={box[0]} y={box[1]} w={box[2]} h={box[3]} in；画布 {w_in:.2f}×{h_in:.2f} in；截图 slide-{i + 1:02d}.png"
+        usable = pm is not None and pm.reliable
+        if usable:
+            box = pm.largest_empty_rect_in
+            rect_txt = f"矩形 x={box[0]} y={box[1]} w={box[2]} h={box[3]} in；画布 {w_in:.2f}×{h_in:.2f} in；截图 slide-{i + 1:02d}.png"
 
-        if pm.largest_empty_rect_share >= ev["empty_rect_report_share"]:
+        if usable and pm.largest_empty_rect_share >= ev["empty_rect_report_share"]:
             obs.add("V-EMPTY-RECT", "render_measure", pid,
-                    f"第 {i + 1} 页最大连续空白矩形占画布约 {pm.largest_empty_rect_share:.0%}", 
+                    f"第 {i + 1} 页最大连续空白矩形占画布约 {pm.largest_empty_rect_share:.0%}",
                     "这片空白是否用于突出主体、建立分组或形成节奏？是否符合本页叙事意图？",
                     rect_txt + f"；页面职能 {page.get('role')}")
-        if comp.get("temperament") or comp.get("negative_space"):
+        if usable and (comp.get("temperament") or comp.get("negative_space")):
             neg = comp.get("negative_space") or {}
             fe = next((e for e in view["elems"] if e.get("id") == focus_id and "x" in e), None)
             gap_txt = ""
@@ -163,39 +166,51 @@ def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
                     "这一页读起来像声明的那样吗？声明与实际观感不一致时，应改声明还是改页面？",
                     rect_txt + gap_txt)
 
-        size_proxy = None
+        size_proxy = {"status": "NOT_APPLICABLE", "reason": "本页没有声明 focus_element（data-focus-el），无从指定比较对象"}
         if focus_id:
-            size_proxy = review_signals.size_proxy_compare(focus_id, view["boxes"], view["items"])
+            m = review_signals.size_proxy_compare(focus_id, view["boxes"], view["items"])
+            size_proxy = {"status": "MEASURED", **m} if m else {"status": "UNAVAILABLE", "reason": f"{focus_id} 没有几何或本页没有可比较的其他元素"}
         weights: Dict[str, float] = {}
-        for it in view["items"]:
-            el = it["el"]
-            if el.get("overlap_allowed") and el.get("type") in ("image", "shape"):
-                continue
-            b = view["boxes"].get(el.get("id"))
-            if b is not None and el.get("type") in TEXT_TYPES + ("image", "chart"):
-                weights[str(el.get("id"))] = spatial.gray_deviation_proxy(pm, b, (w_in, h_in))
-        gray_info = None
-        if focus_id and focus_id in weights and len(weights) > 1:
+        if usable:
+            for it in view["items"]:
+                el = it["el"]
+                if el.get("overlap_allowed") and el.get("type") in ("image", "shape"):
+                    continue
+                b = view["boxes"].get(el.get("id"))
+                if b is not None and el.get("type") in TEXT_TYPES + ("image", "chart"):
+                    weights[str(el.get("id"))] = spatial.gray_deviation_proxy(pm, b, (w_in, h_in))
+        if not focus_id:
+            gray_info = {"status": "NOT_APPLICABLE", "reason": "本页没有声明 focus_element"}
+        elif not usable:
+            gray_info = {"status": "ERROR", "error": measure_error} if measure_error else {"status": "UNAVAILABLE", "reason": "页底色参照不成立，灰度偏离无从计算"}
+        elif focus_id in weights and len(weights) > 1:
             ranked = sorted(weights.items(), key=lambda kv: -kv[1])
             rank = [k for k, _ in ranked].index(focus_id) + 1
-            gray_info = {"focus_rank": rank, "of": len(ranked), "focus_value": round(weights[focus_id], 4),
+            gray_info = {"status": "MEASURED", "focus_rank": rank, "of": len(ranked), "focus_value": round(weights[focus_id], 4),
                          "top": ranked[0][0], "top_value": round(ranked[0][1], 4)}
             if rank > 1:
                 obs.add("V-GRAY-PROXY", "render_measure", pid,
                         f"灰度偏离代理值：声明主角 {focus_id} 排第 {rank}/{len(ranked)}（{weights[focus_id]:.4f}），最大者 {ranked[0][0]}（{ranked[0][1]:.4f}）",
                         "在灰度总览里，层级与读序是否仍然成立？主角是否依赖色相而不是明度（这有时是有意的）？",
                         "代理值 = 元素包围盒内平均灰度偏离 × 面积占比；grayscale-sheet.png")
-        rows.append({"page": i + 1, "id": pid, "role": page.get("role"), "png_sha256": pm.png_sha256, "declared": declared,
-                     "measurements": {**pm.public(), "size_proxy": size_proxy, "gray_deviation_proxy": gray_info}})
+        else:
+            gray_info = {"status": "UNAVAILABLE", "reason": f"{focus_id} 没有几何或本页没有可比较的其他元素"}
+        if pm is None:
+            page_meas: Dict[str, Any] = {"status": "ERROR", "error": measure_error}
+        else:
+            page_meas = pm.public()
+        rows.append({"page": i + 1, "id": pid, "role": page.get("role"), "png_sha256": pm.png_sha256 if pm else None, "declared": declared,
+                     "evidence": {"generation": "GENERATED", "render": "RENDERED" if pm else "RENDER_FAILED", "review": "NOT_OBSERVED"},
+                     "measurements": {**page_meas, "size_proxy": size_proxy, "gray_deviation_proxy": gray_info}})
 
     # 相邻页：像素分区签名连续相近（只描述现象）
     run, i = int(ev["layout_repeat_run"]), 0
-    near_adj = lambda a, b: spatial.zone_diff(a, b) <= ev["layout_repeat_zone_diff"] and abs(a.content_pixel_share - b.content_pixel_share) <= ev["layout_repeat_content_share_diff"]
+    near_adj = lambda a, b: a is not None and b is not None and spatial.zone_diff(a, b) <= ev["layout_repeat_zone_diff"] and abs(a.content_pixel_share - b.content_pixel_share) <= ev["layout_repeat_content_share_diff"]
     while i < len(measures):
         j = i
         while j + 1 < len(measures) and near_adj(measures[i], measures[j + 1]):
             j += 1
-        if j - i + 1 >= run:
+        if measures[i] is not None and j - i + 1 >= run:
             obs.add("V-LAYOUT-REPEAT", "render_measure", f"{ids[i]}–{ids[j]}",
                     f"第 {i + 1}–{j + 1} 页的 4×3 分区签名相同或只差 {ev['layout_repeat_zone_diff']} 个分区，且内容像素占比相差 ≤ {ev['layout_repeat_content_share_diff']:.0%}",
                     "这种重复是否来自连续比较、数据阅读或有意建立的视觉秩序？还是同一骨架被惯性重复？",
@@ -207,6 +222,8 @@ def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
     near_pairs, group_pairs, near_idx = [], [], []
     for a in range(n):
         for b in range(a + 1, n):
+            if measures[a] is None or measures[b] is None:
+                continue
             d = spatial.pixel_distance(measures[a], measures[b])
             if d <= sim["near_pair_distance"]:
                 near_pairs.append({"a": ids[a], "b": ids[b], "distance": round(d, 3)}); near_idx.append((a, b))
@@ -266,7 +283,7 @@ def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
         "version": REPORT_VERSION, "kind": "visual-evidence-report", "deck_id": plan.get("deck_id"), "scope": SCOPE,
         "status": "UNVERIFIED",
         "status_note": "设计质量只能由人 / AI 对真实渲染的完整页面集合与整稿序列签收；本报告没有任何通过 / 不通过的含义，observations 为空也不等于合格。",
-        "metric_semantics": METRIC_SEMANTICS, "legacy_field_map": LEGACY_FIELD_MAP,
+        "metric_semantics": METRIC_SEMANTICS, "status_vocabulary": STATUS_VOCABULARY,
         "pages": rows,
         "visual_similarity": {"grid": "32x18", "near_pairs": near_pairs, "groups": groups, "repeated_element_offsets": offsets},
         "story_spine": spine,
@@ -277,6 +294,7 @@ def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
             "pages": ids, "per_page_questions": PER_PAGE_QUESTIONS, "sequence_questions": SEQUENCE_QUESTIONS,
             "originality": "原创性不由像素或字段判断：靠内容理解、概念分析、行业惯例识别、反事实测试与人工盲评（references/review.md）。",
         },
+        "evidence_note": EVIDENCE_NOTE,
         "artifacts": {"contact_sheet": "contact-sheet.png", "grayscale_sheet": "grayscale-sheet.png"},
     }
 

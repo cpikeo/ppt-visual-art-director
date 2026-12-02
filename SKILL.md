@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
 description: 做/评审演示（汇报、路演、发布、融资）：先定受众、洞察、叙事与视觉概念，以 HTML 为唯一源，导出 Web、PDF（位图/矢量）、展示版与可编辑 PPTX。不做纯文案、Word，也不改既有 PPTX（可读其内容当素材重做）。
-version: 26.6.0
+version: 26.7.0
 ---
 
 # PPT 视觉艺术指导
@@ -34,6 +34,14 @@ version: 26.6.0
 
 风格词不是方案；概念必须追溯到洞察，换主题就不成立。**概念四测**（`design.md` 二）：反事实｜惯例｜同构｜不可替代，任一不过回 Insight 卡。**交付前四问**：第一眼是什么、凭什么？删掉每个图形元素后重心与读序还成立吗？图、背景、字是同一个“场”吗？概念换主题还成立吗？答不出回上一层。[人]
 
+## 二·补、运行协议：THINK → BUILD → VERIFY
+
+- **THINK**：先把 Insight / Concept / System / Spine 想清楚再动手。概念至少拿出两个**真正不同**的方向（不是同一想法换措辞），用概念四测淘汰，把弃选理由写进 `brief.concept`。单页、微调、专项评审等简单任务直接做，不建四卡。
+- **BUILD**：**样页先行**——先写并渲染 `open`、全稿最密的一页 `build`、`turn`（≤ 3 页的稿全部），看图校准字阶、墨阶、母题与主光向，再展开其余页，返工发生在 3 页而不是整稿。技术限制会改变设计方向时（图表降级、材质栅格化、字体被替换），如实写进交付回复并给出可行替代，不静默降级。
+- **VERIFY**：三层各自独立。工程（`audit` / `release`：PASS｜BLOCK｜UNVERIFIED）｜视觉证据（`release.json` 的 `design.visual_evidence`：generation `GENERATED`，render `RENDERED｜RENDER_FAILED`，review `NOT_OBSERVED｜REVIEWED｜UNVERIFIED`；**已生成 ≠ 已渲染 ≠ 已观察 ≠ 已评审**）｜专业评审（`review.md`）。发现实质缺陷 → 判因 → 定点修 → 只复看受影响页；没有实质缺陷就停。
+
+测量统一状态：`MEASURED｜UNAVAILABLE｜NOT_APPLICABLE｜ERROR`——无法可靠测量就明说，不用默认值或伪精确数字顶替。
+
 ## 三、命令（唯一出处）
 
 页面几何写在 `deck-meta.page`（`{"width_px","height_px"}`，96 px/in）：缺省 16:9 = 1280×720，4:3 = 960×720，自定义 320–4096 px；Schema → HTML 运行时 → 抽取 → Plan → PPTX → PDF → 核验共用这一份。只放行本地资源（远程字体/图片/CSS 会被中止并使 `audit` BLOCK）。
@@ -43,6 +51,7 @@ pip install -r requirements.txt && npm ci && npx playwright install chromium
 npm run doctor                                          # 环境自检；浏览器起不来 = UNVERIFIED，退出码 4
 node scripts/web_export.mjs audit deck.html --shots DIR # 0 PASS｜1 BLOCK｜4 UNVERIFIED，然后看图
 node scripts/release.mjs deck.html --out dist/NAME [--vector-pdf]   # 全部交付 + 核验 + 门禁 + SHA-256
+# 本机没有 LibreOffice（doctor 提示 MISSING）时加 --allow-unverified libreoffice：PPTX 真实渲染对照记为 UNVERIFIED 并写入 limitations，而不是整包 BLOCKED 拿不到文件
 ```
 
 ## 四、验收

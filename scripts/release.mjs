@@ -467,6 +467,13 @@ try {
       attention_pages: designRep.attention_list.map((r) => r.id),
       signals: designRep.observations.length,
       signed_off: !!signoff,
+      // 视觉证据三维度，互不替代：生成 ≠ 渲染 ≠ 观察 ≠ 评审（见 references/review.md 一）
+      visual_evidence: {
+        generation: 'GENERATED',
+        render: designRep.pages.every((r) => r.evidence?.render === 'RENDERED') ? 'RENDERED' : 'RENDER_FAILED',
+        review: signoff ? 'REVIEWED' : signoffNote ? 'UNVERIFIED' : 'NOT_OBSERVED',
+      },
+      occupancy_measurement: designRep.pages.reduce((acc, r) => ((acc[r.measurements.status] = (acc[r.measurements.status] || 0) + 1), acc), {}),
     },
     verify_status: vr.status,
     powerpoint: pptEvidence ? 'PASS' : 'UNVERIFIED',
