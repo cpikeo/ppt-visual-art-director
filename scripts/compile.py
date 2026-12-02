@@ -7,8 +7,9 @@ plan.json → 原生可编辑 PPTX。
     python scripts/compile.py plan.json out.pptx [--assets DIR] [--report report.json] [--force]
 
 只做确定性执行：校验契约、按 plan 建对象、写出文件。不自动缩字、换色、补数据或联网取图。
-除对象级检查外，还会报整稿层面的模式信号（连续同构、标题下细线、无功能标签、素材复用、
-待主张页、满幅图开场）——它们只指出位置，是否接受由人判断。
+除对象级的工程检查（可 HARD）外，还会输出“复核信号”[NOTE]（review_signals.py：主角尺寸代理、跨页骨架重复、
+标题下细线、全大写标签、素材复用、满幅图开场；brief_lint.py：字段互相复制）——它们是事实 + 复核问题，
+不阻断、不计入警告、不改稿，是否接受由看过渲染的人判断。
 
 硬错误（E-）在写文件前阻断；输出与报告都不得指向 plan 自己。目标文件已存在时默认不动，
 确认要替换才加 --force。先写临时文件再原子替换，失败不留半成品；运行期异常另写
@@ -27,7 +28,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from lxml import etree
 
 from charts import add_chart, add_legend
-from checks import design_signals, validate
+from checks import validate
+from review_signals import review_signals
 from model import presentation_format, canvas_emu, canvas_px, media_box, show, write_atomic, place_atomic, temp_beside, EMU, list_indent_for, deck_palette, guard_paths, LIMITS, Report, TEXT_TYPES, crop_geometry, canvas, default_asset_root, explicit_box, load_plan, package_problems, parse_xml, is_dark, page_bg, page_numbers, page_views, paragraph_runs, pn_box, pn_ink, qn, resolve_asset, resolve_points, text_style, utf8_stdio, alt_text
 from ooxml import app_props_xml, stabilize_package, apply_duotone, apply_fill_alpha, apply_gradient, apply_shadow, apply_stroke, set_corner_radius, set_run_font, strip_style
 
@@ -441,7 +443,7 @@ def write_error_deck(out: Path, message: str, force: bool = False) -> None:
     from pptx import Presentation
     from pptx.util import Inches, Pt
     prs = Presentation()
-    prs.slide_width, prs.slide_height = CANVAS_EMU
+    prs.slide_width, prs.slide_height = canvas_emu()
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     cw, ch = canvas()
     box = slide.shapes.add_textbox(Inches(0.8), Inches(0.8), Inches(max(cw - 1.6, 1.0)), Inches(max(ch - 1.6, 1.0)))
@@ -506,9 +508,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
 
     try:
-        views = page_views(plan)   # 遍历与几何解析一次，validate / design_signals / build 共用（plan 在此之后不再被修改）
+        views = page_views(plan)   # 遍历与几何解析一次，validate / review_signals / build 共用（plan 在此之后不再被修改）
         rep.extend(validate(plan, asset_root, args.production, views))
-        rep.extend(design_signals(plan, views))
+        rep.extend(review_signals(plan, views))
         if args.web:
             for it in rep.items:
                 if it.level == "HARD" and it.code in ("E-OVERLAP", "E-PAGE"):
@@ -517,10 +519,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"[HARD] E-RUNTIME 校验期失败：{type(exc).__name__}: {str(exc)[:200]}（plan 里可能有非法数值或结构；未写出文件）")
         return 3
     show(rep.items)
+    for o in rep.signals:
+        print(o)
     if rep.blocked:
         print(f"\n阻断：{rep.count('HARD')} 个硬错误，未写出文件。")
         if args.report:
-            write_atomic(Path(args.report), json.dumps({"blocked": True, "issues": rep.to_dict()},
+            write_atomic(Path(args.report), json.dumps({"blocked": True, "issues": rep.to_dict(), "review_signals": rep.signals_dict()},
                                                        ensure_ascii=False, indent=2).encode("utf-8"), args.force)
         return 2
 
@@ -543,7 +547,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 3
 
     print(f"\n已写出 {out_path}（{len(plan['pages'])} 页，{canvas()[0]:.3f}×{canvas()[1]:.3f} in = {canvas_px()[0]}×{canvas_px()[1]} px）"
-          f"  警告 {rep.count('SOFT')}，提示 {rep.count('INFO')}")
+          f"  警告 {rep.count('SOFT')}，提示 {rep.count('INFO')}，复核信号 {len(rep.signals)}（不计入警告）")
     if args.report:
         write_atomic(Path(args.report), json.dumps({
             "blocked": False,
@@ -551,6 +555,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             "pages": len(plan["pages"]),
             "sha256": hashlib.sha256(out_path.read_bytes()).hexdigest(),
             "issues": rep.to_dict(),
+            "review_signals": rep.signals_dict(),
         }, ensure_ascii=False, indent=2).encode("utf-8"), args.force)
     return 0
 

@@ -20,8 +20,8 @@
 | 字段（写在 `.slide` 或元素上） | 消费者 |
 | --- | --- |
 | `data-role`（`open｜build｜turn｜breathe｜hold｜close`）`data-focus` `data-rationale`（必填） | 导出进 plan；缺失或非法 → `W-DESIGN` + 该页记 draft → production `E-PENDING`，不再静默当 `build` |
-| `data-claim` `data-weight`（整数 1–5，5 = 全稿最重）`data-concept` | plan 页字段；design-report 的 Story Spine（`V-SPINE` `V-RHYTHM` 量缺失、扁平、无顶点）；非法 weight 记 `W-DESIGN` 并丢弃 |
-| `data-focus-el` `data-temperament` `data-negative` `data-hero-ratio` `data-reading-path` `data-exception` `data-motif` | `designComposition` → design_report（写错值记 `W-DESIGN` 并丢弃） |
+| `data-claim` `data-weight`（整数 1–5，5 = 全稿最重）`data-concept` | plan 页字段；视觉证据报告的 Story Spine 记录（`V-SPINE-FIELDS` `V-SPINE-SHAPE` 只陈述缺失与分布，不判断节奏好坏）；非法 weight 记 `W-DESIGN` 并丢弃 |
+| `data-focus-el` `data-temperament` `data-negative` `data-hero-ratio` `data-reading-path` `data-exception` `data-motif` | `designComposition` → 视觉证据报告（只作为“声明”与测量并列，供复核；不再触发按气质分档的阈值判定；写错值记 `W-DESIGN` 并丢弃） |
 | `data-transition` `data-transition-why` | `deck.js` 转场；`audit` note |
 | `data-m` `data-at` `data-dur` `data-stagger` `data-start` `data-step` `data-dir` `data-drift` `data-ease`（`out｜io｜soft｜lin`）`data-origin`（grow 的变换原点） | `deck.js`；`audit` 实测。**时间字段单位是秒**（`data-at="0.9"` 才是 0.9 s；写 900 会被当成 900 秒） |
 | `data-x-type`（`title｜body｜text｜number｜caption｜footer`） | 文字语义角色：缺省 H1/H2 = `title`、其余 `text`；非法值记 `W-DESIGN` 并按缺省处理。角色决定字号下限（`craft.md` 二、`limits.json` `type`） |

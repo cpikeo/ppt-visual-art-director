@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
 description: 做/评审演示（汇报、路演、发布、融资）：先定受众、洞察、叙事与视觉概念，以 HTML 为唯一源，导出 Web、PDF（位图/矢量）、展示版与可编辑 PPTX。不做纯文案、Word，也不改既有 PPTX（可读其内容当素材重做）。
-version: 26.5.0
+version: 26.6.0
 ---
 
 # PPT 视觉艺术指导
@@ -9,7 +9,9 @@ version: 26.5.0
 背景是环境，3D 是空间与结构，材质来自光与形体的关系，运动是叙事。每个元素要有存在理由：删除 ＞ 合并 ＞ 简化 ＞ 复用 ＞ 新增。
 **HTML（`deck.html`）是唯一创作源**；`scripts/` 里的 Python 引擎是内部导出器。信息不全按最小假设推进，不补造数字，缺口写进 `aside.notes` 与交付回复，不中途提问。
 
-标注：**[机]** 脚本可算｜**[人]** 人看图签收｜**[注]** 仅提示。机器只验证可计算规则；原创性、叙事、审美只有 [人] 能过。
+标注：**[机]** 脚本可验证的工程事实｜**[测]** 脚本测得的事实与代理量（不是评价）｜**[人]** 看过真实渲染的人 / AI 判断并签收。
+
+**三层边界（不得互相替代）**：① **设计判断** = AI 理解内容后的创造与取舍，人最终签收，不能由公式、阈值、关键词或面积比例代替；② **事实测量** = `spatial.py` `review_signals.py` `design_report.py`，只陈述“事实 → 证据 → 位置 → 复核问题”，永不阻断、永不改稿、没有信号也不等于合格；③ **工程验证** = Schema、几何、引用、资源、图表口径、OOXML、PPTX 完整性、哈希与渲染核验，才有 PASS / BLOCK / UNVERIFIED。原创性、叙事、审美只有 [人] 能过。
 
 ## 一、先判任务，只读需要的
 
@@ -25,7 +27,7 @@ version: 26.5.0
 
 | 卡 | 内容 | 落点 |
 | --- | --- | --- |
-| Insight | believed（观众原以为）/ evidence（含数字或具名实体，并分清**事实｜推断｜观点**）/ gap | `brief.insight` |
+| Insight | believed（观众原以为）/ evidence（可核对的依据，并分清**事实｜推断｜观点**；有数字或具名实体更好，定性证据同样成立）/ gap | `brief.insight` |
 | Concept | 概念怎样约束图像、色彩、构图、节奏；≥2 条可观察的否决项 | `brief.concept` `brief.constrains` `brief.veto` |
 | System | 字阶、墨阶、网格、图像世界；母题 | `brief.system` `brief.motif` |
 | Story Spine | 逐页 role / claim / weight(1–5) | `data-role` `data-claim` `data-weight` |

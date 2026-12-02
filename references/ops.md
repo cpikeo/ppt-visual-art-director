@@ -4,17 +4,17 @@
 
 ## 一、状态与退出码（唯一口径）
 - **检查项**：`PASS｜BLOCK｜UNVERIFIED`。提示（原 WARN/INFO）是 PASS 上的 `note:true`，不是第四个状态，不进 BLOCK。UNVERIFIED 永远不是 PASS。
-- **发行门禁**：`BLOCKED`（任一 BLOCK、步骤失败、渲染不确定、未获允许的 UNVERIFIED，不生成可下载清单，旧产物不被替换）｜`PASS_WITH_LIMITATIONS`（无 BLOCK，UNVERIFIED 只剩允许的例外并逐条写入 `release.json` 的 limitations）｜`PASS`（无任何 UNVERIFIED、无 WARN、无未校准阈值依赖、无待签收页；须有与本次可编辑 PPTX SHA-256 相符的 `--powerpoint-evidence` 与 LibreOffice 对照）。**判定只在 `scripts/gate.mjs` 一处**，`limitations` 与 Gate 由同一份结果生成：`HUMAN_REVIEW_PENDING` 仅在 review_list 非空且未签收时出现；WARN（暂定阈值未过）与 `UNCALIBRATED_THRESHOLD`（暂定阈值通过但未校准）都使门禁降为 `PASS_WITH_LIMITATIONS`。允许的例外：`powerpoint`（永久）、`libreoffice` / `contrast`（显式 `--allow-unverified`）。
+- **发行门禁**：`BLOCKED`（任一 BLOCK、步骤失败、渲染不确定、未获允许的 UNVERIFIED，不生成可下载清单，旧产物不被替换）｜`PASS_WITH_LIMITATIONS`（无 BLOCK，UNVERIFIED 只剩允许的例外并逐条写入 `release.json` 的 limitations）｜`PASS`（无任何 UNVERIFIED、无 WARN、无未校准阈值依赖、无待签收页；须有与本次可编辑 PPTX SHA-256 相符的 `--powerpoint-evidence` 与 LibreOffice 对照）。**判定只在 `scripts/gate.mjs` 一处**，`limitations` 与 Gate 由同一份结果生成：`HUMAN_REVIEW_PENDING` 在没有覆盖全部页面与整稿序列的有效签收时出现（有无 observation 都一样）；WARN（暂定阈值未过）与 `UNCALIBRATED_THRESHOLD`（暂定阈值通过但未校准）都使门禁降为 `PASS_WITH_LIMITATIONS`。允许的例外：`powerpoint`（永久）、`libreoffice` / `contrast`（显式 `--allow-unverified`）。
 - **退出码**：0 PASS｜1 BLOCK｜2 输入/路径错误｜3 成品包不合格（`compile.py`）｜**4 环境 UNVERIFIED（Chromium 起不来等，不是稿件问题）**。
 - **写出规则**：已存在默认不覆盖（`--force` 才替换，脚本从不替用户追加）；先写暂存再原子放入；输出不得是符号链接/目录/输入文件。规范实现是 `scripts/model.py` 的 `guard_paths` / `write_atomic`；`web_export.mjs` 的 `guardOut` / `placeAtomic` 与之同口径。
 - **阈值**：`limits.json`。`definitional`（标准或定义给定：画布、对比度、图表契约）可进 BLOCK；其余全是经验值（provisional）：默认只进 note / limitations，不进 BLOCK。**唯一例外**：LibreOffice 对照设有「明显还原失败」硬线（`pptx_render.share_gt40_block` / `ssim_block`，同样 provisional），越线 BLOCK，介于暂定线与硬线之间 WARN（门禁降级）。校准状态见 `_governance.calibration`，未校准前不得宣称“稳定生产质量”。
 
 ## 二、诊断码（只列主链路会输出的码）
-前缀：`E-` 必须改（compile 硬错）｜`W-` 须判断并写理由｜`I-` 提示看哪一页｜`V-` 来自 `design_report.py`（只量事实，不评美）。
+前缀：`E-` 必须改（compile 硬错）｜`W-` 记录缺口或导出降级，须判断并写理由｜`I-` 提示看哪一页｜`S-` `L-` 复核信号（`review_signals.py` / `brief_lint.py`，事实 + 复核问题，不是警告，不计入 warn）｜`V-` 视觉证据报告（`design_report.py`，只量事实、不评美）。
 
 | 码 | 含义与处置 |
 | --- | --- |
-| `E-PENDING` `W-PENDING` | 设计判断仍是占位或“形”不足；补 deck-meta 与 `data-focus` `data-rationale` |
+| `E-PENDING` `W-PENDING` | 设计判断字段仍是占位 / 空值 / 缺项（`brief_lint.py` 只查这个，不查长度、不查关键词重合）；补 deck-meta 与 `data-focus` `data-rationale` |
 | `E-ASSET` `W-ASSET` `E-IMG` | 来源、权利、生成记录不一致，或生成图作证据；补记录或换真实素材 |
 | `E-CHART` `W-CHART` `W-NOTE` `W-SUM` `W-CHART-CONTRACT` | 口径、截轴说明、颜色映射、合计≠100、`chart.js` 报错；改措辞、拆图、补映射 |
 | `E-OVERLAP` `E-PAGE` `E-GEOM` `E-ID` `E-LAYER` `E-REF` `E-SHAPE` `E-TEXT` | 结构错误：实质重叠、压页码保留框、缺坐标、id 重复、叠放矛盾、引用不存在、空形状/空文本 |
@@ -22,9 +22,10 @@
 | `E-SCHEMA` `E-EXIST` `E-FORMAT` `E-RUNTIME` | plan 不符 schema；输出已存在；非合格 `.pptx`；未预料异常（退出 3） |
 | `W-PT` `W-FIT` `W-PUNCT` `W-SPACE` `I-SPACE` | 字号低于 `limits.json` `type.min_pt`（语义角色见 `craft.md` 二）；装载估算溢出；标点与中西文空格 |
 | `W-GRAY` `W-CONTRAST` `I-CONTRAST` `W-BUSY` `W-PPI` `W-CROP` | 系列灰度差、文字压图对比度、纹理过强、分辨率、裁切 |
-| `W-FUSION` `I-FUSION` `W-IMG-REUSE` `I-ART` | 同页图明度/冷暖/色度差；同图复用；有图未写 `brief.system.image_world` |
-| `W-FOCUS` `W-DOMINANT` `W-CLAIM` `W-EMPTY` `W-RHYTHM` `W-MONOTONY` `W-ANCHOR` `W-RULE` `W-LABEL` `W-GEOM` `W-REF` `W-SHAPE` `W-PAGE` `I-PAGE` `I-OPEN` `I-GRID` `I-GROUP` | 设计意图记录：主角不明、没写论断、页数与 `rhythm` 不符等；说不清就是未决 |
-| `V-SPACE` `V-RHYTHM` `V-SPINE` `V-HERO` `V-MOTIF` `V-ORIG` `V-GRAY` | `design_report.py`：声明与量测不符、连续页版面相同、Story Spine 缺失/扁平/无顶点/首尾职能、主角重量比、母题位置、近重复页；输出在 `design-report.json`，须 [人] 看图 |
+| `W-FUSION` `I-FUSION` `I-ART` | 同页图明度/冷暖/色度差（同图复用已转为复核信号 `S-IMAGE-REUSE`）；有图未写 `brief.system.image_world` |
+| `W-FOCUS` `W-CLAIM` `W-EMPTY` `W-RHYTHM` `W-GEOM` `W-REF` `W-SHAPE` `W-PAGE` `I-PAGE` `I-GRID` `I-GROUP` | 设计记录的缺口或自相矛盾（focus 缺失、没写论断、页数与 `rhythm` 不符等）；这是记录一致性，不评价构图 |
+| `S-SIZE-PROXY` `S-LAYOUT-REPEAT` `S-RULE-UNDER-TITLE` `S-CAPS-LABEL` `S-IMAGE-REUSE` `S-OPENING` `S-FOCUS-KIND` `L-COPY` `L-CARD` | **复核信号** `[NOTE]`：plan 几何与字段层面的可核对现象 + 复核问题（主角尺寸代理 ≠ 视觉重量；骨架重复 ≠ 缺陷；字段相似 ≠ 重复思考）。写进 `compile` 报告的 `review_signals`，不进 `issues` |
+| `V-EMPTY-RECT` `V-DECLARED-SPACE` `V-LAYOUT-REPEAT` `V-GRAY-PROXY` `V-VISUAL-SIM` `V-POSITION-OFFSET` `V-SPINE-FIELDS` `V-SPINE-SHAPE` | `design_report.py`（**视觉证据报告**）的 observation：最大空白矩形、声明与测量并列、像素分区签名连续相近、灰度偏离代理、像素分布相似、重复元素位置差、Story Spine 记录。每条含 事实 / 证据 / 位置 / 复核问题；旧码 V-SPACE→V-EMPTY-RECT / V-DECLARED-SPACE，V-RHYTHM→V-LAYOUT-REPEAT / V-SPINE-SHAPE，V-ORIG→V-VISUAL-SIM，V-MOTIF→V-POSITION-OFFSET，V-HERO→S-SIZE-PROXY，V-GRAY→V-GRAY-PROXY。须 [人] 看图回答 |
 | `W-DESIGN` `W-RASTER` `W-SHADOW` `W-DECOR` `W-FONT-VARIANT` `W-FONT-GENERIC` `W-WEIGHT` `W-RTL` `W-TEXT-CLAMP` `W-TEXT-INDENT` `W-TEXT-STROKE` `W-TEXT-TRANSFORM` `I-SKIP` | 导出降级与披露（`web.md` 四）：逐项列在 manifest 与 `release.json` |
 
 ## 三、可导出材质配方（光影不再静默丢失）
@@ -46,4 +47,4 @@
 ## 六、能力边界
 见 `web.md` 五（唯一出处）。
 
-`design-report.json` 的 `review_list` 是“须人看的页”；`--design-signoff` 绑定该报告的 SHA-256，换稿即失效。
+`design-report.json` 是**视觉证据报告**（`status` 恒为 `UNVERIFIED`）：`observations` 是事实 + 复核问题，`attention_list` 是机器额外点名的页（不是复核范围），`review_scope.pages` 是必须全部审查的页集合。`--design-signoff` 须覆盖全部页与整稿序列，并绑定报告（含逐页渲染 SHA-256）与可编辑 PPTX 的 SHA-256，换稿、换渲染、换导出即失效。

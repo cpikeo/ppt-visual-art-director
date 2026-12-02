@@ -1,49 +1,79 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""空间构成的渲染量测：把“空白是否有功能、整稿是否机械重复”变成可核对的数字。
+"""渲染图与几何的纯测量（MEASURE，不评价）。
 
-输入是真实渲染出的页面 PNG（verify.py 已有），不依赖任何新库。
-只量事实（占用率、最大连续空白矩形、几何位置、相邻页签名），不评价好看与否；
-是否接受由 composition.temperament / composition.negative_space 的声明决定。
+输入：真实渲染出的页面 PNG（以及 plan 里的元素包围盒）。输出：数字与坐标。
+本模块不读 limits.json、不读 composition 声明、不输出任何“应该 / 不足 / 过多 / 好 / 坏”。
+措辞与阈值属于调用方（design_report.py）：同一个数字在不同页面里可能意味着相反的事。
+
+量到的是“栅格化图像里哪些格子偏离页底色”，不是“内容”：
+  - 它不知道一块空白是留白、是图片的天空、还是渐变底色里恰好接近页底色的部分；
+  - 页底色取全页众数色：满版图、渐变背景、深浅分区的页，页底色会不具代表性，数字要对照渲染图读；
+  - 占用格 = 格内偏离页底色的像素覆盖 ≥ CELL_MIN/255 的格子，细线和页码会被忽略。
+这两个常量是工程取值，没有对真实稿件校准；改变它们会改变所有数字。
 """
 from __future__ import annotations
 
+import hashlib
+import math
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Sequence, Tuple
 
-GRID_W, GRID_H = 96, 54          # 量测网格（16:9 约 0.14 in/格）
-INK_DELTA = 40                   # 与页底色的通道差超过它算“有内容”
-CELL_MIN = 20                    # 格内内容覆盖 ≥ 约 8% 才算占用：发丝线、页码、脚注线不切碎空白
+GRID_W, GRID_H = 96, 54          # 占用网格（16:9 约 0.14 in/格；其他比例按页面等分）
+INK_DELTA = 40                   # 与页底色的通道差超过它，该像素记为“偏离底色”
+CELL_MIN = 20                    # 格内偏离底色的像素覆盖 ≥ 20/255（≈ 8%）才记为占用格
+GRAY_SIZE = (640, 360)           # 灰度代理的采样尺寸（只用于比例映射，不保持宽高比也成立）
+
+Box = Tuple[float, float, float, float]
 
 
-def occupancy(png: Path) -> List[List[bool]]:
-    """真实渲染图 → GRID_H×GRID_W 的占用矩阵（True = 该格有内容）。"""
+@dataclass
+class PageMeasure:
+    """一页 PNG 只解码一次，所有像素量测共用它。occ / gray 不写入 JSON。"""
+    png_sha256: str
+    occ: List[List[bool]]
+    gray: Any                    # PIL.Image, mode L
+    gray_bg: int
+    content_pixel_share: float   # 占用格 / 全部格
+    unoccupied_cell_share: float # 未占用格 / 全部格（整页“空”的总量，含被切碎的小块）
+    largest_empty_rect_share: float  # 最大全空矩形 / 全部格（只是一块，不是留白总量）
+    largest_empty_rect_in: List[float]   # [x, y, w, h]，英寸，页面坐标
+    zone_signature: str          # 4×3 分区占用 0/1 串（行主序）
+
+    def public(self) -> Dict[str, Any]:
+        return {"content_pixel_share": self.content_pixel_share, "unoccupied_cell_share": self.unoccupied_cell_share,
+                "largest_empty_rect_share": self.largest_empty_rect_share,
+                "largest_empty_rect_in": self.largest_empty_rect_in, "zone_signature": self.zone_signature}
+
+
+def measure(png: Path, page_w_in: float, page_h_in: float) -> PageMeasure:
     from PIL import Image, ImageChops
 
+    raw = Path(png).read_bytes()
     with Image.open(png) as img:
         rgb = img.convert("RGB")
         small = rgb.resize((GRID_W * 4, GRID_H * 4), Image.BOX)
-        bg = max(small.getcolors(maxcolors=GRID_W * GRID_H * 16), key=lambda c: c[0])[1]   # 众数色=页底色
+        bg = max(small.getcolors(maxcolors=GRID_W * GRID_H * 16), key=lambda c: c[0])[1]
         diff = ImageChops.difference(rgb, Image.new("RGB", rgb.size, bg)).convert("L")
-        mask = diff.point(lambda v: 255 if v > INK_DELTA else 0)
-        cells = mask.resize((GRID_W, GRID_H), Image.BOX).tobytes()
-    return [[cells[r * GRID_W + c] > CELL_MIN for c in range(GRID_W)] for r in range(GRID_H)]
-
-
-def page_metrics(png: Path, page_w_in: float, page_h_in: float) -> Dict[str, Any]:
-    occ = occupancy(png)
+        cells = diff.point(lambda v: 255 if v > INK_DELTA else 0).resize((GRID_W, GRID_H), Image.BOX).tobytes()
+        gray = rgb.convert("L").resize(GRAY_SIZE)
+    occ = [[cells[r * GRID_W + c] > CELL_MIN for c in range(GRID_W)] for r in range(GRID_H)]
     total = GRID_W * GRID_H
-    ink = sum(sum(row) for row in occ) / total
-    area, (c0, r0, cw, rh) = _largest_empty(occ)
+    n_occ = sum(sum(row) for row in occ)
+    area, (c0, r0, cw, rh) = largest_empty_rect(occ)
     sx, sy = page_w_in / GRID_W, page_h_in / GRID_H
-    return {"ink_share": round(ink, 3),
-            "layout": _layout(occ),
-            "empty_share": round(area / total, 3),
-            "empty_box": [round(c0 * sx, 2), round(r0 * sy, 2), round(cw * sx, 2), round(rh * sy, 2)]}
+    gray_bg = max(gray.getcolors(maxcolors=256), key=lambda c: c[0])[1]
+    return PageMeasure(
+        png_sha256=hashlib.sha256(raw).hexdigest(), occ=occ, gray=gray, gray_bg=gray_bg,
+        content_pixel_share=round(n_occ / total, 3), unoccupied_cell_share=round(1 - n_occ / total, 3),
+        largest_empty_rect_share=round(area / total, 3),
+        largest_empty_rect_in=[round(c0 * sx, 2), round(r0 * sy, 2), round(cw * sx, 2), round(rh * sy, 2)],
+        zone_signature=zone_signature(occ))
 
 
-def _layout(occ: List[List[bool]], cols: int = 4, rows: int = 3, floor: float = 0.06) -> str:
-    """版面签名：4×3 分区里哪些区有内容（占用 ≥ 6%），行主序的 0/1 串，用于跨页比较构图。"""
+def zone_signature(occ: List[List[bool]], cols: int = 4, rows: int = 3, floor: float = 0.06) -> str:
+    """4×3 分区里哪些分区占用格 ≥ 6%，行主序 0/1 串。粗粒度：同签名不等于同构图。"""
     cw, rh = len(occ[0]) // cols, len(occ) // rows
     out = []
     for r in range(rows):
@@ -53,13 +83,9 @@ def _layout(occ: List[List[bool]], cols: int = 4, rows: int = 3, floor: float = 
     return "".join(out)
 
 
-def _largest_empty(occ: List[List[bool]]) -> Tuple[int, Tuple[int, int, int, int]]:
-    """最大全空矩形（直方图单调栈，O(行×列)）。返回 (格数, (列, 行, 宽, 高))；全占用返回 (0, (0, 0, 0, 0))。
-
-    栈里只存有效列下标 0..cols-1。每行末尾用一根虚拟的“高度 0”哨兵列把栈清空——哨兵只参与比较与出栈，
-    绝不入栈；栈本身逐行新建，因此任何行都不会读到越界下标。尺寸取自输入矩阵，不依赖全局网格常量。
-    同面积并列时取先出现者（自上而下、自左而右），结果确定。
-    """
+def largest_empty_rect(occ: List[List[bool]]) -> Tuple[int, Tuple[int, int, int, int]]:
+    """最大全空矩形（直方图单调栈，O(行×列)）。返回 (格数, (列, 行, 宽, 高))；全占用返回 (0, (0,0,0,0))。
+    每行末尾用一根高度 0 的哨兵列清空栈，哨兵只参与比较与出栈，不入栈。并列时取先出现者，结果确定。"""
     cols = len(occ[0]) if occ else 0
     heights = [0] * cols
     best, box = 0, (0, 0, 0, 0)
@@ -68,7 +94,7 @@ def _largest_empty(occ: List[List[bool]]) -> Tuple[int, Tuple[int, int, int, int
             heights[c] = 0 if row[c] else heights[c] + 1
         stack: List[int] = []
         for c in range(cols + 1):
-            cur = heights[c] if c < cols else 0          # c == cols 是哨兵：高度 0，清空栈
+            cur = heights[c] if c < cols else 0
             while stack and heights[stack[-1]] >= cur:
                 h = heights[stack.pop()]
                 left = stack[-1] + 1 if stack else 0
@@ -79,61 +105,53 @@ def _largest_empty(occ: List[List[bool]]) -> Tuple[int, Tuple[int, int, int, int
     return best, box
 
 
-def _gap(a: List[float], b: Tuple[float, float, float, float]) -> float:
+def pixel_distance(a: PageMeasure, b: PageMeasure, block: int = 3) -> float:
+    """两页占用网格的差异比例（96×54 按 3×3 合并成 32×18，块内任一格占用即记 1）。
+    只说明“偏离底色的像素分布”有多接近，不说明两页的创意、内容或构图意图是否相同。"""
+    def reduce(occ):
+        return [any(occ[y][x] for y in range(r, min(r + block, len(occ))) for x in range(c, min(c + block, len(occ[0]))))
+                for r in range(0, len(occ), block) for c in range(0, len(occ[0]), block)]
+    ra, rb = reduce(a.occ), reduce(b.occ)
+    return sum(x != y for x, y in zip(ra, rb)) / float(len(ra))
+
+
+def zone_diff(a: PageMeasure, b: PageMeasure) -> int:
+    return sum(x != y for x, y in zip(a.zone_signature, b.zone_signature))
+
+
+def gray_deviation_proxy(m: PageMeasure, box: Box, page_in: Tuple[float, float]) -> float:
+    """元素包围盒内 |灰度 − 页底灰度| 的均值 × 包围盒占页面面积比。
+    量的是“该矩形里平均偏离页底多少灰度”，一块大而淡的图与一个小而黑的字可以得到相同的值；
+    它不是视觉显著性（位置、形状、边缘、色相、运动都没有计入）。"""
+    W, H = m.gray.size
+    x, y, w, h = box
+    x0, y0 = max(int(x / page_in[0] * W), 0), max(int(y / page_in[1] * H), 0)
+    x1, y1 = min(int((x + w) / page_in[0] * W), W), min(int((y + h) / page_in[1] * H), H)
+    if x1 <= x0 or y1 <= y0:
+        return 0.0
+    crop = m.gray.crop((x0, y0, x1, y1)).tobytes()
+    dev = sum(abs(v - m.gray_bg) for v in crop) / len(crop) / 255.0
+    return dev * ((x1 - x0) * (y1 - y0)) / (W * H)
+
+
+def rect_gap_in(a: Sequence[float], b: Box) -> float:
+    """两个 [x, y, w, h] 矩形边缘间的最短距离（相交为 0）。"""
     dx = max(b[0] - (a[0] + a[2]), a[0] - (b[0] + b[2]), 0.0)
     dy = max(b[1] - (a[1] + a[3]), a[1] - (b[1] + b[3]), 0.0)
-    return (dx * dx + dy * dy) ** 0.5
+    return math.hypot(dx, dy)
 
 
-def zone(box: List[float], w: float, h: float) -> str:
-    cx, cy = box[0] + box[2] / 2, box[1] + box[3] / 2
-    return f"{min(int(cx / w * 3), 2)}{min(int(cy / h * 3), 2)}"
-
-
-def check_page(pid: str, page: Dict[str, Any], m: Dict[str, Any], focus_box: Optional[Tuple[float, float, float, float]],
-               limits: Dict[str, Any], add) -> None:
-    """add(level, code, where, message)。声明了什么就核对什么；没声明的大块空白给 SOFT。"""
-    comp = page.get("composition") or {}
-    temper = comp.get("temperament")
-    neg = comp.get("negative_space") or {}
-    env = limits.get("temperament", {}).get(temper or "", {})
-    ink, empty = m["ink_share"], m["empty_share"]
-    if temper:
-        if "min_empty" in env and empty < env["min_empty"]:
-            add("SOFT", "V-SPACE", pid, f"声明空间气质「{temper}」，实际最大连续空白仅占页面 {empty:.0%}（要求 ≥ {env['min_empty']:.0%}）："
-                "主体周围的空是否真的被让出来了？放大主体、删内容或改声明")
-        if "max_empty" in env and empty > env["max_empty"]:
-            add("SOFT", "V-SPACE", pid, f"声明空间气质「{temper}」，实际最大连续空白占 {empty:.0%}（要求 ≤ {env['max_empty']:.0%}）：疏密与声明不符")
-        if "min_ink" in env and ink < env["min_ink"]:
-            add("SOFT", "V-SPACE", pid, f"声明空间气质「{temper}」，实际内容占用 {ink:.0%}（要求 ≥ {env['min_ink']:.0%}）：尺度或出血不足以包围")
-    elif (not neg and page.get("role") not in ("open", "breathe", "hold", "close") and ink < limits.get("sparse_ink_share", 0.12)
-          and not any(e.get("type") in ("chart", "legend") for e in page.get("elements") or [])):   # 细线图表的墨量天然低，不按占用率判
-        add("SOFT", "V-SPACE", pid, f"整页内容占用仅 {ink:.0%}（< {limits.get('sparse_ink_share', 0.12):.0%}）且没有声明空白的功能："
-            "主体是否被无理由缩小？放大主体与关键数字，或写 composition.temperament / negative_space 说明这是有意的疏")
-    elif not neg and empty > limits.get("dead_zone_share", 0.4) and page.get("role") not in ("open", "breathe", "hold", "close"):
-        add("SOFT", "V-SPACE", pid, f"最大连续空白占页面 {empty:.0%}（位置 {m['empty_box']}），页面没有声明它的功能："
-            "它在突出主体、分组或停顿吗？是，写 composition.negative_space；否，放大主体或重排")
-    if neg.get("role") == "focus" and focus_box:
-        gap = _gap(m["empty_box"], focus_box)
-        if gap > limits.get("focus_gap_in", 1.0):
-            add("SOFT", "V-SPACE", pid, f"negative_space.role=focus，但最大空白离主角 {gap:.1f} in（> {limits.get('focus_gap_in', 1.0)}）：空白没有围着主角")
-
-
-def rhythm(pages: List[Tuple[str, Dict[str, Any]]], w: float, h: float, limits: Dict[str, Any], add) -> None:
-    """连续 N 页版面签名相同或只差一个分区、且占用率同档 = 机械重复。"""
-    run = limits.get("rhythm_run", 3)
-
-    def same(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
-        diff = sum(x != y for x, y in zip(a["layout"], b["layout"]))
-        return diff <= 1 and abs(a["ink_share"] - b["ink_share"]) <= 0.08
-
-    i = 0
-    while i < len(pages):
-        j = i
-        while j + 1 < len(pages) and same(pages[i][1], pages[j + 1][1]):
-            j += 1
-        if j - i + 1 >= run:
-            ids = [p for p, _m in pages[i:j + 1]]
-            add("SOFT", "V-RHYTHM", "deck", f"{'、'.join(ids)} 连续 {len(ids)} 页版面分区占用几乎相同（签名 {pages[i][1]['layout']}）："
-                "改变其中至少一页的主体尺度、占用或空白位置；确需同一讲法，在 rhythm 里写明理由")
-        i = j + 1
+def repeated_element_offsets(entries: Sequence[Tuple[str, str, Box]]) -> List[Dict[str, Any]]:
+    """跨页重复元素的几何位置差。entries = [(页 id, 元素类型, 包围盒)]；同类型且尺寸（四舍五入到 0.1 in）相同视为同一组。
+    只量最大位置差，不判断“该不该对齐”。"""
+    groups: Dict[Any, List[Tuple[str, Box]]] = {}
+    for pid, kind, box in entries:
+        groups.setdefault((kind, round(box[2], 1), round(box[3], 1)), []).append((pid, box))
+    out = []
+    for (kind, w, h), mem in groups.items():
+        pages = sorted({m[0] for m in mem})
+        if len(pages) < 2:
+            continue
+        off = max(math.hypot(a[1][0] - b[1][0], a[1][1] - b[1][1]) for a in mem for b in mem)
+        out.append({"type": kind, "size_in": [w, h], "pages": pages, "max_offset_in": round(off, 3)})
+    return out

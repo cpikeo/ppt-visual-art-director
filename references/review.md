@@ -7,13 +7,13 @@
 2. **灰度图**（`reports/grayscale-sheet.png`）：层级、类别、状态仍可辨吗？
 3. **逐页真实渲染**：第一眼是什么？删掉每个图形元素后重心与读序成立吗？图、背景、字是一个场吗？
 4. **盲评换主题测试**：把本稿的概念、系统与母题套到另一个主题，还成立吗？成立说明概念是外观不是想法，退回 Insight 卡。
-5. 最后才看 `design-report.json` 与 `audit`/`release` 的 note：它们只证明“声明被兑现”和“可计算项”。
+5. 最后才看 `design-report.json`（**视觉证据报告**，不是设计评分）与 `audit`/`release` 的 note：每条 observation 都是 事实 → 证据 → 位置 → 复核问题，只说明“量到了什么”，回答问题的是你。没有 observation 只说明没有对应的测量信号，不说明设计合格。
 
 ## 二、问题处置顺序
 删除 → 合并 → 简化 → 调整 → 新增。上层问题（概念、叙事）不用下层装饰修补；两轮无实质改善交给人决策。
 
 ## 三、签收记录 [人]
-`--design-signoff FILE`（JSON）：`reviewer`、`date`、`decision: "accept"`、`pages_reviewed`（须覆盖 `review_list` 的页）、`design_report_sha256`。没有签收，门禁最高 `PASS_WITH_LIMITATIONS`，且 `HUMAN_REVIEW_PENDING` 写进 limitations。看图记录另存 `signoff/`：页码、灰度图、缩略总览截图与一句话结论。
+`--design-signoff FILE`（JSON）：`reviewer`、`date`、`decision: "accept"`、`pages_reviewed`（**须覆盖 `design-report.json` 的 `review_scope.pages` 全部页**，`attention_list` 只是机器额外点名的页，不能让其余页免审）、`sequence_reviewed: true`（整稿序列：品牌一致性、推进、转折、高潮、停顿、首尾回扣；盲评换主题测试）、`design_report_sha256`（报告内含逐页渲染 PNG 的 SHA-256）、`editable_pptx_sha256`。内容、渲染或导出任一变化，签收失效。没有有效签收，门禁最高 `PASS_WITH_LIMITATIONS`，且 `HUMAN_REVIEW_PENDING` 写进 limitations。看图记录另存 `signoff/`：页码、灰度图、缩略总览截图与一句话结论。
 
 ## 四、不能说
 - 不说“已在 PowerPoint 验证”“Safari/Firefox 正常”“像素一致”（除非同一渲染环境且基准比对 0 差异）。

@@ -16,7 +16,8 @@ LAYER_STRATEGIES = ("layered", "interlock", "diagonal", "bleed")   # 声明了�
 
 
 def validate(plan: Dict[str, Any], asset_root: Path, production: bool = False, views: Optional[List[Dict[str, Any]]] = None) -> Report:
-    """views：model.page_views(plan)；传入则与 design_signals/compile 共用一次遍历与几何解析。"""
+    """确定性工程契约校验（可 HARD）。views：model.page_views(plan)；传入则与 review_signals/compile 共用一次遍历。
+    设计观察（主角尺寸代理、跨页骨架重复、装饰线…）不在这里，见 review_signals.py。"""
     rep = Report()
     views = page_views(plan) if views is None else views
     w, h = canvas()
@@ -30,6 +31,10 @@ def validate(plan: Dict[str, Any], asset_root: Path, production: bool = False, v
     rhythm = plan.get("rhythm")
     if rhythm and len(rhythm) != len(pages):
         rep.soft("W-RHYTHM", "整稿", f"rhythm 有 {len(rhythm)} 条，页数 {len(pages)}；按页一一对应")
+    if len(pages) >= 2:   # 记录缺口（字段为空），不是设计评价
+        vague = [p.get("id") for p in pages if p.get("role") not in ("open", "breathe") and not str(p.get("claim") or "").strip()]
+        if vague:
+            rep.soft("W-CLAIM", "整稿", f"{vague} 没有写 claim：页题是话题还是论断？说不清就是未决")
     brief = plan.get("brief") or {}
     uses_images = any(el.get("type") == "image" for v in views for el in v["elems"])
     image_world = (brief.get("system") or {}).get("image_world")
@@ -66,8 +71,6 @@ def validate(plan: Dict[str, Any], asset_root: Path, production: bool = False, v
         _check_design_intent(rep, pid, page, ids, production)
 
         boxes = view["boxes"]
-        if focus and focus in ids:
-            _check_dominance(rep, pid, page, focus, boxes, view["items"])
 
         for item in view["items"]:
             el = item["el"]
@@ -607,48 +610,30 @@ def check_chart(loc: str, el: Dict[str, Any], plan: Dict[str, Any], page: Dict[s
 
 INVISIBLE_RATIO = LIMITS["chart"]["contract"]["invisible_ratio"]   # 系列色对承载面低于此值：肉眼几乎看不见，直接阻断（limits.json 是唯一出处；web/chart.js 同值）
 
-CAPS_LABEL = re.compile(r"^[A-Z][A-Z0-9 &/·.\-–—]{2,23}$")
-
-def _visual_weight(el: Dict[str, Any], box: Tuple[float, float, float, float]) -> float:
-    """视觉重量的粗估（平方英寸）：文字取字面“墨量”（字号² × 字数），其余取占面积。
-    只用于比较同页元素的尺度反差，不是美学评分。"""
-    kind = el.get("type")
-    _x, _y, w, h = box
-    if kind in ("title", "body", "text", "number", "caption", "footer"):
-        pt = float(el.get("font_size") or 0) or 20.0
-        chars = len(str(el.get("content") or "").replace("\n", "")) or 1
-        return min(pt * pt * chars * 0.9 / 5184.0, w * h)
-    if kind in ("image", "chart"):
-        return w * h
-    if kind == "shape":
-        return w * h * (1.0 if el.get("color") else 0.0)
-    return 0.0
-
-
 _UNDECLARED = "未声明"
 
 
 def _check_deck_pending(rep: Report, plan: Dict[str, Any], production: bool) -> None:
-    """整稿级占位与“形”：占位词、字段互抄、过短、insight 结构、概念可追溯、论断含谓语（scripts/judgment.py）。
-    草稿只提示 W-PENDING；--production 阻断 E-PENDING。只检查形，不评质。"""
-    import judgment
-    gate = LIMITS["design_gate"]
+    """整稿字段的记录缺口（占位词、空值、缺结构）→ W-PENDING；production 下“未声明”占位 → E-PENDING。
+    字段互相复制、概念卡空项只是文本 Lint（brief_lint.py），进 review_signals，不进 SOFT / HARD。"""
+    import brief_lint
+    cfg = LIMITS["brief_lint"]
     miss = [k for k in ("audience", "goal", "core_claim") if _UNDECLARED in str(plan.get(k) or "")]
     brief = plan.get("brief") or {}
     miss += [f"brief.{k}" for k in ("insight", "concept") if _UNDECLARED in str(brief.get(k) or "")]
     if any(_UNDECLARED in str(v) for v in (brief.get("veto") or [])):
         miss.append("brief.veto")
-    problems = [] if miss else judgment.check_deck(plan, gate)
     if miss:
-        problems = [f"整稿字段仍是占位「{_UNDECLARED}」：{'、'.join(miss)}。在 deck-meta 里写出受众 / 目标 / 核心主张与视觉概念（含否决项）"]
-    hard = production and bool(miss)   # 只有“字段仍是占位「未声明」”能阻断；“形”问题（过短/复制/追溯）永远只是 NOTE
-    emit = rep.hard if hard else rep.soft
-    code = "E-PENDING" if hard else "W-PENDING"
-    tail = "（--production 会阻断）" if (miss and not production) else ""
-    for msg in problems:
-        emit(code, "整稿", msg + tail)
-    for pid, msg in judgment.check_pages(plan.get("pages") or [], gate):
-        rep.soft("W-PENDING", pid, msg)
+        msg = f"整稿字段仍是占位「{_UNDECLARED}」：{'、'.join(miss)}。在 deck-meta 里写出受众 / 目标 / 核心主张与视觉概念（含否决项）"
+        if production:
+            rep.hard("E-PENDING", "整稿", msg)
+        else:
+            rep.soft("W-PENDING", "整稿", msg + "（--production 会阻断）")
+    for lint in ([] if miss else brief_lint.check_deck(plan, cfg)) + brief_lint.check_pages(plan.get("pages") or [], cfg):
+        if lint.kind in ("placeholder", "structure"):
+            rep.soft("W-PENDING", lint.where, f"{lint.observation}：{lint.question}")
+        else:
+            rep.signal("L-COPY" if lint.kind == "copy" else "L-CARD", lint.where, lint.observation, lint.question)
 
 
 def _check_design_intent(rep: Report, pid: str, page: Dict[str, Any], ids: set, production: bool) -> None:
@@ -670,10 +655,6 @@ def _check_design_intent(rep: Report, pid: str, page: Dict[str, Any], ids: set, 
         rep.hard("E-REF", pid, f"composition.focus_mode=none 与 focus_element「{focus}」自相矛盾：二者留一个")
     if mode == "single" and not focus:
         rep.soft("W-FOCUS", pid, "focus_mode=single 但没有 focus_element：写出主角元素 id，或改成 dual / multi / none")
-    if focus and focus in ids:
-        kind = next((e.get("type") for e in all_elements(page) if e.get("id") == focus), None)
-        if kind in ("shape", "divider", "path", "legend"):
-            rep.soft("W-FOCUS", f"{pid}/{focus}", f"focus_element 指向装饰性元素（{kind}）：主角通常是文字、数字、图像或图表；确认这是有意的")
     if (comp.get("negative_space") or {}).get("role") == "focus" and not focus:
         rep.soft("W-FOCUS", pid, "negative_space.role=focus 要围着主角留白，但没有 focus_element：写出主角元素 id")
     if comp.get("hero_ratio") and not focus:
@@ -686,122 +667,6 @@ def M_pending(page: Dict[str, Any]) -> List[str]:
     from model import pending_fields
     return pending_fields(page)
 
-
-def hero_measure(page: Dict[str, Any], focus: str, boxes: Dict[str, Any], items: List[Dict[str, Any]]) -> Optional[Tuple[float, str, float]]:
-    """(主角重量, 最重配角 id, 配角重量)；无从比较返回 None。check 与 design_report 共用，口径只此一处。"""
-    weights: Dict[str, float] = {}
-    for it in items:
-        el = it["el"]
-        eid = el.get("id")
-        if el.get("overlap_allowed") and el.get("type") in ("image", "shape"):
-            continue   # 承载层（底图、色场）不与主角争主次
-        if eid in boxes and eid != "bar":
-            weights[eid] = _visual_weight(el, boxes[eid])
-    if focus not in weights or len(weights) < 2:
-        return None
-    others = {k: v for k, v in weights.items() if k != focus and v > 0}
-    if not others:
-        return None
-    top_id, top_w = max(others.items(), key=lambda kv: kv[1])
-    return weights[focus], top_id, top_w
-
-
-def _check_dominance(rep: Report, pid: str, page: Dict[str, Any], focus: str, boxes: Dict[str, Any], items: List[Dict[str, Any]]) -> None:
-    """focus_element 说它是主角，那尺度上它要真的压得住：与同页最重的非承载元素比较。"""
-    m = hero_measure(page, focus, boxes, items)
-    if m is None:
-        return
-    mine, top_id, top_w = m
-    ratio = max(1.15, float((page.get("composition") or {}).get("hero_ratio") or 0))   # 页面声明的主角:配角最低比
-    if mine < top_w * ratio:
-        rep.soft("W-DOMINANT", f"{pid}/{focus}",
-                 f"声明的主角「{focus}」视觉重量（≈{mine:.2f} in²）未达「{top_id}」（≈{top_w:.2f} in²）的 {ratio:g} 倍：\n"
-                 f"放大主角、缩小或灰化配角，或改 focus_element；若本页确为并列，删掉 focus_element")
-
-
-def design_signals(plan: Dict[str, Any], views: Optional[List[Dict[str, Any]]] = None) -> Report:
-    """整稿层面的模式信号：指出"这一处该由你看一眼"，不是评分，也不下审美结论。
-
-    只报能说出位置与可核对事实的东西：连续同构、标题下装饰线、无功能英文标签、
-    素材复用、待主张页、满幅图开场。判为可接受就在交付说明里写理由。
-    """
-    rep = Report()
-    pages = plan.get("pages") or []
-    if len(pages) < 2:
-        return rep
-    w, h = canvas()
-    canvas_area = max(w * h, 1e-6)
-
-    vague = [p.get("id") for p in pages if p.get("role") not in ("open", "breathe")
-             and not str(p.get("claim") or "").strip()]
-    if vague:
-        rep.soft("W-CLAIM", "整稿", f"{vague} 没有写 claim：页题是话题还是论断？说不清就是未决")
-
-    views = page_views(plan) if views is None else views
-    prints: List[Tuple] = []
-    rule_pages: List[str] = []
-    label_pages: List[str] = []
-    image_use: Dict[str, List[str]] = {}
-    for page, view in zip(pages, views):
-        boxes, items = view["boxes"], view["items"]
-        sig = []
-        for item in items:
-            el, box = item["el"], boxes.get(str(item["el"].get("id")))
-            if box is None:
-                continue
-            sig.append((el.get("type"), round(box[0] / 0.5), round(box[1] / 0.5),
-                        round(box[2] / 0.5), round(box[3] / 0.5)))
-        prints.append(tuple(sorted(sig)))
-
-        titles = [(el, boxes.get(str(el.get("id")))) for el in view["elems"]
-                  if el.get("type") == "title" and boxes.get(str(el.get("id")))]
-        for el in view["elems"]:
-            box = boxes.get(str(el.get("id")))
-            if box is None:
-                continue
-            thin = el.get("type") == "divider" or (el.get("type") == "shape" and box[3] <= 0.08)
-            if thin:
-                for _t, tb in titles:
-                    if tb is None:
-                        continue
-                    if (tb[1] + tb[3] - 0.15 <= box[1] <= tb[1] + tb[3] + 0.5
-                            and abs(box[0] - tb[0]) <= 0.8 and box[2] <= 3.2):
-                        rule_pages.append(str(page.get("id")))
-                        break
-            if el.get("type") in TEXT_TYPES:
-                text = str(el.get("content") or "").strip()
-                if CAPS_LABEL.match(text):
-                    label_pages.append(str(page.get("id")))
-            if el.get("type") == "image":
-                image_use.setdefault(str(el.get("image_id")), []).append(str(page.get("id")))
-
-    span = 1
-    for i in range(1, len(prints)):
-        span = span + 1 if prints[i] == prints[i - 1] else 1
-        if span == 3:
-            rep.soft("W-MONOTONY", f"{pages[i - 2].get('id')}–{pages[i].get('id')}",
-                     "连续三页的元素类型与位置几乎相同：这是同轴比较，还是同一骨架套了三遍？")
-
-    if len(set(rule_pages)) >= max(3, int(len(pages) * 0.6)):
-        rep.soft("W-RULE", "整稿", f"{len(set(rule_pages))} 页在标题下同位置放了细线：它在承担分隔，还是逐页复制的装饰？")
-
-    if len(set(label_pages)) >= 3:
-        rep.soft("W-LABEL", "整稿", f"{len(set(label_pages))} 页出现全大写英文短标签（如 OVERVIEW）：是导航需要，还是模板气质？")
-
-    reused = {k: v for k, v in image_use.items() if len(v) >= 3}
-    if reused:
-        detail = "；".join(f"{k} 用于 {len(v)} 页" for k, v in reused.items())
-        rep.soft("W-IMG-REUSE", "整稿", f"{detail}：同一素材重复出现，读者会以为是在填充版面")
-
-    first = pages[0]
-    first_full = [el for el in views[0]["elems"] if el.get("type") == "image"]
-    for el in first_full:
-        box = views[0]["boxes"].get(str(el.get("id")))
-        centered = [t for t in views[0]["elems"] if t.get("type") == "title" and t.get("align") == "center"]
-        if box and box[2] * box[3] >= 0.7 * canvas_area and centered:
-            rep.info("I-OPEN", str(first.get("id")), "开场是满幅图＋居中标题：这是默认做法，先确认它不是习惯")
-            break
-    return rep
 
 def check_asset(loc: str, image_id: str, asset: Dict[str, Any], asset_root: Path, rep: Report) -> None:
     """素材来源与证据边界。唯一事实来源是 generation 记录：有它就是生成图，没有就是真实素材。

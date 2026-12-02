@@ -93,28 +93,6 @@
    "texture_blur": 3
   }
  },
- "space": {
-  "dead_zone_share": 0.4,
-  "sparse_ink_share": 0.12,
-  "focus_gap_in": 1.0,
-  "rhythm_run": 3,
-  "temperament": {
-   "open": {
-    "min_empty": 0.3
-   },
-   "museum": {
-    "min_empty": 0.3
-   },
-   "dramatic": {},
-   "immersive": {
-    "min_ink": 0.7
-   },
-   "dense": {
-    "min_ink": 0.4,
-    "max_empty": 0.2
-   }
-  }
- },
  "package": {
   "max_unpacked_mb": 1024,
   "ratio_check_min_mb": 64,
@@ -296,21 +274,6 @@
    "#1BA4BF"
   ]
  },
- "design_gate": {
-  "min_size": {
-   "default": 6,
-   "audience": 4,
-   "goal": 6,
-   "core_claim": 8,
-   "concept": 10,
-   "veto": 6,
-   "page_field": 6
-  },
-  "dup_ratio": 0.85,
-  "veto_min": 2,
-  "trace_min_bigrams": 2,
-  "rationale_copy_pages": 3
- },
  "_governance": {
   "_note": "经验值 / provisional：无校准集，只进 NOTE（WARN 级），不进 BLOCK；definitional 为标准或定义给定",
   "definitional": [
@@ -319,25 +282,18 @@
    "chart.contract"
   ],
   "provisional": [
-   "design_gate",
+   "brief_lint",
    "web_verify.pptx_render",
    "web_verify.pdf_vector",
-   "space",
+   "evidence",
    "image.fusion",
-   "originality",
+   "visual_similarity",
    "motion"
   ],
   "calibration": {
    "status": "uncalibrated",
    "note": "provisional 阈值尚无真实基准样本校准；通过只代表未超暂定阈值。校准流程见 dev/evals/README.md；校准完成前发行包必须披露 UNCALIBRATED_THRESHOLD。"
   }
- },
- "originality": {
-  "near_duplicate": 0.04,
-  "cluster": 0.1,
-  "cluster_share_max": 0.5,
-  "motif_exact_in": 0.02,
-  "motif_drift_in": 0.5
  },
  "motion": {
   "max_concurrent": 8,
@@ -349,5 +305,28 @@
    "clipPath",
    "strokeDashoffset"
   ]
+ },
+ "brief_lint": {
+  "_note": "文本 Lint 的复制判定；不是语义阈值。dup_ratio = 归一化后相似度；rationale_copy_pages = 多少页的 rationale 完全相同才提示",
+  "dup_ratio": 0.85,
+  "rationale_copy_pages": 3
+ },
+ "evidence": {
+  "_note": "视觉证据报告的“点名阈值”：仅决定哪些现象值得写进报告并请人复核，不是质量标准，未校准，不进 BLOCK，也不豁免任何页面的人工审查。",
+  "empty_rect_report_share": 0.4,
+  "layout_repeat_run": 3,
+  "layout_repeat_zone_diff": 1,
+  "layout_repeat_content_share_diff": 0.08,
+  "layout_repeat_page_runs": 3,
+  "rule_under_title_page_share": 0.6,
+  "caps_label_pages": 3,
+  "image_reuse_pages": 3
+ },
+ "visual_similarity": {
+  "_note": "栅格化后的像素分布相似度（96×54 占用网格 3×3 合并为 32×18）。只说明像素分布相近，不说明创意是否重复。",
+  "near_pair_distance": 0.04,
+  "group_distance": 0.1,
+  "position_offset_same_in": 0.02,
+  "position_offset_drift_in": 0.5
  }
 }

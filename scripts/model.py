@@ -77,9 +77,38 @@ class Issue:
     def __str__(self) -> str:
         return f"[{self.level}] {self.code} {self.where}: {self.message}"
 
+@dataclass
+class Observation:
+    """复核信号（不是工程问题）：事实 → 证据 → 位置 → 复核问题。
+
+    与 Issue 是两种数据类型：Issue 可以是 HARD（契约不满足，阻断）；Observation 永远不阻断、不计入 warn、
+    不触发任何自动改稿，只把“可核对的现象”和“该由人 / AI 看图回答的问题”交给复核者。
+    """
+    code: str
+    where: str
+    observation: str        # 事实：可被独立核对的现象，不含“应该 / 必须 / 太 / 过”等判断
+    question: str           # 复核问题：把判断留给看过真实渲染的人
+    evidence: str = ""      # 证据：坐标、尺寸、数值、来源页
+
+    def to_dict(self) -> Dict[str, str]:
+        return {"code": self.code, "where": self.where, "observation": self.observation,
+                "evidence": self.evidence, "review_question": self.question}
+
+    def __str__(self) -> str:
+        ev = f"（{self.evidence}）" if self.evidence else ""
+        return f"[NOTE] {self.code} {self.where}: {self.observation}{ev} → 复核：{self.question}"
+
+
 class Report:
     def __init__(self) -> None:
         self.items: List[Issue] = []
+        self.signals: List[Observation] = []
+
+    def signal(self, code: str, where: str, observation: str, question: str, evidence: str = "") -> None:
+        self.signals.append(Observation(code, where, observation, question, evidence))
+
+    def signals_dict(self) -> List[Dict[str, str]]:
+        return [o.to_dict() for o in self.signals]
 
     def add(self, level: str, code: str, where: str, message: str) -> None:
         self.items.append(Issue(level, code, where, message))
@@ -95,6 +124,7 @@ class Report:
 
     def extend(self, other: "Report") -> None:
         self.items.extend(other.items)
+        self.signals.extend(other.signals)
 
     @property
     def blocked(self) -> bool:

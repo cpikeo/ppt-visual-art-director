@@ -422,7 +422,7 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
             exit: r.status,
             log: (r.stdout + r.stderr)
               .split('\n')
-              .filter((l) => /^\[(HARD|ERROR|SOFT|PENDING|INFO)|E-|已写出/.test(l))
+              .filter((l) => /^\[(HARD|ERROR|SOFT|PENDING|INFO|NOTE)|E-|已写出/.test(l))
               .slice(0, 40),
           };
         }

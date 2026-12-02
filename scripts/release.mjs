@@ -4,7 +4,7 @@
    无 API、无队列、无第二套导出器：只顺序调用 web_export.mjs 与 web_verify.py。
    覆盖保护：out 已存在默认拒绝；--force 时先在同级暂存目录完整构建，成功后才替换，失败不动旧产物并清理暂存。
 
-   默认 production；--draft 退回草稿口径。--design-signoff FILE 为人工签收（sha 绑定 design-report.json）。设计步骤产物：reports/design-report.json、contact-sheet.png、grayscale-sheet.png。
+   默认 production；--draft 退回草稿口径。--design-signoff FILE 为人工签收（sha 绑定 design-report.json）。设计步骤产物（视觉证据报告，非设计评分）：reports/design-report.json、contact-sheet.png、grayscale-sheet.png。
 
    发行门禁（gate，唯一口径）：
      BLOCKED               任一核验 BLOCK、任一步骤失败、渲染不确定（两次独立渲染的 PNG 不同）、或存在未获允许的 UNVERIFIED。不生成可下载清单。
@@ -23,7 +23,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './launch.mjs';
 import { runCommand, CliError } from './web_export.mjs';
-import { decideGate, checkKind as kind } from './gate.mjs';
+import { decideGate, validateSignoff, checkKind as kind } from './gate.mjs';
 import { resolvePage, LIMITS } from './page.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url)),
   ROOT = path.join(HERE, '..');
@@ -225,7 +225,7 @@ try {
     if (/\.(plan(\.manifest)?|pdf-report|image-pptx-report)\.json$/.test(f))
       fs.renameSync(path.join(dl, f), path.join(/\.plan/.test(f) ? work : rep, f));
   const stem = (n) => n.replace(/\.(pdf|pptx)$/, '');
-  // design 步骤：占用率 / 最大连续空白 / 版面签名 / 主角重量比 / 灰度层级 / 跨页重复；只量事实，不评价好看与否
+  // design 步骤 = 视觉证据报告：像素占用 / 最大空白矩形 / 分区签名 / 尺寸与灰度代理 / 像素相似度；只量事实并提出复核问题，不评价好看与否
   const planFile = path.join(work, `${stem(F.editable)}.plan.json`),
     designDir = path.join(rep, 'design');
   const ds = await sh('design', PY, [
@@ -245,20 +245,15 @@ try {
   fs.rmSync(designDir, { recursive: true, force: true });
   const designRep = JSON.parse(fs.readFileSync(path.join(rep, 'design-report.json'), 'utf8')),
     designSha = sha(path.join(rep, 'design-report.json'));
+  const pageIds = designRep.review_scope.pages;
   let signoff = null,
     signoffNote = null;
   if (opt('--design-signoff')) {
     try {
       const ev = JSON.parse(fs.readFileSync(path.resolve(opt('--design-signoff')), 'utf8')),
-        need = designRep.review_list.map((r) => r.id),
-        got = new Set((ev.pages_reviewed || []).map(String));
-      if (ev.design_report_sha256 !== designSha)
-        signoffNote = '签收绑定的 design-report.json SHA-256 与本次不符（稿件或渲染已变化，须重新签收）';
-      else if (!ev.reviewer || !ev.date || ev.decision !== 'accept')
-        signoffNote = '签收缺 reviewer / date，或 decision 不是 accept';
-      else if (need.some((id) => !got.has(id)))
-        signoffNote = `签收未覆盖待看页: ${need.filter((id) => !got.has(id)).join(',')}`;
-      else signoff = ev;
+        r = validateSignoff(ev, { designSha, editableSha: sha(path.join(dl, F.editable)), pageIds });
+      if (r.ok) signoff = ev;
+      else signoffNote = r.note;
     } catch (e) {
       signoffNote = '签收文件无法解析: ' + e.message;
     }
@@ -366,7 +361,7 @@ try {
   const { gate, blocks, unv, disallowed, needSignoff } = decideGate({
     checks,
     allow: ALLOW,
-    reviewCount: designRep.review_list.length,
+    reviewCount: pageIds.length,
     signedOff: !!signoff,
   });
   const limitations = [
@@ -393,22 +388,13 @@ try {
       detail: d.why,
       ...d,
     })),
-    ...designRep.findings.map((f) => ({
-      kind: 'DESIGN',
-      code: f.code,
-      area: '设计意图',
-      name: `${f.code} ${f.where}`,
-      detail: f.message,
-    })),
-    ...designRep.review_list.map((r) => ({
-      kind: 'HUMAN_REVIEW',
-      area: '待人看的页',
-      name: `p${r.page} ${r.id}`,
-      page: r.page,
-      id: r.id,
-      detail: r.why.join('；'),
-      numbers: r.numbers,
-      signed_off: !!signoff,
+    ...designRep.observations.map((o) => ({
+      kind: 'REVIEW_SIGNAL',
+      code: o.code,
+      area: '复核信号（测量事实，不是设计结论）',
+      name: `${o.code} ${o.where}`,
+      detail: `${o.observation}${o.evidence ? `（${o.evidence}）` : ''} → 复核：${o.review_question}`,
+      pages: o.pages,
     })),
     ...(signoff
       ? [
@@ -416,7 +402,7 @@ try {
             kind: 'DESIGN_SIGNOFF',
             area: '人工签收',
             name: signoff.reviewer,
-            detail: `${signoff.reviewer} @ ${signoff.date} 签收 ${designRep.review_list.length} 页（design-report sha ${designSha.slice(0, 12)}…）`,
+            detail: `${signoff.reviewer} @ ${signoff.date} 签收完整页面集合 ${pageIds.length} 页与整稿序列（design-report sha ${designSha.slice(0, 12)}…）`,
           },
         ]
       : needSignoff
@@ -427,7 +413,7 @@ try {
             name: '--design-signoff',
             detail:
               signoffNote ||
-              '未提供 --design-signoff：review_list 中的页须由人看过（对照 contact-sheet.png / grayscale-sheet.png）并签收；机器不输出「好看 / 不好看」',
+              `未提供有效的 --design-signoff：全部 ${pageIds.length} 页与整稿序列须由人 / AI 对真实渲染审查并签收（对照 contact-sheet.png / grayscale-sheet.png）；机器不输出「好看 / 不好看」，没有复核信号也不等于合格`,
           },
         ]
         : []),
@@ -477,7 +463,9 @@ try {
       report: 'reports/design-report.json',
       sha256: designSha,
       status: designRep.status,
-      review_pages: designRep.review_list.map((r) => r.id),
+      review_scope_pages: pageIds,
+      attention_pages: designRep.attention_list.map((r) => r.id),
+      signals: designRep.observations.length,
       signed_off: !!signoff,
     },
     verify_status: vr.status,
