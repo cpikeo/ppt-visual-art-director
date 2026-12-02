@@ -193,6 +193,10 @@ def load_plan(path: Path, rep: Report) -> Optional[Dict[str, Any]]:
         where, _, msg = line.partition(": ")
         rep.hard("E-SCHEMA", where, msg)
     if isinstance(plan, dict) and not errors:
+        try:
+            set_page(plan.get("page"))   # 页面几何在载入期定下，之后所有消费者只读 canvas*()
+        except ValueError as exc:
+            rep.hard("E-SCHEMA", "page", str(exc))
         for where in xml_illegal(plan):
             rep.hard("E-SCHEMA", where, "含 XML 不允许的控制字符（\\x00–\\x08、\\x0b、\\x0c、\\x0e–\\x1f 等）：删掉它，换行用 \\n")
     return plan if isinstance(plan, dict) else None
@@ -216,19 +220,63 @@ def xml_illegal(node: Any, path: str = "") -> List[str]:
 # ---------------------------------------------------------------- 度量模型
 
 
-CANVAS_PX: Tuple[int, int] = (LIMITS["canvas"]["width_px"], LIMITS["canvas"]["height_px"])
-CANVAS_EMU: Tuple[int, int] = (LIMITS["canvas"]["width_emu"], LIMITS["canvas"]["height_emu"])
+# ---------------------------------------------------------------- 页面几何（唯一权威）
+# 页面尺寸只有一处定义：plan.page（缺省 = limits.json canvas.default）。resolve_page 校验范围，
+# set_page 在 load_plan 时设定本进程的当前页面；canvas / canvas_px / canvas_emu / px 都只读这里。
+# Node 侧 scripts/page.mjs 是同一规则的镜像，tests/test_page_contract 做跨语言对拍。
 PX_PER_IN: int = LIMITS["canvas"]["px_per_in"]
-# 画布英寸尺寸：由 EMU 推出，全链路（compile 页面、checks 出界、verify 渲染页尺寸）唯一来源。
-CANVAS_IN: Tuple[float, float] = (CANVAS_EMU[0] / EMU, CANVAS_EMU[1] / EMU)
+if int(EMU) % PX_PER_IN:
+    raise ValueError(f"limits.json canvas.px_per_in={PX_PER_IN} 必须整除 {EMU}，否则 px→EMU 会取整漂移")
+EMU_PER_PX: int = int(EMU) // PX_PER_IN
+_PAGE: List[int] = [LIMITS["canvas"]["default"]["width_px"], LIMITS["canvas"]["default"]["height_px"]]
+
+
+def resolve_page(spec: Optional[Dict[str, Any]]) -> Tuple[int, int]:
+    """plan.page → (width_px, height_px)。None = 默认；非法抛 ValueError（load_plan 转 E-SCHEMA）。"""
+    cv = LIMITS["canvas"]
+    if spec is None:
+        return cv["default"]["width_px"], cv["default"]["height_px"]
+    if not isinstance(spec, dict):
+        raise ValueError("page 必须是 {width_px, height_px}")
+    vals = []
+    for k in ("width_px", "height_px"):
+        v = spec.get(k)
+        if isinstance(v, bool) or not isinstance(v, int) or not cv["min_px"] <= v <= cv["max_px"]:
+            raise ValueError(f"page.{k} 必须是 {cv['min_px']}–{cv['max_px']} 的整数，得到 {v!r}")
+        vals.append(v)
+    return vals[0], vals[1]
+
+
+def set_page(spec: Optional[Dict[str, Any]]) -> Tuple[int, int]:
+    _PAGE[0], _PAGE[1] = resolve_page(spec)
+    return canvas_px()
+
+
+def canvas_px() -> Tuple[int, int]:
+    return _PAGE[0], _PAGE[1]
+
+
+def canvas_emu() -> Tuple[int, int]:
+    return _PAGE[0] * EMU_PER_PX, _PAGE[1] * EMU_PER_PX
 
 
 def canvas() -> Tuple[float, float]:
-    return CANVAS_IN
+    """页面英寸尺寸，由 EMU 推出——compile 页面、checks 出界、verify 渲染页尺寸的唯一来源。"""
+    w, h = canvas_emu()
+    return w / EMU, h / EMU
+
+
+def page_label() -> str:
+    """16:9 / 4:3 / 自定义时的 W×H，仅用于报告。"""
+    from math import gcd
+    w, h = canvas_px()
+    g = gcd(w, h)
+    rw, rh = w // g, h // g
+    return f"{rw}:{rh}" if max(rw, rh) <= 21 else f"{w}×{h}"
 
 
 def px(inches: float) -> float:
-    """英寸 → 1280×720 设计像素（96 px/in）。"""
+    """英寸 → 设计像素（96 px/in）。"""
     return inches * PX_PER_IN
 
 
@@ -988,7 +1036,7 @@ def resolve_bg(page: Dict[str, Any], target: Dict[str, Any]) -> Optional[str]:
         base = color if alpha >= 0.999 else mix_toward(base, color, alpha)
     return base
 
-def image_probe(path: Path, w: float, h: float, focus: Optional[Dict[str, float]], zoom: Optional[float] = None):
+def image_probe(path: Path, w: float, h: float, focus: Optional[Dict[str, float]], zoom: Optional[float] = None, fit: str = "fill"):
     """返回（有效 ppi, 被裁掉的原图比例）。裁掉太多说明画幅选错，不是"裁切很紧"。"""
     try:
         from PIL import Image
@@ -998,15 +1046,12 @@ def image_probe(path: Path, w: float, h: float, focus: Optional[Dict[str, float]
         return None, None
     if w <= 0 or h <= 0 or not px_w or not px_h:
         return None, None
-    left, right, top, bottom = crop_geometry(px_w, px_h, w, h, focus, zoom)
+    if fit == "fit":   # 绘制框是按比例缩小后的内接矩形：有效 ppi 看缩放后的尺寸，没有裁切损失
+        _, _, w, h = media_box(px_w, px_h, (0.0, 0.0, w, h), "fit")
+    left, right, top, bottom = crop_geometry(px_w, px_h, w, h, focus, zoom, fit)
     loss = 1 - (1 - left - right) * (1 - top - bottom)
     # 有效分辨率按"最终留在画面里的那部分像素"算：裁得越紧，同样的框里 ppi 越高。
     return min(px_w * (1 - left - right) / w, px_h * (1 - top - bottom) / h), loss
-
-# 图片蒙版预设 → DrawingML 预设几何。schema 枚举与 compile 共用这一张表。
-MASK_PRESETS = {"oval": "ellipse", "round_rect": "roundRect", "diamond": "diamond", "triangle": "triangle",
-                "parallelogram": "parallelogram", "trapezoid": "trapezoid", "hexagon": "hexagon",
-                "snip_corner": "snip2DiagRect", "arch": "round2SameRect"}
 
 def _lab(rgb: Tuple[int, int, int]) -> Tuple[float, float, float]:
     """sRGB → CIELAB（D65）。图像世界指纹只需要 L*、b*、色度，不引入色彩管理。"""
@@ -1059,7 +1104,7 @@ def image_signature(path: Path, el: Dict[str, Any]) -> Optional[Dict[str, float]
         from PIL import Image
         with rgb_view(path, draft=(768, 768)) as src:   # JPEG 解码时直接降采样：只要整体统计，不需要全分辨率
             pw, ph = src.size
-            l, r, t, b = crop_geometry(pw, ph, box[2], box[3], el.get("crop_focus"), el.get("crop_zoom"))
+            l, r, t, b = crop_geometry(pw, ph, box[2], box[3], el.get("crop_focus"), el.get("crop_zoom"), el.get("fit", "fill"))
             x0, y0 = int(l * pw), int(t * ph)
             crop = src.crop((x0, y0, max(int((1 - r) * pw), x0 + 1), max(int((1 - b) * ph), y0 + 1)))
             data = crop.resize((48, 48), Image.BOX).tobytes()
@@ -1122,7 +1167,7 @@ def zone_probe(path: Path, img_el: Dict[str, Any], text_box: Box, page_backgroun
         from PIL import Image
         with rgb_view(path) as src:
             pw, ph = src.size
-            l, r, t, b = crop_geometry(pw, ph, img_box[2], img_box[3], img_el.get("crop_focus"), img_el.get("crop_zoom"))
+            l, r, t, b = crop_geometry(pw, ph, img_box[2], img_box[3], img_el.get("crop_focus"), img_el.get("crop_zoom"), img_el.get("fit", "fill"))
             x0, y0 = max(img_box[0], text_box[0]), max(img_box[1], text_box[1])
             x1 = min(img_box[0] + img_box[2], text_box[0] + text_box[2])
             y1 = min(img_box[1] + img_box[3], text_box[1] + text_box[3])
@@ -1182,11 +1227,16 @@ def corner_adj(radius_in: float, w: float, h: float) -> int:
     short = max(min(w, h), 1e-6)
     return int(round(min(max(radius_in / short, 0.0), 0.5) * 100000))
 
+FIT_MODES = ("fill", "fit", "stretch")
+
+
 def crop_geometry(src_w: float, src_h: float, w: float, h: float, focus: Optional[Dict[str, float]],
-                  zoom: Optional[float] = None):
+                  zoom: Optional[float] = None, fit: str = "fill"):
     """cover 裁切窗（左右上下各裁掉的比例）。`zoom`（≥1，`crop_zoom`）在 cover 窗内再等比放大：
     同一张素材既做整体、又做局部细节。裁窗在源图里的左缘 = (1 − 窗宽) × focus，即 focus 点在窗内的相对位置
     不随放大改变——cover 窗只是 zoom=1 的特例，所以只有这一份算法，compile / verify / 量测共用。"""
+    if fit != "fill":   # fit / stretch 不裁切：fit 靠 media_box 缩小绘制框，stretch 铺满框
+        return 0.0, 0.0, 0.0, 0.0
     fx = 0.5 if not focus else float(focus.get("x", 0.5))
     fy = 0.5 if not focus else float(focus.get("y", 0.5))
     z = max(float(zoom), 1.0) if zoom else 1.0
@@ -1199,6 +1249,21 @@ def crop_geometry(src_w: float, src_h: float, w: float, h: float, focus: Optiona
     win_w, win_h = win_w / z, win_h / z
     l, t = (1 - win_w) * fx, (1 - win_h) * fy
     return l, 1 - l - win_w, t, 1 - t - win_h
+
+def media_box(src_w: float, src_h: float, box: Box, fit: str = "fill",
+              focus: Optional[Dict[str, float]] = None) -> Box:
+    """图片实际绘制框（与 crop_geometry 成对，Web / Python / PPTX 同一解释）。
+    fill / stretch：绘制框 = 声明框（fill 靠裁切，stretch 靠非等比拉伸）；
+    fit：保持比例完整显示，缩小到框内，并按 focus（object-position）对齐，不裁切。"""
+    x, y, w, h = box
+    if fit != "fit" or src_w <= 0 or src_h <= 0:
+        return box
+    s = min(w / src_w, h / src_h)
+    dw, dh = src_w * s, src_h * s
+    fx = 0.5 if not focus else float(focus.get("x", 0.5))
+    fy = 0.5 if not focus else float(focus.get("y", 0.5))
+    return (x + (w - dw) * fx, y + (h - dh) * fy, dw, dh)
+
 
 def rot_box(box: Box, rotation: Any) -> Box:
     """旋转后的外接框。声明的框是没转过的，页角与遮挡要按真实占位算。

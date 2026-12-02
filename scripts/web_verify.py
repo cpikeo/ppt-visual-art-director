@@ -11,6 +11,7 @@ import argparse, io, json, os, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import model as M  # noqa: E402
 from model import LIMITS, Report, guard_paths, write_atomic  # noqa: E402  共用路径守卫与原子写入（与 compile 同一实现）
 
 IN = 914400
@@ -34,6 +35,19 @@ def rollup(res):
     return "PASS" if "PASS" in st else "UNVERIFIED"   # 一项都没跑，不是通过
 
 
+def use_page(spec):
+    """核验用的页面几何：只来自 HTML 导出链写进 manifest / report 的 page（= model.resolve_page），这里不再有 16:9 常数。"""
+    try:
+        return M.set_page(spec)
+    except ValueError as e:
+        raise SystemExit(f"ERROR 页面几何无效: {e}")
+
+
+def _check_page_size(res, area, prs):
+    w, h = M.canvas_px(); ew, eh = M.canvas_emu()
+    check(res, area, f"page size {M.page_label()} ({ew}×{eh} EMU = {w}×{h} px)", "PASS" if (prs.slide_width, prs.slide_height) == (ew, eh) else "BLOCK", f"{prs.slide_width}×{prs.slide_height}")
+
+
 def load_manifest(path):
     data = json.load(open(path, encoding="utf-8"))
     man = data["manifest"] if isinstance(data, dict) else data
@@ -42,7 +56,7 @@ def load_manifest(path):
         if "result" not in m:
             s = m.get("strategy", "")
             m["result"] = "native" if s.startswith("native") else "raster" if s.startswith("raster") else ""
-    return man, (data.get("flags", []) if isinstance(data, dict) else []), pages
+    return man, (data.get("flags", []) if isinstance(data, dict) else []), pages, (data.get("page") if isinstance(data, dict) else None)
 
 
 def verify_manifest(manifest, flags, res):
@@ -194,7 +208,7 @@ def verify_pptx(path, manifest, pages, res):
     prs = Presentation(path)
     n_pages = max((m["page"] for m in manifest), default=0)
     check(res, "PPTX", "slide count == HTML slides", "PASS" if len(prs.slides) == n_pages else "BLOCK", f"{len(prs.slides)} vs {n_pages}")
-    check(res, "PPTX", "page size 16:9 (12192000×6858000 EMU)", "PASS" if (prs.slide_width, prs.slide_height) == (12192000, 6858000) else "BLOCK", f"{prs.slide_width}×{prs.slide_height}")
+    _check_page_size(res, "PPTX", prs)
     kinds = {"text": 0, "picture": 0, "chart": 0, "table": 0, "shape": 0, "other": 0}
     full_page, geom_bad, text_bad, missing, type_bad, crop_bad, order_bad, chart_bad, table_bad, notes_bad = ([] for _ in range(10))
     matched = 0
@@ -224,6 +238,7 @@ def verify_pptx(path, manifest, pages, res):
         for m in manifest:
             if m["page"] != si or m.get("result") in ("skipped", "dropped"):
                 continue
+            st0 = m.get("strategy", "")
             sh = by_name.get(f"{m['page_id']}.{m['id']}") if m.get("page_id") else next((c for n, c in by_name.items() if n.endswith("." + m["id"])), None)
             loc = f"p{si}/{m['id']}"
             if sh is None:
@@ -231,7 +246,11 @@ def verify_pptx(path, manifest, pages, res):
             matched += 1
             if order[sh.name] < last: order_bad.append(loc)
             last = max(last, order[sh.name])
-            dx = max(abs(sh.left - m["x"] * IN), abs(sh.top - m["y"] * IN), abs(sh.width - m["w"] * IN), abs(sh.height - m["h"] * IN)) / IN
+            ex, ey, ew_, eh_ = m["x"], m["y"], m["w"], m["h"]
+            if m.get("fit") == "fit" and st0 == "native-image" and sh.shape_type == 13:   # fit：期望绘制框 = 完整显示的内接矩形（model.media_box）
+                iw0, ih0 = sh.image.size
+                ex, ey, ew_, eh_ = M.media_box(iw0, ih0, (ex, ey, ew_, eh_), "fit", m.get("focus"))
+            dx = max(abs(sh.left - ex * IN), abs(sh.top - ey * IN), abs(sh.width - ew_ * IN), abs(sh.height - eh_ * IN)) / IN
             if dx > 0.02: geom_bad.append(f"{loc} Δ{dx:.3f}in")
             st = m.get("strategy", "")
             if st == "native-text":
@@ -244,7 +263,9 @@ def verify_pptx(path, manifest, pages, res):
                     cl, cr, ct, cb = sh.crop_left, sh.crop_right, sh.crop_top, sh.crop_bottom
                     iw, ih = sh.image.size
                     vis = ((1 - cl - cr) * iw) / max(1e-9, (1 - ct - cb) * ih)
-                    if min(cl, cr, ct, cb) < -1e-6 or abs(vis / (sh.width / sh.height) - 1) > 0.02: crop_bad.append(f"{loc} visible AR {vis:.3f} vs box {sh.width / sh.height:.3f}")
+                    if m.get("fit") in ("fit", "stretch"):   # 这两种模式不裁切；stretch 的可见比例本来就 ≠ 框比例
+                        if max(cl, cr, ct, cb) > 1e-6: crop_bad.append(f"{loc} fit={m['fit']} must not crop")
+                    elif min(cl, cr, ct, cb) < -1e-6 or abs(vis / (sh.width / sh.height) - 1) > 0.02: crop_bad.append(f"{loc} visible AR {vis:.3f} vs box {sh.width / sh.height:.3f}")
             if st == "native-chart":
                 c = m.get("chart") or {}
                 if c.get("kind") == "table":
@@ -337,13 +358,15 @@ def verify_pdf(pdf, rep, shots, pages, res):
     n = len(reader.pages)
     check(res, "PDF", "page count == HTML slides", "PASS" if n == pages else "BLOCK", f"{n} vs {pages}")
     sizes = {(round(float(p.mediabox.width)), round(float(p.mediabox.height))) for p in reader.pages}
-    check(res, "PDF", "page size 16:9 (960×540 pt = 1280×720 px)", "PASS" if sizes == {(960, 540)} else "BLOCK", str(sizes))
+    pw, ph = M.canvas_px()
+    want_pt = {(round(pw * 0.75), round(ph * 0.75))}   # CSS px → PDF pt = ×0.75
+    check(res, "PDF", f"page size {M.page_label()} ({pw * 0.75:g}×{ph * 0.75:g} pt = {pw}×{ph} px)", "PASS" if sizes == want_pt else "BLOCK", str(sizes))
     missing = [i for i in range(1, n + 1) if _baseline(shots, i) is None]
     if missing:
         check(res, "PDF", "PDF vs HTML baseline", "UNVERIFIED", f"missing baseline pages {missing[:8]} (run web_export.mjs shots)")
         return None
     raster = []
-    for i, im in enumerate(_doc_pages(pdf, 1280 * dpr), 1):
+    for i, im in enumerate(_doc_pages(pdf, M.canvas_px()[0] * dpr), 1):
         b = _baseline(shots, i)
         raster.append(pixel_stats(im, b) if im.size == b.size else {"differing_pixels": -1, "ssim": 0.0, "note": f"size {im.size}≠{b.size}"})
     text = sum(len("".join((p.extract_text() or "").split())) for p in reader.pages)
@@ -380,7 +403,7 @@ def verify_image_pptx(pptx, rep, shots, res):
     prs = Presentation(pptx)
     want = rep["pages"]; dpr = rep["dpr"]
     check(res, "展示版 PPTX", "slide count == HTML slides", "PASS" if len(prs.slides) == len(want) else "BLOCK", f"{len(prs.slides)} vs {len(want)}")
-    check(res, "展示版 PPTX", "page size 16:9 (12192000×6858000 EMU)", "PASS" if (prs.slide_width, prs.slide_height) == (12192000, 6858000) else "BLOCK", f"{prs.slide_width}×{prs.slide_height}")
+    _check_page_size(res, "展示版 PPTX", prs)
     zf = zipfile.ZipFile(pptx)
     bad_obj, bad_sha, bad_dim, bad_cover, bad_base, rows = [], [], [], [], [], []
     for i, (slide, w) in enumerate(zip(prs.slides, want), 1):
@@ -388,12 +411,12 @@ def verify_image_pptx(pptx, rep, shots, res):
         if len(shapes) != 1 or shapes[0].shape_type != 13 or any(sh.has_text_frame and sh.text_frame.text.strip() for sh in shapes):
             bad_obj.append(f"p{i}:{len(shapes)} shapes"); continue
         pic = shapes[0]
-        if (pic.left, pic.top, pic.width, pic.height) != (0, 0, 12192000, 6858000): bad_cover.append(f"p{i}")
+        if (pic.left, pic.top, pic.width, pic.height) != (0, 0, *M.canvas_emu()): bad_cover.append(f"p{i}")
         raw = zf.read(str(slide.part.related_part(pic._element.blip_rId).partname).lstrip("/"))
         sha = hashlib.sha256(raw).hexdigest(); rows.append(sha[:12])
         if sha != w["png_sha256"]: bad_sha.append(f"p{i}")
         im = Image.open(io.BytesIO(raw))
-        if im.size != (1280 * dpr, 720 * dpr) or im.size[0] * 9 != im.size[1] * 16: bad_dim.append(f"p{i}:{im.size}")
+        if im.size != (M.canvas_px()[0] * dpr, M.canvas_px()[1] * dpr): bad_dim.append(f"p{i}:{im.size}")
         if shots:
             b = _baseline(shots, i)
             if b is None or b.size != im.size: bad_base.append(f"p{i}:no comparable baseline")
@@ -403,7 +426,7 @@ def verify_image_pptx(pptx, rep, shots, res):
     check(res, "展示版 PPTX", "each slide = exactly one picture, no text/editable objects (image-only by design)", "PASS" if not bad_obj else "BLOCK", ", ".join(bad_obj) or "image-only")
     check(res, "展示版 PPTX", "picture fills the whole slide (no crop/stretch offset)", "PASS" if not bad_cover else "BLOCK", ", ".join(bad_cover) or "0,0,full")
     check(res, "展示版 PPTX", "unpacked media SHA-256 == PNG batch used for PDF, in slide order", "PASS" if not bad_sha and len(rows) == len(want) else "BLOCK", ", ".join(bad_sha) or " ".join(rows))
-    check(res, "展示版 PPTX", f"original pixel size {1280 * dpr}×{720 * dpr} (16:9, not resampled)", "PASS" if not bad_dim else "BLOCK", ", ".join(bad_dim) or "ok")
+    check(res, "展示版 PPTX", f"original pixel size {M.canvas_px()[0] * dpr}×{M.canvas_px()[1] * dpr} ({M.page_label()}, not resampled)", "PASS" if not bad_dim else "BLOCK", ", ".join(bad_dim) or "ok")
     if shots:
         check(res, "展示版 PPTX", "image pixels == independently rendered HTML baseline (differing pixels must be 0)", "PASS" if not bad_base else "BLOCK", ", ".join(bad_base) or "0 differing pixels on every page")
     else:
@@ -431,11 +454,12 @@ def verify_pptx_render(render_pdf, shots, pages, res, ver):
     from PIL import Image
     lim = LIMITS["web_verify"]["pptx_render"]
     stats = []
-    for i, im in enumerate(_doc_pages(render_pdf, 1280), 1):
+    pw, ph = M.canvas_px()
+    for i, im in enumerate(_doc_pages(render_pdf, pw), 1):
         b = _baseline(shots, i)
         if b is None:
             check(res, "PPTX", "visual fidelity vs HTML", "UNVERIFIED", f"missing baseline page {i}"); return None
-        stats.append(pixel_stats(im.resize((1280, 720)), b.resize((1280, 720), Image.LANCZOS)))
+        stats.append(pixel_stats(im.resize((pw, ph)), b.resize((pw, ph), Image.LANCZOS)))
     check(res, "PPTX", "rendered page count == HTML slides", "PASS" if len(stats) == pages else "BLOCK", f"{len(stats)} vs {pages}")
     worst, wssim = max(r["share_gt40"] for r in stats), min(r["ssim"] for r in stats)
     ok = worst <= lim["share_gt40_max"] and wssim >= lim["ssim_min"]
@@ -473,7 +497,13 @@ def main(argv=None):
     if err:
         for e in err: print("ERROR", e, file=sys.stderr)
         return EXIT_BY_STATUS["ERROR"]
-    manifest, flags, pages = load_manifest(a.manifest) if a.manifest else ([], [], [])
+    manifest, flags, pages, man_page = load_manifest(a.manifest) if a.manifest else ([], [], [], None)
+    page_src = man_page
+    if page_src is None and a.pdf:
+        rp0 = a.pdf_report or str(Path(a.pdf).with_suffix("")) + ".pdf-report.json"
+        if os.path.isfile(rp0): page_src = json.load(open(rp0, encoding="utf-8")).get("page")
+    if page_src is None and a.image_pptx_report: page_src = json.load(open(a.image_pptx_report, encoding="utf-8")).get("page")
+    use_page(page_src)   # 旧版产物没有 page → 默认页面（16:9），与旧行为一致
     n_pages = max((m["page"] for m in manifest), default=None)
     res, down, detail, stats = [], [], {}, None
     if a.manifest:

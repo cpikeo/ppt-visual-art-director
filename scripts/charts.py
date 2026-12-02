@@ -9,7 +9,7 @@ from typing import Any, Dict, List
 from lxml import etree
 
 from model import (ser_name, chart_min_value, chart_non_negative, legend_label, chart_type_name, LIMITS, chart_flags, PT_EMU, chart_color_map, chart_items, chart_label_plan, chart_mode,
-                   chart_style, chart_surface, chart_unit, contrast_ratio, explicit_box, mix_toward, qn)
+                   chart_style, chart_surface, chart_unit, contrast_ratio, explicit_box, mix_toward, qn, best_ink)
 from ooxml import ensure_family, set_run_font, strip_style
 
 
@@ -172,7 +172,12 @@ def add_chart(slide, plan, page, el):
         _flip_category_axis(obj)
 
     if flags["data_labels"]:
-        _write_labels(plot, chart_label_plan(plan, chart, bg), chart, style, family, _label_format(chart))
+        label_plan = chart_label_plan(plan, chart, bg)
+        if kind == "bar" and stacked and chart.get("highlight_category") is not None and label_plan:
+            # 强调后其余类别已退隐成 dim 色：落在色块上的标签墨色必须按“实际显示的色块”取，不能沿用系列原色（历史缺陷）
+            hi, dim = int(chart["highlight_category"]), _deemphasize(bg, "bar")
+            label_plan[0]["points"] = [best_ink(colors[0] if j == hi else dim) for j in range(len(list(plot.series[0].points)))]
+        _write_labels(plot, label_plan, chart, style, family, _label_format(chart))
 
     if kind == "pie" and flags["data_labels"]:
         _inset_pie_plot(obj)

@@ -81,6 +81,25 @@
   "schema_version": {
    "const": 2,
    "description": "契约版本；与 web_extract.mjs 产出一致，不符即 E-SCHEMA"
+  },
+  "page": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "width_px",
+    "height_px"
+   ],
+   "description": "页面几何（px，96 px/in）。唯一权威：model.resolve_page（范围见 limits.json canvas）；缺省 = canvas.default（16:9 = 1280×720）。4:3 = 960×720。",
+   "properties": {
+    "width_px": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "height_px": {
+     "type": "integer",
+     "minimum": 1
+    }
+   }
   }
  },
  "$defs": {
@@ -730,42 +749,6 @@
     "alt": {
      "type": "string"
     },
-    "mask": {
-     "oneOf": [
-      {
-       "enum": [
-        "oval",
-        "round_rect",
-        "diamond",
-        "triangle",
-        "parallelogram",
-        "trapezoid",
-        "hexagon",
-        "snip_corner",
-        "arch"
-       ]
-      },
-      {
-       "type": "array",
-       "minItems": 3,
-       "items": {
-        "type": "array",
-        "minItems": 2,
-        "maxItems": 2,
-        "items": {
-         "type": "number",
-         "minimum": 0,
-         "maximum": 1
-        }
-       }
-      }
-     ]
-    },
-    "soft_edge_pt": {
-     "type": "number",
-     "exclusiveMinimum": 0,
-     "maximum": 60
-    },
     "crop_zoom": {
      "type": "number",
      "minimum": 1,
@@ -803,6 +786,14 @@
        "maximum": 360
       }
      }
+    },
+    "fit": {
+     "enum": [
+      "fill",
+      "fit",
+      "stretch"
+     ],
+     "description": "fill=保持比例覆盖并按 crop_focus 裁切（默认）｜fit=保持比例完整显示，按 crop_focus 对齐｜stretch=非等比拉伸（须显式声明）。唯一解释：model.crop_geometry / model.media_box"
     }
    },
    "allOf": [
@@ -1078,29 +1069,6 @@
       "properties": {
        "type": {
         "$ref": "#/$defs/textType"
-       }
-      }
-     }
-    },
-    {
-     "if": {
-      "anyOf": [
-       {
-        "required": [
-         "mask"
-        ]
-       },
-       {
-        "required": [
-         "soft_edge_pt"
-        ]
-       }
-      ]
-     },
-     "then": {
-      "properties": {
-       "type": {
-        "const": "image"
        }
       }
      }

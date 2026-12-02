@@ -14,7 +14,7 @@
 <main class="deck"><section class="slide" data-role data-focus data-rationale>…<aside class="notes">备注</aside></section></main>
 <script src="web/chart.js"></script><script src="web/deck.js"></script>
 ```
-`.slide` 内元素用 `position:absolute` + px 坐标；安全边建议 ≥ 64 px [注，无机器核验]；每页一个 `h1/h2`；`aside.notes` 进演讲者面板与 PPTX 备注。风格写在 deck 自带 `<style>`，运行时（`web/`）不要改；选择器以 `.slide` 为根，**不要依赖 `.deck`**（运行时把页移入 `.dk-stage`，写在 `.deck` 上的字体会丢，回落 system-ui 并产生 `W-FONT-GENERIC`）。素材放 `assets/`，只读 deck 目录内文件。
+`.slide` 内元素用 `position:absolute` + px 坐标，坐标系 = `deck-meta.page`（缺省 1280×720；4:3 写 `"page":{"width_px":960,"height_px":720}`；越界或非整数 → 导出前就报错）；安全边建议 ≥ 64 px [注，无机器核验]；每页一个 `h1/h2`；`aside.notes` 进演讲者面板与 PPTX 备注。风格写在 deck 自带 `<style>`，运行时（`web/`）不要改；选择器以 `.slide` 为根，**不要依赖 `.deck`**（运行时把页移入 `.dk-stage`，写在 `.deck` 上的字体会丢，回落 system-ui 并产生 `W-FONT-GENERIC`）。素材放 `assets/`，只读 deck 目录内文件。
 
 ## 二、字段表（每个字段都有消费者）
 | 字段（写在 `.slide` 或元素上） | 消费者 |
@@ -25,6 +25,8 @@
 | `data-transition` `data-transition-why` | `deck.js` 转场；`audit` note |
 | `data-m` `data-at` `data-dur` `data-stagger` `data-start` `data-step` `data-dir` `data-drift` `data-ease`（`out｜io｜soft｜lin`）`data-origin`（grow 的变换原点） | `deck.js`；`audit` 实测。**时间字段单位是秒**（`data-at="0.9"` 才是 0.9 s；写 900 会被当成 900 秒） |
 | `data-x-type`（`title｜body｜text｜number｜caption｜footer`） | 文字语义角色：缺省 H1/H2 = `title`、其余 `text`；非法值记 `W-DESIGN` 并按缺省处理。角色决定字号下限（`craft.md` 二、`limits.json` `type`） |
+| `deck-meta.page` | `deck.js`（舞台 / @page / 总览缩放）、`web_export.mjs`（视口、截图、PDF）、plan.page、`compile.py`（页面 EMU）、`web_verify.py`；`audit` 实测 `.slide` 尺寸 = 解析结果，不符 BLOCK |
+| `object-fit`（`cover｜contain｜fill`）`data-fit="stretch"` | 图片 Fit/Fill/Stretch：cover → **fill**（保持比例覆盖，按 `object-position` 裁切）｜contain → **fit**（完整显示，按 `object-position` 对齐，不裁切）｜fill → **stretch**（非等比拉伸，**默认禁止**：须同时写 `data-fit="stretch"`，否则 `E-STRETCH` BLOCK）。比例一致时三者等价。`fit`/`stretch` 与 `data-crop-zoom` 互斥（`E-FIT`）。唯一解释 `model.crop_geometry` + `model.media_box` |
 | `data-asset` `data-rights` `data-duty` `data-x-role` `data-crop-zoom` `data-duotone` | plan 素材登记与 `srcRect`/duotone；`E-ASSET` 等 |
 | `data-chart='{"kind","data",…}'` | `chart.js` 画 HTML 视图；导出为原生图表/表格 |
 | `data-x="raster｜skip"` | 元素级栅格（披露 `W-RASTER`）｜仅 HTML 保留 |
@@ -43,7 +45,7 @@
 | 文字（`<b><em><span>` 逐 run 样式、对齐） | 原生文本框 | 同一批 PNG | `<br>` = 段落；框宽放大 2%（单行 8%）防换行差异 |
 | 背景/边框/圆角/椭圆；线性渐变（2 色或多色） | 原生形状；渐变 `gsLst` | 同上 | 4 边同色 → 描边 |
 | `box-shadow` | 原生 `outerShdw`（单层外阴影） | 同上 | 内阴影、多层叠加仍丢弃并记 `W-SHADOW` |
-| `<img>` cover / 背景图 | 原生图片（cover 裁切，`data-crop-zoom`） | 同上 | png/jpg/webp 原生；svg/gif/圆角图/越界图栅格并记 `W-RASTER` |
+| `<img>` cover / contain / 声明的 stretch；CSS 背景图（仅 cover） | 原生图片（fill=`srcRect` 裁切、fit=内接绘制框、stretch=铺满框；`data-crop-zoom` 仅 fill） | 同上 | png/jpg/webp 原生；svg/gif/圆角图/越界图/`object-fit:none｜scale-down` 栅格并记 `W-RASTER` |
 | `data-chart` | 原生图表/表格 | 同上 | |
 | `<svg><canvas>` `filter` `backdrop-filter` `mix-blend-mode` `clip-path` `mask`、斜切/3D 变换、`data-x=raster` | **仅该元素**栅格（2× PNG，透明底）+ `W-RASTER` | 同上 | 不可编辑，报告逐项列出 |
 | `text-shadow` `text-decoration` | 丢弃 + `W-SHADOW` `W-DECOR` | 保留 | 无原生等价 |
@@ -56,4 +58,5 @@
 - PDF 位图：与展示版 PPTX 同一批无损 PNG，文字不可选；与独立再渲染的基准逐像素比对（只对同一渲染环境成立）。PDF 矢量（`--vector-pdf`）：Chromium 打印，有文字层与大纲，与位图基线做 SSIM 对拍，不合格则丢弃并回退位图 PDF。
 - 不支持：动画/转场导出、字体嵌入（本地化流程见 `ops.md` 四）、SVG 原生矢量导入。
 - 图表：HTML 创作面只画 bar｜line｜area｜pie｜donut｜scatter｜table；plan 层的堆叠、百分比堆叠、组合（`plan.schema.json`）不是创作面，HTML 写了会 `data-chart-error`。无：双数值轴、瀑布、桑基、甘特、气泡、雷达、趋势线。
+- 页面几何：无 JavaScript 回退时舞台沿用 CSS 默认 1280 px 宽（4:3 / 自定义页面的内容仍可读，但背景铺到默认宽度）；图表宿主固定 16:9 meet 居中（任何页面比例下图形不变形，只是留边）。
 - 未验证：PowerPoint 实机、Safari、Firefox（一律 `UNVERIFIED`）。

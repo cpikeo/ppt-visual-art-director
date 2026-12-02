@@ -9,6 +9,7 @@ export async function runAudit(C, browser) {
     LIM,
     MIN_PX,
     CONTRAST,
+    PAGE,
     deckArg,
     deckPath,
     die,
@@ -349,6 +350,16 @@ export async function runAudit(C, browser) {
     const canon = (v) => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
     const drift = got ? Object.keys(want).filter((k) => canon(got[k]) !== canon(want[k])) : ['(window.DK_CONTRACT 缺失)'];
     add('图表', 'chart.js DK_CONTRACT = limits.json（HTML 图表与原生图表同一契约）', drift.length ? 'BLOCK' : 'PASS', drift.length ? `漂移：${drift.join(', ')}` : 'identical');
+  }
+  /* 页面几何：deck.js 在浏览器里按 deck-meta.page 排版舞台。这里实测 .slide 的布局尺寸 = 解析出的 PAGE，
+     运行时与导出链读到的不是同一个页面就 BLOCK（deck.js 内的默认值是 limits.json 的浏览器端镜像）。 */
+  {
+    const got = await page.evaluate(() => {
+      const s = document.querySelector('.slide');
+      return s ? { w: s.offsetWidth, h: s.offsetHeight, page: window.Deck?.page || null } : null;
+    });
+    const okGeom = got && got.w === PAGE.width_px && got.h === PAGE.height_px && got.page?.width_px === PAGE.width_px && got.page?.height_px === PAGE.height_px;
+    add('Web', `页面几何 ${PAGE.width_px}×${PAGE.height_px}：运行时舞台 = deck-meta.page`, okGeom ? 'PASS' : 'BLOCK', got ? `slide ${got.w}×${got.h}; Deck.page ${JSON.stringify(got.page)}` : 'no .slide');
   }
   add(
     '设计',

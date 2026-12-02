@@ -28,7 +28,7 @@ from lxml import etree
 
 from charts import add_chart, add_legend
 from checks import design_signals, validate
-from model import CANVAS_EMU, show, write_atomic, place_atomic, temp_beside, EMU, list_indent_for, deck_palette, guard_paths, LIMITS, Report, TEXT_TYPES, crop_geometry, MASK_PRESETS, canvas, default_asset_root, explicit_box, load_plan, package_problems, parse_xml, is_dark, page_bg, page_numbers, page_views, paragraph_runs, pn_box, pn_ink, qn, resolve_asset, resolve_points, text_style, utf8_stdio, alt_text
+from model import canvas_emu, canvas_px, media_box, show, write_atomic, place_atomic, temp_beside, EMU, list_indent_for, deck_palette, guard_paths, LIMITS, Report, TEXT_TYPES, crop_geometry, canvas, default_asset_root, explicit_box, load_plan, package_problems, parse_xml, is_dark, page_bg, page_numbers, page_views, paragraph_runs, pn_box, pn_ink, qn, resolve_asset, resolve_points, text_style, utf8_stdio, alt_text
 from ooxml import stabilize_package, apply_duotone, apply_fill_alpha, apply_gradient, apply_shadow, apply_stroke, set_corner_radius, set_run_font, strip_style
 
 
@@ -178,10 +178,11 @@ def add_image(slide, page, el, asset_root: Path):
         raise FileNotFoundError(f"素材缺失 {el['image_id']}")
     with Image.open(path) as img:
         src_w, src_h = img.size
-    box = explicit_box(el)
+    fit = el.get("fit", "fill")
+    box = media_box(src_w, src_h, explicit_box(el), fit, el.get("crop_focus"))   # fit 才会缩小绘制框；fill / stretch 即声明框
     pic = slide.shapes.add_picture(str(path), Inches(box[0]), Inches(box[1]), Inches(box[2]), Inches(box[3]))
     pic.name = f"{page['id']}.{el['id']}"
-    l, r, t, b = crop_geometry(src_w, src_h, box[2], box[3], el.get("crop_focus"), el.get("crop_zoom"))
+    l, r, t, b = crop_geometry(src_w, src_h, box[2], box[3], el.get("crop_focus"), el.get("crop_zoom"), fit)
     if any(v > 0 for v in (l, r, t, b)):
         pic.crop_left, pic.crop_right, pic.crop_top, pic.crop_bottom = l, r, t, b
     # 先写透明度，再写双色调：a:blip 的子元素有固定次序，反过来插会得到非法顺序。
@@ -191,38 +192,7 @@ def add_image(slide, page, el, asset_root: Path):
             etree.SubElement(blip, qn("a:alphaModFix")).set("amt", str(int(round(float(el["alpha"]) * 100000))))
     if el.get("duotone"):
         apply_duotone(pic, el["duotone"])
-    if el.get("mask"):
-        apply_mask(pic, el["mask"])
-    if el.get("soft_edge_pt"):
-        # spPr 子元素次序：xfrm → 几何 → 填充 → 线 → effectLst，图片没有填充与线，追加在末尾即合法。
-        eff = etree.SubElement(pic._element.spPr, qn("a:effectLst"))
-        etree.SubElement(eff, qn("a:softEdge")).set("rad", str(int(round(float(el["soft_edge_pt"]) * 12700))))
     return pic
-
-def apply_mask(pic, mask) -> None:
-    """图片蒙版：预设名换 prstGeom；顶点数组（0–1，相对图片框）写成原生 custGeom 多边形。
-    都是 PowerPoint 里可继续「裁剪为形状 / 编辑顶点」的原生几何，不栅格化。"""
-    spPr = pic._element.spPr
-    old = spPr.find(qn("a:prstGeom"))
-    if isinstance(mask, str):
-        old.set("prst", MASK_PRESETS[mask])
-        return
-    cust = etree.Element(qn("a:custGeom"))
-    for tag in ("a:avLst", "a:gdLst", "a:ahLst", "a:cxnLst"):
-        etree.SubElement(cust, qn(tag))
-    rect = etree.SubElement(cust, qn("a:rect"))
-    for k, v in (("l", "0"), ("t", "0"), ("r", "r"), ("b", "b")):
-        rect.set(k, v)
-    path = etree.SubElement(etree.SubElement(cust, qn("a:pathLst")), qn("a:path"))
-    path.set("w", "100000")
-    path.set("h", "100000")
-    for i, (px, py) in enumerate(mask):
-        node = etree.SubElement(path, qn("a:moveTo" if i == 0 else "a:lnTo"))
-        pt = etree.SubElement(node, qn("a:pt"))
-        pt.set("x", str(int(round(float(px) * 100000))))
-        pt.set("y", str(int(round(float(py) * 100000))))
-    etree.SubElement(path, qn("a:close"))
-    spPr.replace(old, cust)
 
 def add_page_number(slide, plan, page, index):
     from pptx.util import Inches
@@ -294,12 +264,12 @@ def _reorder(slide, built: List[Any]) -> None:
     for c in ordered:
         tree.append(c)
 
-def _fit_master_to_canvas(prs, old_w: int) -> None:
-    """python-pptx 自带模板的母版是 10 in 宽（模板遗留，不是我们支持的画布）。只改页面尺寸不改母版时，
-    母版与版式里的占位符仍是旧几何：用户在 PowerPoint 里新建页、重置版式，标题与页码会落在页面左侧 3/4。
-    这里把横向几何按比例铺到 16:9 画布宽度。"""
-    ratio = prs.slide_width / float(old_w)
-    if abs(ratio - 1.0) < 1e-6:
+def _fit_master_to_canvas(prs, old_w: int, old_h: int) -> None:
+    """python-pptx 自带模板的母版是 10 × 7.5 in（模板遗留，不是我们支持的画布）。只改页面尺寸不改母版时，
+    母版与版式里的占位符仍是旧几何：用户在 PowerPoint 里新建页、重置版式，标题与页码会落在页面一角。
+    这里把母版与版式的几何按当前页面（16:9 / 4:3 / 自定义）两个方向分别按比例铺满。"""
+    rx, ry = prs.slide_width / float(old_w), prs.slide_height / float(old_h)
+    if abs(rx - 1.0) < 1e-6 and abs(ry - 1.0) < 1e-6:
         return
     containers = [prs.slide_master] + list(prs.slide_layouts)
     for container in containers:
@@ -307,8 +277,8 @@ def _fit_master_to_canvas(prs, old_w: int) -> None:
             # 只缩放自带 xfrm 的形状；占位符的继承几何读出来是母版的值，再缩放一次会放大两遍。
             if shape._element.find(".//" + qn("a:xfrm")) is None or shape.width is None:
                 continue
-            shape.left, shape.width = int(round(shape.left * ratio)), int(round(shape.width * ratio))
-
+            shape.left, shape.width = int(round(shape.left * rx)), int(round(shape.width * rx))
+            shape.top, shape.height = int(round(shape.top * ry)), int(round(shape.height * ry))
 
 def _set_theme_fonts(prs, plan: Dict[str, Any]) -> None:
     """主题字体改成 plan 的字族（拉丁与东亚），用户后续新增的文字继承它，而不是 Calibri 加空的东亚字体。"""
@@ -424,9 +394,9 @@ def build(plan: Dict[str, Any], asset_root: Path, out: Path, force: bool = False
     from pptx.dml.color import RGBColor
 
     prs = Presentation()
-    old_w = prs.slide_width
-    prs.slide_width, prs.slide_height = CANVAS_EMU   # 精确 12192000×6858000；不经 Inches() 取整
-    _fit_master_to_canvas(prs, old_w)
+    old_w, old_h = prs.slide_width, prs.slide_height
+    prs.slide_width, prs.slide_height = canvas_emu()   # px × 9525，整数 EMU；不经 Inches() 取整
+    _fit_master_to_canvas(prs, old_w, old_h)
     _set_theme_fonts(prs, plan)
     _set_theme_colors(prs, plan)
     _style_master(prs, plan)
@@ -480,7 +450,8 @@ def write_error_deck(out: Path, message: str, force: bool = False) -> None:
     prs = Presentation()
     prs.slide_width, prs.slide_height = CANVAS_EMU
     slide = prs.slides.add_slide(prs.slide_layouts[6])
-    box = slide.shapes.add_textbox(Inches(0.8), Inches(0.8), Inches(11.7), Inches(5.9))
+    cw, ch = canvas()
+    box = slide.shapes.add_textbox(Inches(0.8), Inches(0.8), Inches(max(cw - 1.6, 1.0)), Inches(max(ch - 1.6, 1.0)))
     tf = box.text_frame
     tf.word_wrap = True
     tf.text = "编译失败，此文件不是交付物。\n\n" + message[:1500]
@@ -578,7 +549,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"[HARD] E-RUNTIME 运行期失败：{type(exc).__name__}: {str(exc)[:200]}\n{note}")
         return 3
 
-    print(f"\n已写出 {out_path}（{len(plan['pages'])} 页，{canvas()[0]:.3f}×{canvas()[1]:.3f} in = 1280×720 px）"
+    print(f"\n已写出 {out_path}（{len(plan['pages'])} 页，{canvas()[0]:.3f}×{canvas()[1]:.3f} in = {canvas_px()[0]}×{canvas_px()[1]} px）"
           f"  警告 {rep.count('SOFT')}，提示 {rep.count('INFO')}")
     if args.report:
         write_atomic(Path(args.report), json.dumps({

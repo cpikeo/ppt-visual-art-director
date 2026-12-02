@@ -1,15 +1,15 @@
-/* PPT Visual Art Director · Web Presentation runtime v26.3.0 (engine only; deck look lives in the deck's own <style>)
-   Contract: 1280×720 stage, scaled by --dk-s. Motion tokens are CSS variables so a deck can retune rhythm in one place. */
+/* PPT Visual Art Director · Web Presentation runtime v26.4.0 (engine only; deck look lives in the deck's own <style>)
+   Contract: stage = deck-meta.page (default 1280×720, set by deck.js as --dk-w/--dk-h/--dk-ar), scaled by --dk-s. Motion tokens are CSS variables so a deck can retune rhythm in one place. */
 :root{--dk-ease-out:cubic-bezier(.16,1,.3,1);--dk-ease-io:cubic-bezier(.76,0,.24,1);--dk-ease-soft:cubic-bezier(.33,1,.68,1);
   --dk-micro:160ms;--dk-base:520ms;--dk-scene:760ms;--dk-ui:#f3f0e8;--dk-ui-bg:rgba(12,14,16,.78);--dk-accent:#e0592a}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:#0b0c0e;overflow:hidden;overscroll-behavior:none}
 body{font-family:var(--dk-font,system-ui,"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif);-webkit-font-smoothing:antialiased}
 .dk-viewport{position:fixed;inset:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) var(--dk-bar,0px) env(safe-area-inset-left,0px);display:grid;place-items:center;overflow:hidden}
-.dk-stage{touch-action:pan-y pinch-zoom;position:relative;width:1280px;height:720px;flex:none;transform:scale(var(--dk-s,1));transform-origin:center center;overflow:hidden;background:var(--dk-stage-bg,#111);contain:layout paint}
-.dk-fit{width:calc(1280px*var(--dk-s,1));height:calc(720px*var(--dk-s,1));display:grid;place-items:center;position:relative}
-.dk-fit>.dk-stage{position:absolute;left:50%;top:50%;margin:-360px 0 0 -640px}
-.slide{position:absolute;inset:0;width:1280px;height:720px;overflow:hidden;will-change:transform,opacity}
+.dk-stage{touch-action:pan-y pinch-zoom;position:relative;width:var(--dk-w,1280px);height:var(--dk-h,720px);flex:none;transform:scale(var(--dk-s,1));transform-origin:center center;overflow:hidden;background:var(--dk-stage-bg,#111);contain:layout paint}
+.dk-fit{width:calc(var(--dk-w,1280px)*var(--dk-s,1));height:calc(var(--dk-h,720px)*var(--dk-s,1));display:grid;place-items:center;position:relative}
+.dk-fit>.dk-stage{position:absolute;left:50%;top:50%;margin:calc(var(--dk-h,720px)/-2) 0 0 calc(var(--dk-w,1280px)/-2)}
+.slide{position:absolute;inset:0;width:var(--dk-w,1280px);height:var(--dk-h,720px);overflow:hidden;will-change:transform,opacity}
 .dk-js .slide{visibility:hidden}   /* 只有 JS 接管后才默认隐藏：无 JS 时内容可见，见文末 no-JS 段 */
 .dk-js .slide.is-active,.dk-js .slide.is-leaving{visibility:visible}
 .slide.is-active{z-index:2}.slide.is-leaving{z-index:1}
@@ -38,9 +38,9 @@ html.dk-fs.dk-idle,html.dk-fs.dk-idle *{cursor:none!important}
 .dk-overview{position:fixed;inset:0;z-index:60;background:rgba(8,9,10,.94);display:none;overflow:auto;padding:28px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px;align-content:start}
 .dk-overview.is-open{display:grid}
 .dk-thumb{all:unset;cursor:pointer;display:block;color:var(--dk-ui);font:500 12px system-ui}
-.dk-thumb>span{display:block;aspect-ratio:16/9;background:#1a1d20;border:2px solid transparent;border-radius:6px;overflow:hidden;position:relative}
+.dk-thumb>span{display:block;aspect-ratio:var(--dk-ar,16/9);background:#1a1d20;border:2px solid transparent;border-radius:6px;overflow:hidden;position:relative}
 .dk-thumb[aria-current=true]>span,.dk-thumb:focus-visible>span{border-color:var(--dk-accent)}
-.dk-thumb>span>.dk-clone{position:absolute;left:0;top:0;width:1280px;height:720px;transform-origin:0 0;pointer-events:none;visibility:visible}
+.dk-thumb>span>.dk-clone{position:absolute;left:0;top:0;width:var(--dk-w,1280px);height:var(--dk-h,720px);transform-origin:0 0;pointer-events:none;visibility:visible}
 .dk-thumb em{display:block;margin-top:6px;font-style:normal;opacity:.8}
 .dk-panel{position:fixed;right:14px;top:14px;bottom:calc(60px + env(safe-area-inset-bottom,0px));width:min(360px,calc(100vw - 28px));z-index:55;background:var(--dk-ui-bg);color:var(--dk-ui);backdrop-filter:blur(10px);border-radius:10px;padding:16px;display:none;flex-direction:column;gap:10px;font:14px/1.55 system-ui,"Noto Sans CJK SC",sans-serif;overflow:auto}
 .dk-panel.is-open{display:flex}
@@ -61,13 +61,13 @@ html.dk-export .dk-bar,html.dk-export .dk-progress,html.dk-export .dk-panel,html
   html,body{overflow:visible;height:auto;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .dk-bar,.dk-progress,.dk-panel,.dk-help,.dk-overview,.dk-black,.dk-live{display:none!important}
   .dk-viewport,.dk-fit{position:static;display:block;width:auto;height:auto}
-  .dk-stage{position:static;transform:none;margin:0;width:1280px;height:auto;overflow:visible;contain:none}
-  .slide{position:relative;visibility:visible!important;display:block;break-after:page;page-break-after:always;transform:none!important;opacity:1!important;clip-path:none!important;overflow:hidden;width:1280px;height:720px}
+  .dk-stage{position:static;transform:none;margin:0;width:var(--dk-w,1280px);height:auto;overflow:visible;contain:none}
+  .slide{position:relative;visibility:visible!important;display:block;break-after:page;page-break-after:always;transform:none!important;opacity:1!important;clip-path:none!important;overflow:hidden;width:var(--dk-w,1280px);height:var(--dk-h,720px)}
   .slide:last-child{break-after:auto;page-break-after:auto}
   .dk-pending{visibility:visible!important}
 }
 aside.notes,.dk-clone aside.notes{display:none}
 /* no-JS：不隐藏内容；整稿按页纵向排开，每页等比缩放到视口宽度以内（纯 CSS，无脚本也可读） */
 html:not(.dk-js),html:not(.dk-js) body{overflow:auto;height:auto}
-html:not(.dk-js) .slide{position:relative;visibility:visible;display:block;margin:0 auto 16px;max-width:100%;zoom:min(1,calc(100vw / 1280px))}
-html:not(.dk-js) aside.notes{display:block;max-width:1280px;margin:0 auto 24px;padding:8px 14px;color:#cfcac0;font:14px/1.6 system-ui,sans-serif}
+html:not(.dk-js) .slide{position:relative;visibility:visible;display:block;margin:0 auto 16px;max-width:100%;zoom:min(1,calc(100vw / var(--dk-w,1280px)))}
+html:not(.dk-js) aside.notes{display:block;max-width:var(--dk-w,1280px);margin:0 auto 24px;padding:8px 14px;color:#cfcac0;font:14px/1.6 system-ui,sans-serif}

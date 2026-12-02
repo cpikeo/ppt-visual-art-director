@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launchBrowser } from './launch.mjs';
 import { makeExtract } from './web_extract.mjs';
 import { runAudit } from './web_audit.mjs';
+import { resolvePage } from './page.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE =
@@ -44,6 +45,20 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
   };
   const deckPath = path.resolve(deckArg);
   const deckUrl = pathToFileURL(deckPath).href;
+  /* 页面几何：deck-meta.page（缺省 = limits.json canvas.default）。整条导出链只读这里，不再有 1280×720 常数。 */
+  const deckMeta = () => {
+    try {
+      return JSON.parse(/<script[^>]*id="deck-meta"[^>]*>([\s\S]*?)<\/script>/.exec(fs.readFileSync(deckPath, 'utf8'))?.[1] || '{}');
+    } catch {
+      return {};
+    }
+  };
+  let PAGE;
+  try {
+    PAGE = resolvePage(deckMeta().page);
+  } catch (e) {
+    throw new CliError([`deck-meta.page 无效: ${e.message}`]);
+  }
   /* 阈值单一事实来源：scripts/limits.json。pt → px 只在这里换算一次（px = pt × 4/3，容差 0.01px）：
      审计的最小字号（text / footer 两个语义角色）与对比度“大字”门槛都从 limits.json 派生，与 checks.py 的 W-PT / contrast_limit 同源。 */
   const LIM = JSON.parse(fs.readFileSync(path.join(HERE, 'limits.json'), 'utf8')),
@@ -119,7 +134,7 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
       return route.abort();
     });
   }
-  async function open(browser, { w = 1280, h = 720, dpr = 2, q = 'export', mobile = false } = {}) {
+  async function open(browser, { w = PAGE.width_px, h = PAGE.height_px, dpr = 2, q = 'export', mobile = false } = {}) {
     const ctx = await browser.newContext({
       viewport: { width: w, height: h },
       deviceScaleFactor: dpr,
@@ -139,7 +154,7 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
     return { ctx, page, logs };
   }
 
-  /* 固定环境的静态终态渲染：同一 Chromium、1280×720 视口、固定 DPR、reduced-motion、字体与图片就绪、动画终态。
+  /* 固定环境的静态终态渲染：同一 Chromium、页面尺寸视口（PAGE）、固定 DPR、reduced-motion、字体与图片就绪、动画终态。
    pdf（pixel）与 shots（基准）共用这一个函数，所以两者的差异只可能来自 PDF 封装/光栅化本身。 */
   async function renderStatic(browser, dpr, onPage) {
     const { ctx, page, logs } = await open(browser, { dpr, q: 'export' });
@@ -171,22 +186,13 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
           animations: 'disabled',
           caret: 'hide',
           scale: 'device',
-          clip: { x: 0, y: 0, width: 1280, height: 720 },
+          clip: { x: 0, y: 0, width: PAGE.width_px, height: PAGE.height_px },
         });
         await onPage(i, png);
       }
       return { count, env: { ...env, browser: browser.version() }, logs };
     } finally {
       await ctx.close();
-    }
-  }
-  async function deckTitle() {
-    try {
-      return JSON.parse(
-        /<script[^>]*id="deck-meta"[^>]*>([\s\S]*?)<\/script>/.exec(fs.readFileSync(deckPath, 'utf8'))?.[1] || '{}',
-      ).title;
-    } catch {
-      return '';
     }
   }
   const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
@@ -201,6 +207,8 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
     if (!fs.existsSync(bj)) die([`--from-shots 目录没有 baseline.json: ${dir}`]);
     const meta = JSON.parse(fs.readFileSync(bj, 'utf8')),
       pages = [];
+    if (meta.canvas?.w !== PAGE.width_px || meta.canvas?.h !== PAGE.height_px)
+      die([`--from-shots 基准图的页面 ${meta.canvas?.w}×${meta.canvas?.h} ≠ deck-meta.page ${PAGE.width_px}×${PAGE.height_px}`]);
     for (const p of meta.pages) {
       const f = path.join(path.resolve(dir), p.file);
       if (!fs.existsSync(f)) die([`缺少基准图 ${p.file}`]);
@@ -225,7 +233,7 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
     return { dpr, pages, env: r.env, logs: r.logs };
   }
 
-  const { buildPlan, chartSummary } = makeExtract({ SUPPORTED_IMG, deckPath, inside, open, sha });
+  const { buildPlan, chartSummary } = makeExtract({ PAGE, SUPPORTED_IMG, deckPath, inside, open, sha });
   // pptx-image 用 --from-shots 装配时不需要浏览器
   let browser = shared;
   if (!browser && !(cmd === 'pptx-image' && rest.includes('--from-shots'))) browser = await launchBrowser();
@@ -248,7 +256,7 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
       for (const f of exist)
         if (/^slide-(\d+)\.png$/.test(f) && +/(\d+)/.exec(f)[1] > r.count)
           fs.rmSync(path.join(dir, f), { force: true }); // --force 重渲染后清掉多出来的旧页
-      writeAtomic(path.join(dir, 'baseline.json'), J({ dpr: DPR, ...r.env, canvas: { w: 1280, h: 720 }, pages }));
+      writeAtomic(path.join(dir, 'baseline.json'), J({ dpr: DPR, ...r.env, canvas: { w: PAGE.width_px, h: PAGE.height_px }, pages }));
       emit(J({ status: 'DONE', shots: dir, pages: r.count, dpr: DPR, console: r.logs }));
     } else if (cmd === 'pdf' || cmd === 'pptx-image') {
       const isPdf = cmd === 'pdf',
@@ -276,8 +284,8 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
         const pages = shotsSet.pages.map((p, i) => ({
           page: i + 1,
           png_sha256: p.sha256,
-          px_w: 1280 * shotsSet.dpr,
-          px_h: 720 * shotsSet.dpr,
+          px_w: PAGE.width_px * shotsSet.dpr,
+          px_h: PAGE.height_px * shotsSet.dpr,
         }));
         let report;
         if (isPdf && rest.includes('--vector')) {
@@ -290,7 +298,7 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
               await Promise.all([...document.images].map((im) => im.decode().catch(() => 0)));
             });
             await page.pdf({
-              path: tmp, width: '1280px', height: '720px', printBackground: true, preferCSSPageSize: true,
+              path: tmp, width: `${PAGE.width_px}px`, height: `${PAGE.height_px}px`, printBackground: true, preferCSSPageSize: true,
               outline: true, tagged: true,
             });
           } finally {
@@ -298,6 +306,7 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
           }
           report = {
             mode: 'vector',
+            page: PAGE,
             dpr: shotsSet.dpr,
             claim: 'Chromium print path: selectable text layer + outline; layout vs bitmap baseline checked by SSIM',
             pages,
@@ -305,21 +314,22 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
             console: logs,
           };
         } else if (isPdf) {
-          /* 像素一致 PDF：这批 PNG 原样装进 16:9 图像页。文字不可选中、不可矢量编辑。 */
+          /* 像素一致 PDF：这批 PNG 原样装进与页面同尺寸的图像页。文字不可选中、不可矢量编辑。 */
           fs.writeFileSync(
             path.join(work, 'index.html'),
-            `<!doctype html><meta charset=utf-8><style>@page{size:1280px 720px;margin:0}html,body{margin:0;background:#fff}img{display:block;width:1280px;height:720px;break-after:page;image-rendering:pixelated}img:last-child{break-after:auto}</style>${names.map((n) => `<img src="${n}">`).join('')}`,
+            `<!doctype html><meta charset=utf-8><style>@page{size:${PAGE.width_px}px ${PAGE.height_px}px;margin:0}html,body{margin:0;background:#fff}img{display:block;width:${PAGE.width_px}px;height:${PAGE.height_px}px;break-after:page;image-rendering:pixelated}img:last-child{break-after:auto}</style>${names.map((n) => `<img src="${n}">`).join('')}`,
           );
           const ctx = await browser.newContext();
           await lockNetwork(ctx, []);
           const pg = await ctx.newPage();
           await pg.goto(pathToFileURL(path.join(work, 'index.html')).href, { waitUntil: 'load' });
           await pg.evaluate(() => Promise.all([...document.images].map((im) => im.decode())));
-          await pg.pdf({ path: tmp, width: '1280px', height: '720px', printBackground: true, preferCSSPageSize: true });
+          await pg.pdf({ path: tmp, width: `${PAGE.width_px}px`, height: `${PAGE.height_px}px`, printBackground: true, preferCSSPageSize: true });
           await ctx.close();
           if (fs.readFileSync(tmp).subarray(0, 5).toString() !== '%PDF-') throw new Error('生成物不是有效 PDF');
           report = {
             mode: 'pixel',
+            page: PAGE,
             dpr: shotsSet.dpr,
             claim:
               'raster-identical image pages (lossless PNG at DPR×) for the same render environment; text is NOT selectable and NOT vector-editable',
@@ -331,12 +341,13 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
           /* 展示版 PPTX：每页一张整页 PNG（同一批字节），不可编辑，不伪装为可编辑文件。python-pptx 只做打包，不重采样。 */
           const r = spawnSync(
             process.env.PYTHON || 'python3',
-            [path.join(HERE, 'image_pptx.py'), work, tmp, '--title', (await deckTitle()) || 'Deck'],
+            [path.join(HERE, 'image_pptx.py'), work, tmp, '--title', deckMeta().title || 'Deck', '--width-px', String(PAGE.width_px), '--height-px', String(PAGE.height_px)],
             { encoding: 'utf8' },
           );
           if (r.status !== 0) throw new Error('image_pptx.py 失败: ' + (r.stderr || r.stdout).slice(-600));
           report = {
             mode: 'image',
+            page: PAGE,
             dpr: shotsSet.dpr,
             claim: 'one full-slide lossless PNG per slide (same bytes as the PDF pages); NOT editable',
             pages,
@@ -390,7 +401,7 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
           sMan = path.join(stage, 'plan.manifest.json'),
           sOut = path.join(stage, 'out.pptx');
         fs.writeFileSync(sPlan, J(plan));
-        fs.writeFileSync(sMan, J({ version: 3, pages: pageInfo, manifest, flags: report.flags }));
+        fs.writeFileSync(sMan, J({ version: 3, page: PAGE, pages: pageInfo, manifest, flags: report.flags }));
         let compile = null;
         if (cmd === 'pptx') {
           // 绝不替用户追加 --force：暂存目标是新文件，用不着
@@ -463,7 +474,7 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
       }
     } else if (cmd === 'audit') {
       await runAudit(
-        { FORCE, J, LIM, MIN_PX, CONTRAST, deckArg, deckPath, die, open, opt, emit, placeAtomic, setExit, tmpBeside, writeAtomic },
+        { FORCE, J, LIM, MIN_PX, CONTRAST, PAGE, deckArg, deckPath, die, open, opt, emit, placeAtomic, setExit, tmpBeside, writeAtomic },
         browser,
       );
     } else {

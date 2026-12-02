@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · Web Presentation runtime v26.3.0
+/* PPT Visual Art Director · Web Presentation runtime v26.4.0
    Contract: <section class="slide" data-role data-transition data-notes> … elements with data-m (motion) / data-step (build).
    Content is visible by default (no JS → slides stack as a readable page); motion is layered on by WAAPI, so a JS failure never hides content.
    State separation: EXPORT (?export) is URL-only and static; IMMERSIVE follows the real fullscreenchange. They never read each other. */
@@ -6,6 +6,18 @@
 'use strict';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const Q = new URLSearchParams(location.search);
+/* 页面几何：deck-meta.page（{width_px,height_px}），缺省 1280×720。范围与默认值是 scripts/limits.json canvas 的浏览器端镜像
+   （浏览器读不到该文件）；`audit` 实测 .slide 尺寸 = 导出链解析出的页面，漂移 BLOCK。 */
+const PAGE = (() => {
+  let p = {}; try { p = JSON.parse(document.getElementById('deck-meta')?.textContent || '{}').page || {}; } catch (_) {}
+  const ok = (v) => Number.isInteger(v) && v >= 320 && v <= 4096;
+  return ok(p.width_px) && ok(p.height_px) ? { width_px: p.width_px, height_px: p.height_px } : { width_px: 1280, height_px: 720 };
+})();
+{
+  const rs = document.documentElement.style;
+  rs.setProperty('--dk-w', PAGE.width_px + 'px'); rs.setProperty('--dk-h', PAGE.height_px + 'px'); rs.setProperty('--dk-ar', PAGE.width_px + ' / ' + PAGE.height_px);
+  const st = document.createElement('style'); st.textContent = `@page{size:${PAGE.width_px}px ${PAGE.height_px}px;margin:0}`; document.head.append(st);
+}
 const EXPORT = Q.has('export');
 const mqRM = matchMedia('(prefers-reduced-motion: reduce)'), STILL = Q.has('still') || EXPORT;
 let RM = mqRM.matches || STILL;
@@ -181,7 +193,7 @@ function openOverview(force) {
     overview.append(b);
   });
   const w = $('.dk-thumb span', overview).clientWidth;
-  $$('.dk-clone', overview).forEach(c => c.style.transform = `scale(${w / 1280})`);
+  $$('.dk-clone', overview).forEach(c => c.style.transform = `scale(${w / PAGE.width_px})`);
   $('.dk-thumb[aria-current=true]', overview)?.focus();
 }
 function resize() {
@@ -189,7 +201,7 @@ function resize() {
   document.documentElement.style.setProperty('--dk-bar', imm || EXPORT ? '0px' : bar.offsetHeight + 'px');
   if (EXPORT) { document.documentElement.style.setProperty('--dk-s', 1); return; }
   const vp = $('.dk-viewport'), w = vp.clientWidth || innerWidth, h = vp.clientHeight || innerHeight;
-  document.documentElement.style.setProperty('--dk-s', Math.max(.1, Math.min(w / 1280, h / 720)));
+  document.documentElement.style.setProperty('--dk-s', Math.max(.1, Math.min(w / PAGE.width_px, h / PAGE.height_px)));
 }
 function fail(e) {
   errors++; console.warn('[deck] motion error, falling back to final state', e);
@@ -385,7 +397,7 @@ function build() {
   const start = EXPORT ? 0 : (h ? h - 1 : saved);
   (document.fonts?.ready || Promise.resolve()).then(() => { resize(); go(start, { instant: true, force: true }); document.documentElement.dataset.dkReady = '1'; downloads(); });
   window.Deck = {
-    get count() { return slides.length; }, get index() { return cur; }, get errors() { return errors; }, get maxStep() { return maxStep.slice(); }, get immersive() { return isImmersive(); },
+    get count() { return slides.length; }, get page() { return { ...PAGE }; }, get index() { return cur; }, get errors() { return errors; }, get maxStep() { return maxStep.slice(); }, get immersive() { return isImmersive(); },
     get chromeHidden() { return bar.classList.contains('is-idle'); }, get busy() { return performance.now() < busyUntil; }, get step() { return step; },
     go, next: () => nav(1, 'api'), prev: () => nav(-1, 'api'), nav, fullscreen,
     /* export/QA: show slide i instantly in its final state (all builds visible, no motion) */

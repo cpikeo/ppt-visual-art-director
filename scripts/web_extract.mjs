@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export function makeExtract(C) {
-  const { SUPPORTED_IMG, deckPath, inside, open, sha } = C;
+  const { PAGE, SUPPORTED_IMG, deckPath, inside, open, sha } = C;
   /* 设计意图的 HTML 写法（data-*）→ plan 字段。契约单一出处：本表；web.md 字段表与之一致。 */
   const DESIGN_ATTRS = {
     'focus-el': 'focus_element',
@@ -683,9 +683,21 @@ export function makeExtract(C) {
           ar = el.naturalWidth / el.naturalHeight,
           br = b.w / b.h,
           rad = parseFloat(cs.borderTopLeftRadius) || 0;
-        if (rad > 0 || (fit !== 'cover' && Math.abs(ar - br) > 0.02)) {
+        /* Fit / Fill / Stretch 与 model.media_box / crop_geometry 同一解释：cover → fill（裁切）｜contain → fit（完整显示）｜
+           fill → stretch（非等比拉伸，默认禁止，须 data-fit="stretch" 显式声明）。比例一致时三者等价，按 fill 导出。 */
+        const sameRatio = Math.abs(ar - br) <= 0.02;
+        let nativeFit = null,
+          rasterWhy = null;
+        if (rad > 0) rasterWhy = 'border-radius';
+        else if (sameRatio || fit === 'cover') nativeFit = 'fill';
+        else if (fit === 'contain') nativeFit = 'fit';
+        else if (fit === 'fill' && el.dataset.fit === 'stretch') nativeFit = 'stretch';
+        else rasterWhy = 'object-fit:' + fit + ' ≠ cover|contain（不支持）';
+        if (rasterWhy || (fit === 'fill' && !sameRatio && nativeFit !== 'stretch')) {
           const rid = mark(el);
-          flag(rid, 'W-RASTER', `img rasterized (${rad > 0 ? 'border-radius' : 'object-fit:' + fit + ' ≠ cover'})`);
+          if (fit === 'fill' && !sameRatio && nativeFit !== 'stretch')
+            flag(rid, 'E-STRETCH', 'object-fit:fill 会非等比拉伸图片：改 cover（裁切）或 contain（完整显示）；确需拉伸写 data-fit="stretch"');
+          flag(rid, 'W-RASTER', `img rasterized (${rasterWhy || 'stretch 未声明'})`);
           items.push({
             item: {
               id: 'x' + rid,
@@ -720,6 +732,7 @@ export function makeExtract(C) {
             _emode: 'tree',
             _pos: cs.objectPosition,
             _cz: el.dataset.cropZoom || '',
+            fit: nativeFit === 'fill' ? undefined : nativeFit,
             _dt: el.dataset.duotone || '',
             alt: el.alt || undefined,
             asset_reason: el.dataset.reason || el.alt || 'image',
@@ -948,8 +961,8 @@ export function makeExtract(C) {
             clip = {
               x: Math.max(0, it.x * 96),
               y: Math.max(0, it.y * 96),
-              width: Math.min(1280, (it.x + it.w) * 96) - Math.max(0, it.x * 96),
-              height: Math.min(720, (it.y + it.h) * 96) - Math.max(0, it.y * 96),
+              width: Math.min(PAGE.width_px, (it.x + it.w) * 96) - Math.max(0, it.x * 96),
+              height: Math.min(PAGE.height_px, (it.y + it.h) * 96) - Math.max(0, it.y * 96),
             };
           await page.screenshot({ path: path.join(assetsDir, file), clip, omitBackground: true });
           const rf = ex.flags.find((f) => f.id === it._raster);
@@ -991,6 +1004,7 @@ export function makeExtract(C) {
           ...(rinfo ? { raster: { dpr: rinfo.dpr, px_w: rinfo.px_w, px_h: rinfo.px_h, scope: rinfo.scope } } : {}),
           ...(textLen ? { text_len: textLen, text: it.content } : {}),
           ...(it.type === 'chart' ? { chart: chartSummary(it.chart) } : {}),
+          ...(it.fit ? { fit: it.fit, ...(it.crop_focus ? { focus: it.crop_focus } : {}) } : {}),
           x: it.x,
           y: it.y,
           w: it.w,
@@ -1040,6 +1054,7 @@ export function makeExtract(C) {
     }
     const plan = {
       schema_version: 2,
+      page: { width_px: PAGE.width_px, height_px: PAGE.height_px },
       deck_id: meta.deck_id || path.basename(deckPath, '.html'),
       title: meta.title || 'Untitled',
       audience: meta.audience || '未声明',

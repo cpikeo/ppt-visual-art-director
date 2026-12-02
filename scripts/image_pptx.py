@@ -1,26 +1,35 @@
 #!/usr/bin/env python3
-"""展示版 PPTX（不可编辑）：把 web_export.mjs 渲染的整页 PNG 按页序原样装进 16:9 幻灯片。
+"""展示版 PPTX（不可编辑）：把 web_export.mjs 渲染的整页 PNG 按页序原样装进与 HTML 同尺寸的幻灯片（16:9 / 4:3 / 自定义）。
 
 本脚本只做打包：PNG 字节不重采样、不重编码（python-pptx 以原字节嵌入，解包后 SHA-256 与基准一致）。
 它不是第二个创作入口；输入只有 `slide-NN.png` 目录，输出是不可编辑的图像 PPTX。
-用法: image_pptx.py PNG_DIR OUT.pptx [--title TEXT]
+用法: image_pptx.py PNG_DIR OUT.pptx [--title TEXT] [--width-px W --height-px H]（缺省 = limits.json 默认页面）
 """
 import argparse, re, sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import model as M  # noqa: E402  页面几何的唯一权威
+
 from pptx import Presentation
 from pptx.util import Emu
 
-SLIDE_W, SLIDE_H = 12192000, 6858000   # 13.333 × 7.5 in = 1280 × 720 px @ 96 dpi
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("png_dir"); ap.add_argument("out"); ap.add_argument("--title", default="Deck")
+    ap.add_argument("--width-px", type=int); ap.add_argument("--height-px", type=int)
     a = ap.parse_args(argv)
     pngs = sorted((p for p in Path(a.png_dir).iterdir() if re.fullmatch(r"slide-\d+\.png", p.name)), key=lambda p: int(re.findall(r"\d+", p.name)[0]))
     if not pngs:
         print("ERROR 目录里没有 slide-NN.png", file=sys.stderr); return 2
+    spec = {"width_px": a.width_px, "height_px": a.height_px} if a.width_px and a.height_px else None
+    try:
+        M.set_page(spec)
+    except ValueError as exc:
+        print(f"ERROR {exc}", file=sys.stderr); return 2
+    SLIDE_W, SLIDE_H = M.canvas_emu()
     prs = Presentation()
     prs.slide_width, prs.slide_height = Emu(SLIDE_W), Emu(SLIDE_H)
     blank = prs.slide_layouts[6]

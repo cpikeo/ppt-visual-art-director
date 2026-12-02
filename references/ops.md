@@ -18,6 +18,7 @@
 | `E-ASSET` `W-ASSET` `E-IMG` | 来源、权利、生成记录不一致，或生成图作证据；补记录或换真实素材 |
 | `E-CHART` `W-CHART` `W-NOTE` `W-SUM` `W-CHART-CONTRACT` | 口径、截轴说明、颜色映射、合计≠100、`chart.js` 报错；改措辞、拆图、补映射 |
 | `E-OVERLAP` `E-PAGE` `E-GEOM` `E-ID` `E-LAYER` `E-REF` `E-SHAPE` `E-TEXT` | 结构错误：实质重叠、压页码保留框、缺坐标、id 重复、叠放矛盾、引用不存在、空形状/空文本 |
+| `E-STRETCH` `E-FIT` `W-STRETCH` | 图片 Fit/Fill/Stretch（`web.md` 字段表）：未声明的非等比拉伸；`fit/stretch` 与 `crop_zoom` 并用；已声明的拉伸提示 |
 | `E-SCHEMA` `E-EXIST` `E-FORMAT` `E-RUNTIME` | plan 不符 schema；输出已存在；非合格 `.pptx`；未预料异常（退出 3） |
 | `W-PT` `W-FIT` `W-PUNCT` `W-SPACE` `I-SPACE` | 字号低于 `limits.json` `type.min_pt`（语义角色见 `craft.md` 二）；装载估算溢出；标点与中西文空格 |
 | `W-GRAY` `W-CONTRAST` `I-CONTRAST` `W-BUSY` `W-PPI` `W-CROP` | 系列灰度差、文字压图对比度、纹理过强、分辨率、裁切 |
@@ -39,7 +40,10 @@
 ## 四、字体落地（本地 assets + 子集化 + 许可）
 1. 选字体并确认许可（开源免费商用：思源黑体/宋体 SIL OFL；系统字体不得分发）。2. 把字体文件放进 `assets/fonts/`，用 `@font-face` 的本地 `url()` 引用（远程字体被阻断）。3. 子集化（`pip install fonttools brotli`）：`pyftsubset X.otf --text-file=deck.txt --flavor=woff2 --output-file=assets/fonts/X.subset.woff2`，`deck.txt` 为 deck 全部文字去重——**含属性里的字**（`data-chart` 的类别名、`data-alt`），否则这些字落在子集外：无 CJK 回落字体的机器上图表标签会整段消失，且 audit 不会报（字形覆盖校验尚未实现）。4. 在 `assets/fonts/LICENSES.md` 逐个登记：字体名、版本、许可证、来源 URL、是否子集化。5. **PPTX 不嵌入字体**：可编辑 PPTX 取决于目标机是否安装同名字体，缺失即 `UNVERIFIED`；需要稳定外观时交付 PDF。
 
-## 五、能力边界
+## 五、开发与发行边界
+正式包 = `SKILL.md` + `references/` + `scripts/` + `web/` + `requirements.txt` + `package.json`（+ lock）。`dev/`（Tests、Evals 记录）只用于研发，**不进入正式包、不进入常规上下文**；发行门禁只由 `release.mjs` 与 `web_verify.py` 判定，Tests 通过不能替代看图签收，设计签收也不能替代程序核验。
+
+## 六、能力边界
 见 `web.md` 五（唯一出处）。
 
 `design-report.json` 的 `review_list` 是“须人看的页”；`--design-signoff` 绑定该报告的 SHA-256，换稿即失效。

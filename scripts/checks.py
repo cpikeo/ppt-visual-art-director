@@ -310,6 +310,11 @@ def check_text_on_image(plan, page, el, loc, st, asset_root: Path, rep: Report) 
 
 def check_image(el, loc, ew, eh, assets, asset_root: Path, rep: Report) -> None:
     image_id = el.get("image_id", "")
+    fit = el.get("fit", "fill")
+    if fit != "fill" and el.get("crop_zoom"):
+        rep.hard("E-FIT", loc, f"fit={fit} 不裁切，crop_zoom 只对 fill 有意义：改成 fill，或去掉 crop_zoom（不静默忽略）")
+    if fit == "stretch":
+        rep.soft("W-STRETCH", loc, "stretch 非等比拉伸会让画面变形；仅在素材本身是可拉伸的纹理/渐变时使用，并说明理由")
     asset = assets.get(image_id)
     if asset is None:
         rep.hard("E-REF", loc, f"image_id 未在 assets 登记：{image_id}")
@@ -335,7 +340,7 @@ def check_image(el, loc, ew, eh, assets, asset_root: Path, rep: Report) -> None:
     except Exception as exc:
         rep.hard("E-IMG", loc, f"素材无法解码（仅支持 PNG/JPEG/WebP，且像素数在安全上限内）：{path.name}（{type(exc).__name__}）")
         return
-    ppi, loss = image_probe(path, ew, eh, el.get("crop_focus"), el.get("crop_zoom"))
+    ppi, loss = image_probe(path, ew, eh, el.get("crop_focus"), el.get("crop_zoom"), el.get("fit", "fill"))
     if ppi is not None and ppi < LIMITS["image"]["min_ppi"]:
         rep.soft("W-PPI", loc, f"有效 {ppi:.0f} ppi < {LIMITS['image']['min_ppi']}，投影会发虚")
     if loss is not None and loss > LIMITS["image"]["max_crop_loss"] and not el.get("crop_zoom"):   # 声明了 crop_zoom 的局部放大是有意裁切，由 W-PPI 管清晰度

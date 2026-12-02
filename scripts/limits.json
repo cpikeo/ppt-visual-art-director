@@ -1,10 +1,12 @@
 {
  "canvas": {
-  "width_px": 1280,
-  "height_px": 720,
+  "default": {
+   "width_px": 1280,
+   "height_px": 720
+  },
+  "min_px": 320,
+  "max_px": 4096,
   "px_per_in": 96,
-  "width_emu": 12192000,
-  "height_emu": 6858000,
   "bound_tolerance_in": 0.02
  },
  "type": {

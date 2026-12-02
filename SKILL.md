@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
 description: 做/评审演示（汇报、路演、发布、融资）：先定受众、洞察、叙事与视觉概念，以 HTML 为唯一源，导出 Web、PDF（位图/矢量）、展示版与可编辑 PPTX。不做纯文案、Word，也不改既有 PPTX（可读其内容当素材重做）。
-version: 26.3.0
+version: 26.4.0
 ---
 
 # PPT 视觉艺术指导
@@ -25,16 +25,16 @@ version: 26.3.0
 
 | 卡 | 内容 | 落点 |
 | --- | --- | --- |
-| Insight | believed（观众原以为）/ evidence（含数字或具名实体）/ gap | `brief.insight` |
+| Insight | believed（观众原以为）/ evidence（含数字或具名实体，并分清**事实｜推断｜观点**）/ gap | `brief.insight` |
 | Concept | 概念怎样约束图像、色彩、构图、节奏；≥2 条可观察的否决项 | `brief.concept` `brief.constrains` `brief.veto` |
 | System | 字阶、墨阶、网格、图像世界；母题 | `brief.system` `brief.motif` |
 | Story Spine | 逐页 role / claim / weight(1–5) | `data-role` `data-claim` `data-weight` |
 
-风格词不是方案；概念必须追溯到洞察，换主题就不成立。**交付前四问**：第一眼是什么、凭什么？删掉每个图形元素后重心与读序还成立吗？图、背景、字是同一个“场”吗？概念换主题还成立吗？答不出回上一层。[人]
+风格词不是方案；概念必须追溯到洞察，换主题就不成立。**概念四测**（`design.md` 二）：反事实｜惯例｜同构｜不可替代，任一不过回 Insight 卡。**交付前四问**：第一眼是什么、凭什么？删掉每个图形元素后重心与读序还成立吗？图、背景、字是同一个“场”吗？概念换主题还成立吗？答不出回上一层。[人]
 
 ## 三、命令（唯一出处）
 
-画布唯一 **16:9 = 1280×720 px**；只放行本地资源（远程字体/图片/CSS 会被中止并使 `audit` BLOCK）。
+页面几何写在 `deck-meta.page`（`{"width_px","height_px"}`，96 px/in）：缺省 16:9 = 1280×720，4:3 = 960×720，自定义 320–4096 px；Schema → HTML 运行时 → 抽取 → Plan → PPTX → PDF → 核验共用这一份。只放行本地资源（远程字体/图片/CSS 会被中止并使 `audit` BLOCK）。
 
 ```bash
 pip install -r requirements.txt && npm ci && npx playwright install chromium
@@ -47,4 +47,4 @@ node scripts/release.mjs deck.html --out dist/NAME [--vector-pdf]   # 全部交�
 
 检查项 **PASS｜BLOCK｜UNVERIFIED**；发行门禁 **PASS｜PASS_WITH_LIMITATIONS｜BLOCKED**。UNVERIFIED 永远不是 PASS。口径只在 `ops.md`，看图顺序与交付回复在 `review.md`。
 
-**契约出处**：数值只在 `scripts/limits.json`，数据结构只在 `scripts/plan.schema.json`，共享计算只在 `scripts/model.py`；HTML 运行时、PPTX 编译、审计、核验只消费它们，`references/` 只解释判断。文字按语义角色（title｜text｜caption｜footer｜number）取下限，见 `craft.md` 二。
+**契约出处**：数值只在 `scripts/limits.json`，数据结构只在 `scripts/plan.schema.json`，共享计算（页面几何 `resolve_page`、图片 Fit/Fill/Stretch `crop_geometry` + `media_box`、字号、图表映射）只在 `scripts/model.py`（Node 侧页面镜像 `scripts/page.mjs`，由 `dev/tests` 对拍）；HTML 运行时、PPTX 编译、审计、核验只消费它们，`references/` 只解释判断。文字按语义角色（title｜text｜caption｜footer｜number）取下限，见 `craft.md` 二。
