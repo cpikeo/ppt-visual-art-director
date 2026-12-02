@@ -28,8 +28,8 @@ from lxml import etree
 
 from charts import add_chart, add_legend
 from checks import design_signals, validate
-from model import canvas_emu, canvas_px, media_box, show, write_atomic, place_atomic, temp_beside, EMU, list_indent_for, deck_palette, guard_paths, LIMITS, Report, TEXT_TYPES, crop_geometry, canvas, default_asset_root, explicit_box, load_plan, package_problems, parse_xml, is_dark, page_bg, page_numbers, page_views, paragraph_runs, pn_box, pn_ink, qn, resolve_asset, resolve_points, text_style, utf8_stdio, alt_text
-from ooxml import stabilize_package, apply_duotone, apply_fill_alpha, apply_gradient, apply_shadow, apply_stroke, set_corner_radius, set_run_font, strip_style
+from model import presentation_format, canvas_emu, canvas_px, media_box, show, write_atomic, place_atomic, temp_beside, EMU, list_indent_for, deck_palette, guard_paths, LIMITS, Report, TEXT_TYPES, crop_geometry, canvas, default_asset_root, explicit_box, load_plan, package_problems, parse_xml, is_dark, page_bg, page_numbers, page_views, paragraph_runs, pn_box, pn_ink, qn, resolve_asset, resolve_points, text_style, utf8_stdio, alt_text
+from ooxml import app_props_xml, stabilize_package, apply_duotone, apply_fill_alpha, apply_gradient, apply_shadow, apply_stroke, set_corner_radius, set_run_font, strip_style
 
 
 # ---------------------------------------------------------------- 建对象
@@ -378,14 +378,7 @@ def _normalize_app_props(path: Path, plan: Dict[str, Any]) -> None:
     重写成与成品一致的最小件；不声称由任何 Office 产品生成。"""
     pages = plan.get("pages") or []
     notes = sum(1 for p in pages if p.get("speaker_notes"))
-    fmt = "Widescreen"
-    xml = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
-           '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" '
-           'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'
-           f'<TotalTime>0</TotalTime><Application>ppt-visual-art-director</Application>'
-           f'<PresentationFormat>{fmt}</PresentationFormat><Slides>{len(pages)}</Slides>'
-           f'<Notes>{notes}</Notes><HiddenSlides>0</HiddenSlides></Properties>')
-    stabilize_package(path, replace={"docProps/app.xml": xml.encode("utf-8")})
+    stabilize_package(path, replace={"docProps/app.xml": app_props_xml(presentation_format(), len(pages), notes)})
 
 
 def build(plan: Dict[str, Any], asset_root: Path, out: Path, force: bool = False, views: Optional[List[Dict[str, Any]]] = None) -> None:

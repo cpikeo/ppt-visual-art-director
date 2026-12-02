@@ -1,5 +1,5 @@
 /* 页面几何的 Node 侧镜像：规则与 model.py 的 resolve_page 完全相同（范围与默认值只读 limits.json）。
-   tests/test_page_contract.py 用同一组输入对拍两种实现，防止漂移。 */
+   开发仓库 dev/tests/test_page_contract.py 用同一组输入对拍两种实现，防止漂移。 */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

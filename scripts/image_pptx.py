@@ -43,6 +43,8 @@ def main(argv=None) -> int:
     from datetime import datetime, timezone
     cp.created = cp.modified = datetime(2000, 1, 1, tzinfo=timezone.utc)   # 固定时间戳：同输入同字节
     prs.save(a.out)
+    from ooxml import app_props_xml, stabilize_package   # 与可编辑版同一份 app.xml 规则（不再遗留模板的 4:3 / 0 页）
+    stabilize_package(Path(a.out), replace={"docProps/app.xml": app_props_xml(M.presentation_format(), len(pngs))})
     print(f"wrote {a.out} ({len(pngs)} slides)")
     return 0
 

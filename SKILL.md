@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
 description: 做/评审演示（汇报、路演、发布、融资）：先定受众、洞察、叙事与视觉概念，以 HTML 为唯一源，导出 Web、PDF（位图/矢量）、展示版与可编辑 PPTX。不做纯文案、Word，也不改既有 PPTX（可读其内容当素材重做）。
-version: 26.4.0
+version: 26.5.0
 ---
 
 # PPT 视觉艺术指导
@@ -47,4 +47,4 @@ node scripts/release.mjs deck.html --out dist/NAME [--vector-pdf]   # 全部交�
 
 检查项 **PASS｜BLOCK｜UNVERIFIED**；发行门禁 **PASS｜PASS_WITH_LIMITATIONS｜BLOCKED**。UNVERIFIED 永远不是 PASS。口径只在 `ops.md`，看图顺序与交付回复在 `review.md`。
 
-**契约出处**：数值只在 `scripts/limits.json`，数据结构只在 `scripts/plan.schema.json`，共享计算（页面几何 `resolve_page`、图片 Fit/Fill/Stretch `crop_geometry` + `media_box`、字号、图表映射）只在 `scripts/model.py`（Node 侧页面镜像 `scripts/page.mjs`，由 `dev/tests` 对拍）；HTML 运行时、PPTX 编译、审计、核验只消费它们，`references/` 只解释判断。文字按语义角色（title｜text｜caption｜footer｜number）取下限，见 `craft.md` 二。
+**契约出处**：数值只在 `scripts/limits.json`，数据结构只在 `scripts/plan.schema.json`，共享计算（页面几何 `resolve_page`、图片 Fit/Fill/Stretch `crop_geometry` + `media_box`、字号、图表映射）只在 `scripts/model.py`（Node 侧页面镜像 `scripts/page.mjs`，由开发仓库的 `dev/tests` 对拍；本发行包不含测试与评估）；HTML 运行时、PPTX 编译、审计、核验只消费它们，`references/` 只解释判断。文字按语义角色（title｜text｜caption｜footer｜number）取下限，见 `craft.md` 二。

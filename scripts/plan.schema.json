@@ -89,15 +89,17 @@
     "width_px",
     "height_px"
    ],
-   "description": "页面几何（px，96 px/in）。唯一权威：model.resolve_page（范围见 limits.json canvas）；缺省 = canvas.default（16:9 = 1280×720）。4:3 = 960×720。",
+   "description": "页面几何（px，96 px/in）。唯一权威：model.resolve_page；范围 = limits.json canvas.min_px–max_px（dev/tests 对拍一致）；缺省 = canvas.default（16:9 = 1280×720）。4:3 = 960×720。",
    "properties": {
     "width_px": {
      "type": "integer",
-     "minimum": 1
+     "minimum": 320,
+     "maximum": 4096
     },
     "height_px": {
      "type": "integer",
-     "minimum": 1
+     "minimum": 320,
+     "maximum": 4096
     }
    }
   }

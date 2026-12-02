@@ -23,6 +23,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './launch.mjs';
 import { runCommand, CliError } from './web_export.mjs';
+import { decideGate, checkKind as kind } from './gate.mjs';
+import { resolvePage, LIMITS } from './page.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url)),
   ROOT = path.join(HERE, '..');
 const argv = process.argv.slice(2),
@@ -128,7 +130,15 @@ try {
   fs.cpSync(path.join(ROOT, 'web'), path.join(site, 'web'), { recursive: true });
   const adir = path.join(path.dirname(deckPath), 'assets');
   if (fs.existsSync(adir)) fs.cpSync(adir, path.join(site, 'assets'), { recursive: true });
-  const siteHtml = html.replace(/(?:\.\.\/)+web\//g, 'web/');
+  /* 无 JS 回退的打印页面尺寸：deck.css 的静态 @page 只是 16:9 缺省；这里按 deck-meta.page 注入真实几何（4:3 / 自定义） */
+  let pg = resolvePage(null, LIMITS.canvas);
+  try {
+    pg = resolvePage(JSON.parse(/<script[^>]*id=["']deck-meta["'][^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1] || '{}').page, LIMITS.canvas);
+  } catch {
+    /* 非法 page 由 audit 阻断，这里保持缺省 */
+  }
+  const pageCss = `<style id="dk-page-fallback">@page{size:${pg.width_px}px ${pg.height_px}px;margin:0}</style>`;
+  const siteHtml = html.replace(/(?:\.\.\/)+web\//g, 'web/').replace(/<\/head>/i, `${pageCss}</head>`);
   fs.writeFileSync(path.join(site, 'deck.html'), siteHtml);
   const E = (...a) => a,
     A = path.join(work, 'frames'),
@@ -348,32 +358,17 @@ try {
       /* ignored: stays UNVERIFIED */
     }
   }
-  const kind = (c) =>
-    /PowerPoint/.test(c.name)
-      ? 'powerpoint'
-      : /text contrast/.test(c.name)
-        ? 'contrast'
-        : /LibreOffice|visual fidelity/.test(c.name)
-          ? 'libreoffice'
-          : 'other';
   for (const c of checks)
     if (c.status === 'UNVERIFIED' && kind(c) === 'powerpoint' && pptEvidence) {
       c.status = 'PASS';
       c.detail = `evidence: ${pptEvidence.application}, ${pptEvidence.reviewer}, ${pptEvidence.date}`;
     }
-  const blocks = checks.filter((c) => c.status === 'BLOCK'),
-    unv = checks.filter((c) => c.status === 'UNVERIFIED');
-  const disallowed = unv.filter((c) => {
-    const k = kind(c);
-    return !(
-      k === 'powerpoint' ||
-      (k === 'libreoffice' && ALLOW.has('libreoffice')) ||
-      (k === 'contrast' && ALLOW.has('contrast'))
-    );
+  const { gate, blocks, unv, disallowed, needSignoff } = decideGate({
+    checks,
+    allow: ALLOW,
+    reviewCount: designRep.review_list.length,
+    signedOff: !!signoff,
   });
-  const needSignoff = designRep.review_list.length > 0 && !signoff;
-  const gate =
-    blocks.length || disallowed.length ? 'BLOCKED' : unv.length || needSignoff ? 'PASS_WITH_LIMITATIONS' : 'PASS';
   const limitations = [
     ...unv.map((c) => ({
       kind: 'UNVERIFIED',
@@ -382,7 +377,15 @@ try {
       detail: c.detail,
       allowed: !disallowed.includes(c),
     })),
-    ...checks.filter((c) => c.note).map((c) => ({ kind: 'WARN', area: c.area, name: c.name, detail: c.detail })),
+    ...checks.filter((c) => c.note).map((c) => ({ kind: c.warn ? 'WARN' : 'NOTE', area: c.area, name: c.name, detail: c.detail })),
+    ...checks
+      .filter((c) => c.provisional)
+      .map((c) => ({
+        kind: 'UNCALIBRATED_THRESHOLD',
+        area: c.area,
+        name: c.name,
+        detail: '阈值为 provisional、未经真实基准样本校准：本项结果只说明「未超出暂定阈值」，不构成稳定生产质量的证据（见 limits.json _governance）',
+      })),
     ...(vr.downgrades || []).map((d) => ({
       kind: 'DOWNGRADE',
       area: '导出降级',
@@ -416,7 +419,8 @@ try {
             detail: `${signoff.reviewer} @ ${signoff.date} 签收 ${designRep.review_list.length} 页（design-report sha ${designSha.slice(0, 12)}…）`,
           },
         ]
-      : [
+      : needSignoff
+        ? [
           {
             kind: 'HUMAN_REVIEW_PENDING',
             area: '人工签收',
@@ -425,7 +429,8 @@ try {
               signoffNote ||
               '未提供 --design-signoff：review_list 中的页须由人看过（对照 contact-sheet.png / grayscale-sheet.png）并签收；机器不输出「好看 / 不好看」',
           },
-        ]),
+        ]
+        : []),
     ...(DRAFT
       ? [
           {
@@ -441,6 +446,7 @@ try {
       detail:
         '像素一致只对应同一渲染环境（同一 Chromium、视口、DPR、字体、图片、动画终态）的基准；不同设备/播放器的显示差异未验证。',
     },
+    { kind: 'SCOPE', detail: '动画与转场只存在于 Web 运行时；PDF / PPTX 导出的是终态，未导出任何动画。' },
     { kind: 'SCOPE', detail: '可编辑 PPTX 与 HTML 的换行、字重、行高可能存在差异；不承诺跨渲染器 100% 一致。' },
   ];
   // 站点：deck 副本（runtime 路径改写到 ./web）+ 运行时 + assets；只在 gate≠BLOCKED 时注入下载清单

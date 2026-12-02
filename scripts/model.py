@@ -266,6 +266,18 @@ def canvas() -> Tuple[float, float]:
     return w / EMU, h / EMU
 
 
+def presentation_format(w: Optional[int] = None, h: Optional[int] = None) -> str:
+    """docProps/app.xml 的 PresentationFormat：由页面几何推出（16:9 → Widescreen，4:3 → On-screen Show (4:3)，其余 Custom）。
+    compile.py 与 image_pptx.py 共用；不再有固定值。"""
+    if w is None or h is None:
+        w, h = canvas_px()
+    if w * 9 == h * 16:
+        return "Widescreen"
+    if w * 3 == h * 4:
+        return "On-screen Show (4:3)"
+    return "Custom"
+
+
 def page_label() -> str:
     """16:9 / 4:3 / 自定义时的 W×H，仅用于报告。"""
     from math import gcd

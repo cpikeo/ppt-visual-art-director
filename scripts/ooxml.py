@@ -234,6 +234,16 @@ def stable_xlsx(blob: bytes) -> bytes:
     return out.getvalue()
 
 
+def app_props_xml(fmt: str, slides: int, notes: int = 0) -> bytes:
+    """docProps/app.xml 最小件（python-pptx 模板遗留的是 On-screen Show (4:3)、0 页、Macintosh PowerPoint）。不声称由任何 Office 产品生成。"""
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" '
+            'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'
+            f'<TotalTime>0</TotalTime><Application>ppt-visual-art-director</Application>'
+            f'<PresentationFormat>{fmt}</PresentationFormat><Slides>{slides}</Slides>'
+            f'<Notes>{notes}</Notes><HiddenSlides>0</HiddenSlides></Properties>').encode("utf-8")
+
+
 def stabilize_package(path, workbooks=None, replace=None) -> None:
     """把整个包里的 zip 条目时间钉成固定值，内嵌工作簿同样处理：相同输入 → 相同字节。
     只动 zip 元数据与工作簿时间戳，不改任何部件的 XML。

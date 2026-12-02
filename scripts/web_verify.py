@@ -20,10 +20,13 @@ EXIT_BY_STATUS = {"PASS": 0, "BLOCK": 1, "ERROR": 2, "UNVERIFIED": 4}
 RESULTS = {"native", "raster", "downgraded", "skipped", "dropped"}   # manifest 每个源元素必须落在其中之一
 
 
-def check(res, area, name, status, detail):
-    """三态 PASS|BLOCK|UNVERIFIED；INFO/WARN 不是状态，记为 PASS + note。"""
+def check(res, area, name, status, detail, provisional=False):
+    """三态 PASS|BLOCK|UNVERIFIED；INFO/WARN 不是状态，记为 PASS + note。
+    WARN 额外带 warn=True：发行门禁据此降为 PASS_WITH_LIMITATIONS（不再静默通过）。
+    provisional=True：判断依据是未校准的暂定阈值，门禁同样披露为限制。"""
     note = status in ("INFO", "WARN")
-    res.append({"area": area, "name": name, "status": "PASS" if note else status, "detail": detail, **({"note": True} if note else {})})
+    res.append({"area": area, "name": name, "status": "PASS" if note else status, "detail": detail,
+                **({"note": True} if note else {}), **({"warn": True} if status == "WARN" else {}), **({"provisional": True} if provisional else {})})
 
 
 def rollup(res):
@@ -449,6 +452,13 @@ def render_pptx(pptx, outdir):
     return (str(pdf), ver) if pdf.is_file() else (None, f"soffice produced no PDF: {r.stderr.strip()[:200]}")
 
 
+def classify_render(worst_share, worst_ssim, lim):
+    """LibreOffice 对照判定（阈值均 provisional）：未超暂定线 PASS；超线 WARN（门禁降级）；越过「明显还原失败」硬线 BLOCK。"""
+    if worst_share > lim["share_gt40_block"] or worst_ssim < lim["ssim_block"]:
+        return "BLOCK"
+    return "PASS" if worst_share <= lim["share_gt40_max"] and worst_ssim >= lim["ssim_min"] else "WARN"
+
+
 def verify_pptx_render(render_pdf, shots, pages, res, ver):
     from model import LIMITS
     from PIL import Image
@@ -462,9 +472,11 @@ def verify_pptx_render(render_pdf, shots, pages, res, ver):
         stats.append(pixel_stats(im.resize((pw, ph)), b.resize((pw, ph), Image.LANCZOS)))
     check(res, "PPTX", "rendered page count == HTML slides", "PASS" if len(stats) == pages else "BLOCK", f"{len(stats)} vs {pages}")
     worst, wssim = max(r["share_gt40"] for r in stats), min(r["ssim"] for r in stats)
-    ok = worst <= lim["share_gt40_max"] and wssim >= lim["ssim_min"]
-    check(res, "PPTX", f"LibreOffice render ({ver}; rasterizer pypdfium2) vs HTML: share Δ>40 ≤ {lim['share_gt40_max']:.0%}, SSIM ≥ {lim['ssim_min']} (provisional)", "PASS" if ok else "WARN",   # 阈值为 provisional（limits.json _governance）：未过只 WARN，不进 BLOCK 路径
-          "; ".join(f"p{i}:{r['share_gt40'] * 100:.1f}%/ssim {r['ssim']:.3f}" for i, r in enumerate(stats, 1)))
+    verdict = classify_render(worst, wssim, lim)
+    check(res, "PPTX", f"LibreOffice render ({ver}; rasterizer pypdfium2) vs HTML: share Δ>40 ≤ {lim['share_gt40_max']:.0%}, SSIM ≥ {lim['ssim_min']} (provisional); gross failure share > {lim['share_gt40_block']:.0%} or SSIM < {lim['ssim_block']} = BLOCK",
+          verdict,   # 暂定阈值：超线 WARN（门禁降级为 PASS_WITH_LIMITATIONS），严重超线 BLOCK；通过也只算「未超暂定阈值」
+
+          "; ".join(f"p{i}:{r['share_gt40'] * 100:.1f}%/ssim {r['ssim']:.3f}" for i, r in enumerate(stats, 1)), provisional=True)
     check(res, "PPTX", "Microsoft PowerPoint real render", "UNVERIFIED", "not run in this environment (no PowerPoint); LibreOffice is a different layout engine")
     return {"renderer": ver, "per_page": stats}
 

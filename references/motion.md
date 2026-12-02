@@ -18,7 +18,7 @@
 
 ## 三、转场：默认 + 须写理由的例外
 默认 `push`（同一叙事继续）。例外在 `data-transition-why` 写理由：`zoom` 聚焦｜`wipe` 转折｜`fade` 呼吸｜`lift` 收束｜`cut`。`data-role` 只是提示不是映射：`turn` 常用 `wipe`，`breathe/open` 常用 `fade`，`close` 常用 `lift`；没写理由的非默认转场，`audit` 记 note。
-**跨页连续性**（共享元素的位置/尺度延续，FLIP）**尚未实现**：当前用同一对象跨页同一种动、母题位置固定来承担（见四）。
+**跨页连续性**（共享元素的位置/尺度延续，FLIP）**尚未实现，也未证明收益**（引入前须有单页对照证据并过 `max_concurrent` 约束）：当前用同一对象跨页同一种动、母题位置固定来承担（见四）。
 
 ## 四、节奏与硬约束 [机]（`audit` 实测 WAAPI）
 1. 整稿一个主节拍：时长、缓动、方向固定，换种类不换速度；最重页允许一次例外。
@@ -26,4 +26,4 @@
 3. `breathe/hold` 页只动一个元素或不动。
 
 ## 五、降级与可访问性
-内容默认可见，WAAPI 叠加，**不用 CSS 预先隐藏内容**；JS 失败回落终态。`prefers-reduced-motion`、`?still`、`?export` 全部终态 + 即时切换。动画不承载唯一信息。导出的是终态，动画与转场不进 PPTX/PDF。
+内容默认可见，WAAPI 叠加，**不用 CSS 预先隐藏内容**；JS 失败回落终态。`prefers-reduced-motion`、`?still`、`?export` 全部终态 + 即时切换。动画不承载唯一信息。导出的是终态，动画与转场不进 PPTX/PDF；`release.json` 的 limitations 固定写明这一点，不得在交付说明里暗示“已导出动画”。

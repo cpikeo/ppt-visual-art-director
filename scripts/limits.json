@@ -237,7 +237,9 @@
  "web_verify": {
   "pptx_render": {
    "share_gt40_max": 0.24,
-   "ssim_min": 0.79
+   "ssim_min": 0.79,
+   "share_gt40_block": 0.45,
+   "ssim_block": 0.6
   },
   "pdf_vector": {
    "ssim_min": 0.9
@@ -324,7 +326,11 @@
    "image.fusion",
    "originality",
    "motion"
-  ]
+  ],
+  "calibration": {
+   "status": "uncalibrated",
+   "note": "provisional 阈值尚无真实基准样本校准；通过只代表未超暂定阈值。校准流程见 dev/evals/README.md；校准完成前发行包必须披露 UNCALIBRATED_THRESHOLD。"
+  }
  },
  "originality": {
   "near_duplicate": 0.04,
