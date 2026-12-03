@@ -11,8 +11,8 @@ import argparse, io, json, os, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import model as M  # noqa: E402
-from model import LIMITS, Report, guard_paths, write_atomic  # noqa: E402  共用路径守卫与原子写入（与 compile 同一实现）
+from . import model as M
+from .model import LIMITS, Report, guard_paths, write_atomic
 
 IN = int(LIMITS["units"]["emu_per_in"])   # 单位换算只在 limits.json units
 EXIT_BY_STATUS = {"PASS": 0, "BLOCK": 1, "ERROR": 2, "UNVERIFIED": 4}

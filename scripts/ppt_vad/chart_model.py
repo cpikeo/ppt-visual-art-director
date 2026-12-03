@@ -8,9 +8,9 @@ from __future__ import annotations
 import collections
 import math
 from typing import Any, Dict, List, Optional, Tuple
-from contract import LIMITS
-from color import contrast_ratio, deck_palette, lightness, page_bg
-from geometry import resolve_bg
+from .core import LIMITS
+from .core import contrast_ratio, deck_palette, lightness, page_bg
+from .core import resolve_bg, color_system_of, resolve_chart_colors
 
 
 def chart_palette(plan: Dict[str, Any], chart: Dict[str, Any]) -> List[str]:
@@ -95,6 +95,7 @@ def chart_color_map(plan: Dict[str, Any], chart: Dict[str, Any]) -> List[str]:
     """类别/系列 → 颜色的**唯一**映射。编译、校验、核验与自定义图例都读这里，不存在第二份实现。
 
     优先级（高到低）：
+      0. `brief.system.color_system.data` 按数据实体 id 取色（v29：不按位置）；
       1. `chart.color_map`  按名称显式指派：改了类别/系列名就对不上，编译期报 E-CHART；
       2. `chart.palette`    本图专用序列（整稿强调色只属于某类数据时用它隔离）；
       3. `plan.palette`     整稿数据色序列，按 chart_items 的顺序循环取用；
@@ -106,9 +107,10 @@ def chart_color_map(plan: Dict[str, Any], chart: Dict[str, Any]) -> List[str]:
     items = chart_items(chart)
     if not items:
         return []
-    explicit = {str(k): str(v).upper() for k, v in (chart.get("color_map") or {}).items()}
     base = chart_palette(plan, chart) or LIMITS["defaults"]["palette"]
-    return [explicit.get(name, base[i % len(base)]) for i, name in enumerate(items)]
+    # 身份绑定的唯一解析在 core.resolve_chart_colors（chart.js 是同一算法的浏览器端实现，audit 比对）。
+    r = resolve_chart_colors(color_system_of(plan), chart, base)
+    return [it["color"] or base[i % len(base)] for i, it in enumerate(r["items"])]   # 未解析项由 checks 以 E-CHART-COLOR 阻断，不会流入成品
 
 def chart_type_name(chart: Dict[str, Any]) -> str:
     """plan 图表声明 → python-pptx XL_CHART_TYPE 成员名。图表“种类契约”的唯一来源：

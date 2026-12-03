@@ -28,12 +28,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from lxml import etree
 
-import brief_lint
-from charts import add_chart, add_legend
-from checks import validate
-from review_signals import review_signals
-from model import image_size, presentation_format, canvas_emu, canvas_px, media_box, show, write_atomic, place_atomic, temp_beside, EMU, list_indent_for, deck_palette, guard_paths, LIMITS, Report, TEXT_TYPES, crop_geometry, canvas, default_asset_root, explicit_box, load_plan, package_problems, parse_xml, is_dark, page_bg, page_numbers, page_views, paragraph_runs, pn_box, pn_ink, qn, resolve_asset, resolve_points, text_style, utf8_stdio, alt_text
-from ooxml import app_props_xml, stabilize_package, apply_duotone, apply_fill_alpha, apply_gradient, apply_shadow, apply_stroke, set_corner_radius, set_run_font, strip_style
+from . import design as brief_lint
+from .charts import add_chart, add_legend
+from .checks import validate
+from .evidence import review_signals
+from .model import image_size, presentation_format, canvas_emu, canvas_px, media_box, show, write_atomic, place_atomic, temp_beside, EMU, list_indent_for, deck_palette, guard_paths, LIMITS, Report, TEXT_TYPES, crop_geometry, canvas, default_asset_root, explicit_box, load_plan, package_problems, parse_xml, is_dark, page_bg, page_numbers, page_views, paragraph_runs, pn_box, pn_ink, qn, resolve_asset, resolve_points, text_style, utf8_stdio, alt_text
+from .ooxml import app_props_xml, stabilize_package, apply_duotone, apply_fill_alpha, apply_gradient, apply_shadow, apply_stroke, set_corner_radius, set_run_font, strip_style
 
 
 # ---------------------------------------------------------------- 建对象
@@ -487,7 +487,7 @@ def image_deck_main(argv: List[str]) -> int:
     from datetime import datetime, timezone
     from pptx import Presentation
     from pptx.util import Emu
-    from model import set_page
+    from .model import set_page
     ap = argparse.ArgumentParser(prog="compile.py image-deck")
     ap.add_argument("png_dir"); ap.add_argument("out"); ap.add_argument("--title", default="Deck")
     ap.add_argument("--width-px", type=int); ap.add_argument("--height-px", type=int)

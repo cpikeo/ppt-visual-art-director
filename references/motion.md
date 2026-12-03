@@ -1,29 +1,45 @@
-> 何时读：写动效、转场、构建步；与此无关时跳过。
+> 何时读：判断一页要不要动、写动效/转场/构建步、审动效时；与此无关时跳过。解决：运动是否有叙事理由、怎样写成可执行契约、怎样验收。交付：每页的 mode，每个动作的主导意图与终态保证。与主 Skill 的关系：`SKILL.md` 只给判断顺序，规格与边界在这里。
 
-# 动态：Motion Grammar
+# 动态艺术指导（HTML 动态展示；PPTX 不含动画）
 
-动态服务叙事：每个运动答得出**为什么在这里、对谁、先后依据**，答不出就不动。
-
-## 一、七项（缺项即未设计）[人]
-意图（焦点｜数量｜关系｜切换场景｜纵深呼吸）｜对象｜起止状态（终态是完整可读版面）｜触发（进入页｜`data-step` 点击）｜时序（`data-at` `data-dur` `data-stagger`）｜缓动（进入 ease-out，转场 in-out，匀速只给 drift）｜与前后页的关系。
-
-## 二、预设 `data-m`
-| 意图 | 预设 | 判断 |
+**默认是静止。** 先判断，再动：
+| 页面 mode（`.slide[data-motion]`） | 适用 | 规则 |
 | --- | --- | --- |
-| 焦点 | `rise` `mask` `scale` | 只给主论断，同页 ≤ 2 个 |
-| 数量 | `count` `grow` `growx` | 终值必须等于文本终值；`count` 读 `textContent` 首个数字 |
-| 关系 | `draw` `wipe`（`data-dir` l/r/u/d） | 方向 = 阅读或因果方向 |
-| 呼吸 | `drift`（`data-drift="x,y,scale"`） | 背景层，位移 ≤ 5% |
-| 次要 | `fade` `slide` `sink` | 先主后次 |
+| `stillness` | 需要阅读、理解、停顿（数据读数页、结论页、`hold`） | 运行时不创建任何动画；页上写 `data-m` 即矛盾，`audit` BLOCK |
+| `hybrid`（缺省） | 静态构图为主，运动只用于必要的揭示与关系解释 | 运动元素 ≤ 主角与其直接证据 |
+| `motion` | 运动本身表达数量、因果、空间或叙事（转折、高潮） | 每个动作都要答出“为什么运动” |
 
-## 三、转场：默认 + 须写理由的例外
-默认 `push`（同一叙事继续）。例外在 `data-transition-why` 写理由：`zoom` 聚焦｜`wipe` 转折｜`fade` 呼吸｜`lift` 收束｜`cut`。`data-role` 只是提示不是映射：`turn` 常用 `wipe`，`breathe/open` 常用 `fade`，`close` 常用 `lift`；没写理由的非默认转场，`audit` 记 note。
-**跨页连续性**（共享元素的位置/尺度延续，FLIP）**尚未实现，也未证明收益**（引入前须有单页对照证据并过 `max_concurrent` 约束）：当前用同一对象跨页同一种动、母题位置固定来承担（见四）。
+## 一、意图（一个动作一个主导意图）
+目的类型：Functional（状态）｜Explanatory（结构因果）｜Expressive（情绪重量）｜Narrative（时间叙事）。
+动作意图 `data-mi`：`focus` 建立焦点｜`reveal` 揭示｜`compare` 对照｜`quantify` 数量｜`connect` 关系｜`transform` 结构变化｜`orient` 方位｜`atmosphere` 环境。没写 `data-mi` = 没想清楚（`audit` NOTE），写错值 BLOCK。
 
-## 四、节奏与硬约束 [机]（`audit` 实测 WAAPI）
-1. 整稿一个主节拍：时长、缓动、方向固定，换种类不换速度；最重页允许一次例外。
-2. 同屏并发 ≤ 8、一页构建步 ≤ 5、只动 `transform opacity clip-path stroke-dashoffset` 白名单：越界 BLOCK。进入编排 ≤ 3.2 s、跨页同对象同动：note。数值是经验值（provisional，见 `limits.json`）。
-3. `breathe/hold` 页只动一个元素或不动。
+## 二、Motion Grammar（缺项即未设计）[人]
+Purpose 为什么｜Target 谁｜From/To 起止（To = 完整可读终态）｜Trigger（进入页 `data-m`｜点击 `data-step`）｜Timing（`data-at` `data-dur` `data-stagger`，单位秒）｜Easing（进入 ease-out，转场 in-out，匀速只给 drift）｜Path｜Continuity（跨页同对象同动）｜Interruption｜Reverse｜Reduced Motion｜Fallback。
 
-## 五、降级与可访问性
-内容默认可见，WAAPI 叠加，**不用 CSS 预先隐藏内容**；JS 失败回落终态。`prefers-reduced-motion`、`?still`、`?export` 全部终态 + 即时切换。动画不承载唯一信息。导出的是终态，动画与转场不进 PPTX/PDF；`release.json` 的 limitations 固定写明这一点，不得在交付说明里暗示“已导出动画”。
+## 三、预设 `data-m`（每个预设有意图与边界，不再新增方向/时长变体）
+| 预设 | 意图 | 起 → 止 | 边界 / 降级 |
+| --- | --- | --- | --- |
+| `fade` | reveal | opacity 0→1 | 次要信息 |
+| `rise` `sink` | focus / reveal | 位移 + opacity | 同页聚焦 ≤ 2 个；位移 ≤ 24px |
+| `slide`（`data-dir`） | orient | 方向进入 | 方向 = 阅读或因果方向 |
+| `scale` | focus | 缩放 + opacity | 只给主论断 |
+| `wipe` `mask` | compare / reveal | clip-path | 终态无遮挡 |
+| `draw` | connect | stroke-dashoffset | 仅 SVG 路径 |
+| `grow` `growx` | quantify | 沿基线生长 | 终值 = 图表终值 |
+| `count` | quantify | 数字滚动 | 终值 = 文本终值 |
+| `drift` | atmosphere | 慢位移 | 背景层 ≤ 5%，不计入入场 |
+
+## 四、时间叙事
+Narrative Arc → Scene → Sequence → Beat → Action → Hold → Transition：开场建立（静）→ 信息积累 → 证据揭示（动）→ 视角转折 → 高潮释放 → 停顿消化（hold，静）→ 结尾回扣。进入动画、点击揭示、页面转场是三个时间层，各有节拍：整稿一个主节拍（时长/缓动/方向固定），最重页允许一次例外。时间要看信息量、读完所需时间、动作重量、页面职责、前后页节奏与演讲者的真实操作，不由程序平均分配。默认转场 `push`；例外在 `data-transition-why` 写理由。
+
+## 五、状态与单一写入者（`deck.js` 已实现）
+`data-mstate`：pending → revealing → settled（无动画对象 = visible）。一个对象的一个动态通道只由运行时的 WAAPI 写入；作者 CSS 不得再写同一通道（`@keyframes` / `transition` 属性必须在白名单内：`transform opacity clip-path stroke-dashoffset`）。每个新动画给元素换令牌，旧动画的完成回调不得覆盖新状态；`settle()`（快速翻页、返回、`Deck.show`、减少动态）一律取消动画并落到 settled 终态。内容默认可见，不用 CSS 预先隐藏内容；JS 失败回落终态。
+
+## 六、无障碍与降级 [机]
+`prefers-reduced-motion`：不创建任何动画，且逐步揭示由演讲者控制、静态终态含全部信息（不是只关 transition）。`?still` `?export`：全部终态 + 即时切换。无 JavaScript：每页标题与内容可读。动画不承载唯一信息；不自动循环、不闪烁（drift 为单向慢位移）。`audit` 实测：中断（快速前进/后退后无运行中动画、无残留 revealing、无运行时错误）、减少动态、无 JS、375/768/1440。
+
+## 七、阈值治理
+并发 ≤ 8、构建步 ≤ 5、入场 ≤ 3.2 s、帧间隔 p95 < 50 ms 是**未校准的经验值**：超出只写 NOTE 并在 `release.json` 标 `UNCALIBRATED_THRESHOLD`，**不 BLOCK**。BLOCK 只用于定义性约束：属性白名单、枚举（mode/intent/preset）、稳定终态、减少动态、无 JS 可读。
+
+## 八、HTML 与 PPTX 的边界
+动画与转场只存在于 HTML 运行时；PDF / PPTX 导出的是终态。**未实现 PowerPoint 原生动画导出，状态为 UNVERIFIED**：将来要做，须先有动效中间表示、OOXML 时间线映射、对象绑定、播放顺序、触发与重复，并经 PowerPoint 实机验证；在此之前不得在交付说明里暗示“已导出动画”。

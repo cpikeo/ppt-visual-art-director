@@ -292,8 +292,11 @@
   "_note": "经验值 / provisional：无校准集，只进 NOTE（WARN 级），不进 BLOCK；definitional 为标准或定义给定",
   "definitional": [
    "canvas",
+   "chart.contract",
+   "color_system",
    "contrast",
-   "chart.contract"
+   "motion.enums",
+   "motion.property_whitelist"
   ],
   "provisional": [
    "brief_lint",
@@ -306,8 +309,14 @@
   ],
   "calibration": {
    "status": "uncalibrated",
-   "note": "provisional 阈值尚无真实基准样本校准；通过只代表未超暂定阈值。校准流程见 dev/evals/README.md；校准完成前发行包必须披露 UNCALIBRATED_THRESHOLD。"
-  }
+   "note": "provisional 阈值尚无真实基准样本校准；通过只代表未超暂定阈值。校准样本与流程由开发仓库/CI 维护，不随技能包发行；校准完成前发行包必须披露 UNCALIBRATED_THRESHOLD。"
+  },
+  "provisional_motion_keys": [
+   "max_concurrent",
+   "max_steps",
+   "max_entrance_s",
+   "frame_p95_ms"
+  ]
  },
  "motion": {
   "max_concurrent": 8,
@@ -318,7 +327,51 @@
    "transform",
    "clipPath",
    "strokeDashoffset"
-  ]
+  ],
+  "_note": "阈值（max_*）= provisional 经验值：只产生 NOTE，不 BLOCK；property_whitelist / modes / intents / states = 定义性约束（单写者、合成层属性、枚举），可 BLOCK",
+  "modes": [
+   "stillness",
+   "motion",
+   "hybrid"
+  ],
+  "intents": [
+   "focus",
+   "reveal",
+   "compare",
+   "quantify",
+   "connect",
+   "transform",
+   "orient",
+   "atmosphere"
+  ],
+  "states": [
+   "hidden",
+   "pending",
+   "revealing",
+   "visible",
+   "active",
+   "settled",
+   "interrupted"
+  ],
+  "presets": [
+   "fade",
+   "rise",
+   "sink",
+   "slide",
+   "scale",
+   "wipe",
+   "mask",
+   "grow",
+   "growx",
+   "draw",
+   "count",
+   "drift"
+  ],
+  "interrupt": {
+   "rapid_presses": 6,
+   "settle_ms": 1200
+  },
+  "frame_p95_ms": 50
  },
  "brief_lint": {
   "_note": "文本 Lint 的复制判定；不是语义阈值。dup_ratio = 归一化后相似度；rationale_copy_pages = 多少页的 rationale 完全相同才提示",

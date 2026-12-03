@@ -10,11 +10,22 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
-import brief_lint
-from imagery import ASSET_TYPES
-from model import derive_asset_brief, aspect_mismatch, corners_transparent, image_size, pending_fields, page_views, chart_data_problems, LABEL_INK_MIN, backdrop_image, zone_contrast, zone_probe, page_bg, CARRIERS, LIMITS, Report, TEXT_TYPES, intersection, union_box, all_elements, canvas, chart_color_map, chart_flags, chart_readout_problems, gray_conflicts, chart_style, chart_surface, chart_surface_known, chart_items, chart_palette, contrast_ratio, contrast_limit, explicit_box, fit_height_in, image_probe, image_signature, page_numbers, paragraph_runs, pn_box, resolve_asset, resolve_bg, resolve_points, rot_box, rotated_ancestors, substantive_overlap, text_style
+from . import design as brief_lint
+from .design import ASSET_TYPES
+from .core import color_system_of, color_system_problems, resolve_chart_colors
+from .model import derive_asset_brief, aspect_mismatch, corners_transparent, image_size, pending_fields, page_views, chart_data_problems, LABEL_INK_MIN, backdrop_image, zone_contrast, zone_probe, page_bg, CARRIERS, LIMITS, Report, TEXT_TYPES, intersection, union_box, all_elements, canvas, chart_color_map, chart_flags, chart_readout_problems, gray_conflicts, chart_style, chart_surface, chart_surface_known, chart_items, chart_palette, contrast_ratio, contrast_limit, explicit_box, fit_height_in, image_probe, image_signature, page_numbers, paragraph_runs, pn_box, resolve_asset, resolve_bg, resolve_points, rot_box, rotated_ancestors, substantive_overlap, text_style
 
 LAYER_STRATEGIES = ("layered", "interlock", "diagonal", "bleed")   # 声明了这些构图，图片之间的层叠才算有依据
+
+
+def _check_color_system(rep: Report, plan: Dict[str, Any]) -> None:
+    """色彩系统契约：色值、对比度、语义冲突为工程事实（BLOCK 仅限定义性约束）；其余只给 NOTE。品牌辨识度与概念一致性是 [人] 的判断。"""
+    cs = color_system_of(plan)
+    if not cs:
+        rep.info("N-COLOR", "整稿", "未声明 brief.system.color_system：世界/结构/事件三层职责与四类中性没有被契约化，图表只能按位置色序取色（无身份绑定）")
+        return
+    for level, code, msg in color_system_problems(cs):
+        (rep.hard if level == "BLOCK" else rep.soft)(("E-" if level == "BLOCK" else "W-") + code, "色彩系统", msg)
 
 
 def validate(plan: Dict[str, Any], asset_root: Path, production: bool = False, views: Optional[List[Dict[str, Any]]] = None,
@@ -31,6 +42,7 @@ def validate(plan: Dict[str, Any], asset_root: Path, production: bool = False, v
     pn_cfg = page_numbers(plan)
 
     _check_deck_pending(rep, lint, production)
+    _check_color_system(rep, plan)
 
     rhythm = plan.get("rhythm")
     if rhythm and len(rhythm) != len(pages):
@@ -548,6 +560,8 @@ def check_chart(loc: str, el: Dict[str, Any], plan: Dict[str, Any], page: Dict[s
     if unknown:
         rep.hard("E-CHART", loc, f"color_map 里有对不上的{'类别' if kind in ('pie', 'donut') else '系列'} {unknown}："
                                  f"指派会静默失效、颜色退回序列取色，这正是扇区与图例错色的根因")
+    for issue in resolve_chart_colors(color_system_of(plan), chart, base or LIMITS["defaults"]["palette"])["issues"]:
+        rep.hard("E-CHART-COLOR", loc, issue)
     if kind in ("pie", "donut"):
         seen: Dict[str, str] = {}
         for name, color in zip(items, colors):

@@ -8,7 +8,7 @@ const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [..
 const Q = new URLSearchParams(location.search);
 /* 页面几何：deck-meta.page（{width_px,height_px}），缺省与范围来自下面的生成块（limits.json canvas，浏览器读不到该文件）；
    `audit` 实测 .slide 尺寸 = 导出链解析出的页面，漂移 BLOCK。 */
-/* >>> GENERATED DK_PAGE：由 scripts/gen_contract.mjs 从 scripts/limits.json 生成，禁止手改（改 limits.json 后运行 npm run contract） */
+/* >>> GENERATED DK_PAGE：由 `python -m ppt_vad contract` 从 schemas/limits.json 生成，禁止手改 */
 const DK_PAGE = {
  "min_px": 320,
  "max_px": 4096,
@@ -18,6 +18,40 @@ const DK_PAGE = {
  }
 };
 /* <<< GENERATED DK_PAGE */
+/* >>> GENERATED DK_MOTION：由 `python -m ppt_vad contract` 从 schemas/limits.json 生成，禁止手改 */
+const DK_MOTION = {
+ "modes": [
+  "stillness",
+  "motion",
+  "hybrid"
+ ],
+ "intents": [
+  "focus",
+  "reveal",
+  "compare",
+  "quantify",
+  "connect",
+  "transform",
+  "orient",
+  "atmosphere"
+ ],
+ "states": [
+  "hidden",
+  "pending",
+  "revealing",
+  "visible",
+  "active",
+  "settled",
+  "interrupted"
+ ],
+ "property_whitelist": [
+  "opacity",
+  "transform",
+  "clipPath",
+  "strokeDashoffset"
+ ]
+};
+/* <<< GENERATED DK_MOTION */
 const PAGE = (() => {
   let p = {}; try { p = JSON.parse(document.getElementById('deck-meta')?.textContent || '{}').page || {}; } catch (_) {}
   const ok = (v) => Number.isInteger(v) && v >= DK_PAGE.min_px && v <= DK_PAGE.max_px;
@@ -50,7 +84,18 @@ let stage, fit, bar, progress, overview, panel, help, black, live, count, dots;
 
 const num = (v, d) => (v === undefined || v === '' || isNaN(+v) ? d : +v);
 
+/* 动效生命周期（Single Primary Writer）：一个元素的动态通道只由本函数创建的 WAAPI 动画写入；
+   data-mstate = pending → revealing → settled；settle()/中断/减少动态一律落到 settled（最终稳定终态）。
+   每次新动画给元素换一个令牌，旧动画的完成回调发现令牌已变就不得改写状态。stillness 页不创建任何动画。 */
 function animEl(el, slideEl, auto) {
+  if (slideEl && slideEl.dataset.motion === 'stillness') { if (el.dataset.m) el.dataset.mstate = 'settled'; return null; }
+  const tok = (el._mtok = (el._mtok || 0) + 1), a = animRaw(el, slideEl, auto);
+  if (!a) { if (el.dataset.m) el.dataset.mstate = 'settled'; return a; }
+  el.dataset.mstate = 'revealing';
+  a.finished.then(() => { if (el._mtok === tok && el.dataset.mstate === 'revealing') el.dataset.mstate = 'settled'; }, () => {});
+  return a;
+}
+function animRaw(el, slideEl, auto) {
   const m = el.dataset.m;
   if (!m || RM) return null;
   const delay = num(el.dataset.at, auto) * 1000, dur = num(el.dataset.dur, m === 'count' ? 1.1 : .72) * 1000;
@@ -89,6 +134,7 @@ function count1(el, opt) {
   return a;
 }
 function settle(s) {
+  $$('[data-m]', s).forEach(e => { e._mtok = (e._mtok || 0) + 1; e.dataset.mstate = 'settled'; });
   $$('[data-step]', s).forEach(e => e.classList.remove('dk-pending'));
   s.getAnimations({ subtree: true }).forEach(a => { try { a.cancel(); } catch (_) {} });
   $$('[data-m=count]', s).forEach(e => { if (e.dataset.final) e.textContent = e.dataset.final; });
@@ -110,7 +156,7 @@ function reveal(s, n, anim = true) {
   });
 }
 function hideStep(s, n) {
-  $$(`[data-step="${n}"]`, s).forEach(el => { el.getAnimations().forEach(a => a.cancel()); el.classList.add('dk-pending'); });
+  $$(`[data-step="${n}"]`, s).forEach(el => { el.getAnimations().forEach(a => a.cancel()); el.classList.add('dk-pending'); el._mtok = (el._mtok || 0) + 1; if (el.dataset.m || el.dataset.step) el.dataset.mstate = 'pending'; });
 }
 function prepSteps(s, upTo) {
   $$('[data-step]', s).forEach(el => el.classList.toggle('dk-pending', +el.dataset.step > upTo));
@@ -409,6 +455,8 @@ function build() {
   window.Deck = {
     get count() { return slides.length; }, get page() { return { ...PAGE }; }, get index() { return cur; }, get errors() { return errors; }, get maxStep() { return maxStep.slice(); }, get immersive() { return isImmersive(); },
     get chromeHidden() { return bar.classList.contains('is-idle'); }, get busy() { return performance.now() < busyUntil; }, get step() { return step; },
+    /* 当前页动效状态计数（审计与无障碍读取）：hidden 不计，pending = 等待下一次点击揭示 */
+    get motionStates() { const o = {}; $$('[data-m]', slides[cur] || document).forEach(e => { const k = e.dataset.mstate || 'visible'; o[k] = (o[k] || 0) + 1; }); return o; },
     go, next: () => nav(1, 'api'), prev: () => nav(-1, 'api'), nav, fullscreen,
     /* export/QA: show slide i instantly in its final state (all builds visible, no motion) */
     show(i) { go(i, { instant: true, final: true, force: true }); slides.forEach((s, k) => { if (k !== i) s.classList.remove('is-active', 'is-leaving'); }); settle(slides[i]); return i; },

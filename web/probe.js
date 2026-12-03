@@ -1,30 +1,7 @@
-/* DOM → plan.json：浏览器内逐元素抽取（extractSlide）、设计意图与素材登记。由 web_export.mjs 注入共享上下文。 */
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { LIMITS } from './page.mjs';
-const PPI = LIMITS.canvas.px_per_in;   // px/in 唯一出处 limits.json
-
-export function makeExtract(C) {
-  const { PAGE, SUPPORTED_IMG, deckPath, inside, open, sha } = C;
-  /* 设计意图的 HTML 写法（data-*）→ plan 字段。契约单一出处：本表；web.md 字段表与之一致。 */
-  const DESIGN_ATTRS = {
-    'focus-el': 'focus_element',
-    temperament: 'temperament',
-    negative: 'negative_space',
-    'hero-ratio': 'hero_ratio',
-    'reading-path': 'reading_path',
-    exception: 'exception',
-    motif: 'brief.motif',
-  };
-  /* 枚举唯一出处：plan.schema.json。extract 只读不抄，避免两份真相。 */
-  const SCHEMA = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'plan.schema.json'), 'utf8'));
-  const ROLES = SCHEMA.$defs.page.properties.role.enum;
-  const COMP = SCHEMA.$defs.page.properties.composition.properties;
-  const TEXT_TYPES = SCHEMA.$defs.textType.enum;
-  const TEMPERAMENTS = COMP.temperament.enum;
-  const NEG_ROLES = COMP.negative_space.properties.role.enum;
-  /* ---------------- in-page extraction (runs in the browser) ---------------- */
+/* 浏览器端探针（在 Chromium 内执行，不是服务端运行时）：由 Python 经 Playwright 注入并调用。
+   extractSlide = DOM → plan 元素；auditSlide / motionRow / motionCss / pixelContrast / framePacing = 审计测量。
+   这里只测量并返回事实，不做任何 PASS/BLOCK 判定——判定只在 Python（web_audit.py / web_export.py）。 */
+(() => {
   function extractSlide([idx, TEXT_TYPES]) {
     const S = document.querySelectorAll('.dk-stage > .slide')[idx];
     const SR = S.getBoundingClientRect(),
@@ -625,6 +602,7 @@ export function makeExtract(C) {
         // 图表契约只在 HTML 侧解析一次（web/chart.js → contract.js ← limits.json）：缺省值显式写进 plan，PPTX 侧不再另行推导
         const DC = window.DeckChart,
           R = DC && DC.resolve(chart, { mode: DC.mode(el) });
+        if (R && R.color_issues) R.color_issues.forEach((msg) => flag(el.id, 'E-CHART-COLOR', msg));
         if (!R)
           flag(
             el.id,
@@ -638,6 +616,8 @@ export function makeExtract(C) {
             data_labels: R.data_labels,
             palette: R.palette,
             color_map: R.color_map,
+            ...(R.item_ids.every(Boolean) && R.item_ids.length ? { item_ids: R.item_ids } : {}),
+            color_source: R.color_source,
             ...(R.unit && !chart.unit ? { unit: R.unit } : {}),
             ...(R.axis_min != null ? { value_axis: { ...(chart.value_axis || {}), min: R.axis_min } } : {}),
           };
@@ -800,346 +780,381 @@ export function makeExtract(C) {
       id: S.id || 'p' + (idx + 1),
     };
   }
-
-  /* ---------------- commands ---------------- */
-  /* data-focus-el / data-temperament / data-negative / data-hero-ratio / data-reading-path / data-exception → plan.composition。
-   写错的值不静默吞掉：记 W-DESIGN 并丢弃该字段，由 --production 的 E-PENDING / W-FOCUS 兜底。 */
-  function designComposition(ex, els, report, i) {
-    const d = ex.design || {},
-      comp = { strategy: 'free', source: 'author' },
-      bad = (m) => report.flags.push({ page: i + 1, id: ex.id, code: 'W-DESIGN', msg: m });
-    const planId = (hid) => (els.find((e) => e.id === hid || e.id.endsWith('_' + hid)) || {}).id;
-    if (d.focusEl) {
-      const pid = planId(d.focusEl);
-      if (pid) {
-        comp.focus_mode = 'single';
-        ex._focusElement = pid;
-      } else bad(`data-focus-el="${d.focusEl}" 没有对应的已导出元素（须是文字 / 图 / 图表的 id）`);
-    }
-    if (d.temperament) {
-      if (TEMPERAMENTS.includes(d.temperament)) comp.temperament = d.temperament;
-      else bad(`data-temperament="${d.temperament}" 不在 ${TEMPERAMENTS.join('|')}`);
-    }
-    if (d.negative) {
-      const [role, ...w] = d.negative.split(':');
-      if (NEG_ROLES.includes(role.trim()))
-        comp.negative_space = { role: role.trim(), ...(w.join(':').trim() ? { where: w.join(':').trim() } : {}) };
-      else bad(`data-negative 的角色 "${role}" 不在 ${NEG_ROLES.join('|')}（写法 role 或 role:位置）`);
-    }
-    if (d.heroRatio) {
-      const n = Number(d.heroRatio);
-      if (Number.isFinite(n) && n >= 1) comp.hero_ratio = n;
-      else bad(`data-hero-ratio="${d.heroRatio}" 须为 ≥ 1 的数（主角:次要的量级比）`);
-    }
-    if (d.readingPath) {
-      const ids = d.readingPath
-          .split(/[,→>]+/)
-          .map((x) => x.trim())
-          .filter(Boolean),
-        miss = ids.filter((x) => !planId(x));
-      if (miss.length) bad(`data-reading-path 引用了不存在的元素: ${miss.join(',')}`);
-      else comp.reading_path = ids.map(planId);
-    }
-    if (d.exception) comp.exception = d.exception.trim();
-    return comp;
-  }
-
-  async function buildPlan(browser, assetsDir) {
-    const { page, logs } = await open(browser, { dpr: 2, q: 'export' });
-    const meta = await page.evaluate(() => JSON.parse(document.getElementById('deck-meta')?.textContent || '{}'));
-    const count = await page.evaluate(() => window.Deck.count);
-    fs.mkdirSync(assetsDir, { recursive: true });
-    await page.addStyleTag({
-      content: `html.dk-iso,html.dk-iso body,html.dk-iso .dk-stage,html.dk-iso .dk-viewport,html.dk-iso .dk-fit{background:transparent!important}html.dk-iso .slide{background:transparent!important}html.dk-iso .slide *{visibility:hidden!important}html.dk-iso .slide [data-dk-iso],html.dk-iso .slide [data-dk-iso] *{visibility:visible!important}html.dk-iso .slide [data-dk-iso=self] *{visibility:hidden!important}`,
-    });
-    const assets = {},
-      pages = [],
-      manifest = [],
-      pageInfo = [],
-      report = { flags: [], logs };
-    let aid = 0;
-    const motifs = [];
-    for (let i = 0; i < count; i++) {
-      await page.evaluate((k) => window.Deck.show(k), i);
-      await page.waitForTimeout(60);
-      const ex = await page.evaluate(extractSlide, [i, TEXT_TYPES]);
-      motifs.push(
-        ...(ex.design?.motif || '')
-          .split(/[,，]/)
-          .map((y) => y.trim())
-          .filter(Boolean),
-      );
-      const els = [];
-      for (const e of ex.items) {
-        if (e.skipped) {
-          manifest.push({
-            page: i + 1,
-            page_id: ex.id,
-            id: e.id,
-            type: e.type,
-            strategy: e.strategy,
-            result: e.skipped,
-            src: e.src,
-            reason: e.reason,
+const auditSlide = ([idx, MINPX, CT]) => {
+        const S = document.querySelectorAll('.dk-stage > .slide')[idx],
+          SR = S.getBoundingClientRect(),
+          out = {
+            overflow: [],
+            small: [],
+            broken: [],
+            chartErr: [],
+            contrast: [],
+            contrastUnknown: [],
+            unkRects: [],
+            fonts: [],
+            motion: { n: 0, steps: 0, ends: 0, bad: [] },
+            textLen: 0,
+          };
+        const rgba = (c) => {
+          const m = /rgba?\(([^)]+)\)/.exec(c);
+          if (!m) return null;
+          const p = m[1]
+            .split(/[ ,\/]+/)
+            .filter(Boolean)
+            .map(Number);
+          return { r: p[0], g: p[1], b: p[2], a: p[3] ?? 1 };
+        };
+        const lum = (c) => window.DeckColor.lum(c.r, c.g, c.b);   // 系数来自 limits.json（chart.js 生成块）
+        const avail = (name) => {
+          const t = 'mmmmwwwiii测试あ한',
+            c = document.createElement('canvas').getContext('2d');
+          const w = (f) => {
+            c.font = `40px ${f}`;
+            return c.measureText(t).width;
+          };
+          return w(`"${name}", monospace`) !== w('monospace') || w(`"${name}", serif`) !== w('serif');
+        };
+        /* 文字真实越出框的高度（布局 px）。scrollHeight 会把行内盒的 content area 也算进来：
+           line-height 小于字体内容区（CJK 字体约 1.45em，展示行距 1.05–1.15）时，行内盒越出行盒，会把没有溢出的文本框误判为溢出。
+           这里改量“行盒”（高 = line-height，以各行内盒的中线为中心）相对框的越界量。 */
+        const lineOverflow = (el, cs) => {
+          const box = el.getBoundingClientRect(),
+            k = el.offsetHeight ? box.height / el.offsetHeight : 1,
+            rg = document.createRange();
+          rg.selectNodeContents(el);
+          const lh = (parseFloat(cs.lineHeight) || 0) * k;
+          let top = Infinity,
+            bottom = -Infinity;
+          for (const q of rg.getClientRects()) {
+            if (!q.width) continue;
+            const half = (lh || q.height) / 2,
+              mid = (q.top + q.bottom) / 2;
+            top = Math.min(top, mid - half);
+            bottom = Math.max(bottom, mid + half);
+          }
+          if (bottom < top) return 0;
+          const bt = (parseFloat(cs.borderTopWidth) || 0) * k,
+            bb = (parseFloat(cs.borderBottomWidth) || 0) * k;
+          return Math.max(bottom - (box.bottom - bb), box.top + bt - top) / k;
+        };
+        const seen = new Set();
+        S.querySelectorAll('*').forEach((el) => {
+          const cs = getComputedStyle(el);
+          if (cs.display === 'none' || el.closest('aside.notes,[aria-hidden=true]') || el.dataset.x === 'skip') return;
+          const r = el.getBoundingClientRect(),
+            id =
+              el.tagName.toLowerCase() +
+              (el.id
+                ? '#' + el.id
+                : el.className && typeof el.className === 'string'
+                  ? '.' + el.className.split(' ')[0]
+                  : '');
+          const own = [...el.childNodes].some((k) => k.nodeType === 3 && k.textContent.trim());
+          if (own) {
+            out.textLen += el.textContent.length;
+            const fs = parseFloat(cs.fontSize);
+            /* 字号下限按语义角色（limits.json type.min_pt）：footer（页码、页脚等非信息 chrome）用 footer 下限，其余正文类用 text 下限。
+               标题/数字的更高下限（24pt）是 compile 的 W-PT 提示，不在这里 BLOCK。 */
+            const minPx = el.dataset.xType === 'footer' ? MINPX.footer : MINPX.text;
+            if (fs < minPx && !el.closest('[data-x=skip]')) out.small.push(`${id} ${fs}px`);
+            /* 26.1：溢出判定不再依赖 overflow 取值。绝对定位文本框默认 overflow:visible，文字溢出框外（或被舞台裁掉）
+               过去恰好逃过检查；scrollWidth/Height 对 visible 同样给出内容真实范围。行内元素无盒，跳过。 */
+            if (!(el instanceof SVGElement) && cs.display !== 'inline' && el.clientWidth > 0) {
+              if (el.scrollWidth > el.clientWidth + 2) out.overflow.push(`${id} scrollW ${el.scrollWidth}>${el.clientWidth}`);
+              if (el.scrollHeight > el.clientHeight + 2 && lineOverflow(el, cs) > 2) out.overflow.push(`${id} scrollH ${el.scrollHeight}>${el.clientHeight}`);
+            }
+            const f = cs.fontFamily.split(',')[0].replace(/["']/g, '').trim();
+            if (!seen.has(f)) {
+              seen.add(f);
+              if (!/^(serif|sans-serif|monospace|system-ui|ui-.*)$/.test(f) && !avail(f)) out.fonts.push(f);
+            }
+            // contrast vs nearest opaque ancestor background
+            let bg = null,
+              unknown = false;
+            for (let e = el; e && !bg; e = e.parentElement) {
+              const c2 = getComputedStyle(e);
+              if (c2.backgroundImage !== 'none') {
+                unknown = true;
+                break;
+              }
+              const c = rgba(c2.backgroundColor);
+              if (c && c.a > 0.95) bg = c;
+            }
+            // 文字正下方最上层的“实色兄弟层”（如纵深板）才是真实底色；它必须完整包住文字框，否则按未知处理
+            if (bg && !unknown && r.width && r.height) {
+              const px0 = r.left + r.width / 2,
+                py0 = r.top + r.height / 2;
+              if (px0 >= 0 && py0 >= 0 && px0 <= innerWidth && py0 <= innerHeight) {
+                for (const u of document.elementsFromPoint(px0, py0)) {
+                  if (u === el || el.contains(u) || u.contains(el) || !S.contains(u) || u === S) continue;
+                  const ub = rgba(getComputedStyle(u).backgroundColor);
+                  if (getComputedStyle(u).backgroundImage !== 'none' || /^(IMG|CANVAS|VIDEO|svg)$/i.test(u.tagName))
+                    break;
+                  if (ub && ub.a > 0.95) {
+                    const ur = u.getBoundingClientRect();
+                    if (
+                      ur.left <= r.left + 1 &&
+                      ur.right >= r.right - 1 &&
+                      ur.top <= r.top + 1 &&
+                      ur.bottom >= r.bottom - 1
+                    )
+                      bg = ub;
+                    else unknown = true;
+                    break;
+                  }
+                }
+              }
+            }
+            // 文字下方（同页、非祖先）若压着图片/画布/SVG/视频/渐变层，静态无法算出对比度：记 UNVERIFIED，不当作通过
+            if (!unknown && r.width && r.height) {
+              const px = r.left + r.width / 2,
+                py = r.top + r.height / 2;
+              if (px < 0 || py < 0 || px > innerWidth || py > innerHeight) unknown = true;
+              else if (
+                document
+                  .elementsFromPoint(px, py)
+                  .some(
+                    (u) =>
+                      u !== el &&
+                      !el.contains(u) &&
+                      !u.contains(el) &&
+                      S.contains(u) &&
+                      (/^(IMG|CANVAS|VIDEO|svg)$/i.test(u.tagName) || getComputedStyle(u).backgroundImage !== 'none'),
+                  )
+              )
+                unknown = true;
+            }
+            if (!bg && !unknown) unknown = true;
+            if (unknown) {
+              out.contrastUnknown.push(id);
+              out.unkRects.push({
+                id,
+                x: r.left,
+                y: r.top,
+                w: r.width,
+                h: r.height,
+                fg: rgba(cs.color),
+                fs,
+                bold: +cs.fontWeight >= 700,
+              });
+            }
+            const fg = rgba(cs.color);
+            if (bg && fg && !unknown) {
+              const a = lum(fg) + 0.05,
+                b = lum(bg) + 0.05,
+                ratio = Math.max(a, b) / Math.min(a, b),
+                large = fs >= CT.largePx || (fs >= CT.largeBoldPx && +cs.fontWeight >= 700);
+              if (ratio < (large ? CT.large : CT.normal))
+                out.contrast.push(`${id} ${ratio.toFixed(2)}:1 (${fs}px)`);
+            }
+          }
+          const svgEl = el instanceof SVGElement,
+            out2 = r.left < SR.left - 2 || r.top < SR.top - 2 || Math.max(r.right, svgEl ? 0 : r.left + el.scrollWidth * (SR.width / S.offsetWidth)) > SR.right + 2 || Math.max(r.bottom, svgEl ? 0 : r.top + (own && el.scrollHeight > el.clientHeight && lineOverflow(el, cs) <= 2 ? el.clientHeight : el.scrollHeight) * (SR.height / S.offsetHeight)) > SR.bottom + 2;
+          if (out2 && own && !el.hasAttribute('data-bleed') && !el.closest('[data-bleed]'))
+            out.overflow.push(`${id} text outside stage`);
+          if (el.tagName === 'IMG' && (!el.complete || el.naturalWidth === 0)) out.broken.push(el.src.slice(-60));
+          if (el.dataset.chartError) out.chartErr.push(`${id} ${el.dataset.chartError}`); // chart.js 无法画出的图：HTML 不能静默空白而 PPTX 却有原生图
+          if (el.tagName === 'IMG' && el.naturalWidth && el.naturalWidth < r.width * 1.0)
+            out.small.push(`img ${el.naturalWidth}px < ${Math.round(r.width)} rendered`);
+          if (el.dataset.m) {
+            out.motion.n++;
+            if (
+              ![
+                'fade',
+                'rise',
+                'sink',
+                'slide',
+                'scale',
+                'wipe',
+                'mask',
+                'grow',
+                'growx',
+                'draw',
+                'count',
+                'drift',
+              ].includes(el.dataset.m)
+            )
+              out.motion.bad.push(el.dataset.m);
+            const end = +(el.dataset.at ?? 0.6) + +(el.dataset.dur ?? 0.72);
+            if (el.dataset.m !== 'drift') out.motion.ends = Math.max(out.motion.ends, end);
+          }
+          if (el.dataset.step) out.motion.steps = Math.max(out.motion.steps, +el.dataset.step);
+        });
+        out.hasTitle = !!S.querySelector('h1,h2');
+        out.transition = S.dataset.transition || null;
+        out.role = S.dataset.role || null;
+        out.hasNotes = !!(S.querySelector('aside.notes') || S.dataset.notes);
+        return out;
+      };
+const pixelContrast = async ([b64, rects, CT]) => {
+          const img = new Image();
+          img.src = 'data:image/png;base64,' + b64;
+          await img.decode();
+          const cv = document.createElement('canvas');
+          cv.width = img.width;
+          cv.height = img.height;
+          const cx = cv.getContext('2d', { willReadFrequently: true });
+          cx.drawImage(img, 0, 0);
+          const k = img.width / innerWidth,
+            L = (r, g, b) => window.DeckColor.lum(r, g, b);
+          return rects.map((q) => {
+            const x0 = Math.max(0, Math.floor(q.x * k)),
+              y0 = Math.max(0, Math.floor(q.y * k)),
+              x1 = Math.min(img.width, Math.ceil((q.x + q.w) * k)),
+              y1 = Math.min(img.height, Math.ceil((q.y + q.h) * k));
+            if (!q.fg || q.fg.a < 0.5 || x1 - x0 < 2 || y1 - y0 < 2 || q.x < 0 || q.y < 0)
+              return { id: q.id, unmeasurable: true };
+            const d = cx.getImageData(x0, y0, x1 - x0, y1 - y0).data,
+              lf = L(q.fg.r, q.fg.g, q.fg.b),
+              ratios = [];
+            for (let i = 0; i < d.length; i += 4) {
+              if (d[i + 3] < 250) continue;
+              const lb = L(d[i], d[i + 1], d[i + 2]),
+                a = Math.max(lf, lb) + 0.05,
+                b = Math.min(lf, lb) + 0.05;
+              ratios.push(a / b);
+            }
+            if (ratios.length < 16) return { id: q.id, unmeasurable: true };
+            ratios.sort((m, n) => m - n);
+            const p5 = ratios[Math.floor(ratios.length * 0.05)],
+              med = ratios[Math.floor(ratios.length * 0.5)];
+            return {
+              id: q.id,
+              p5: +p5.toFixed(2),
+              med: +med.toFixed(2),
+              need: q.fs >= CT.largePx || (q.fs >= CT.largeBoldPx && q.bold) ? CT.large : CT.normal,
+              px: ratios.length,
+            };
           });
+        };
+const motionRow = ([k, WL]) => {
+            const S = document.querySelectorAll('.dk-stage > .slide')[k],
+              skip = ['offset', 'easing', 'composite', 'computedOffset'];
+            const an = S.getAnimations({ subtree: true }).filter(
+              (a) =>
+                a.effect &&
+                a.effect.target &&
+                a.effect.getComputedTiming().iterations !== Infinity &&
+                a.effect.target.dataset.m !== 'drift',
+            );
+            const ev = [],
+              bad = [],
+              ends = [];
+            for (const a of an) {
+              const t = a.effect.getTiming(),
+                st = +t.delay || 0,
+                en = st + (+t.duration || 0),
+                tg = a.effect.target;
+              const props = [
+                ...new Set(
+                  a.effect
+                    .getKeyframes()
+                    .flatMap((f) => Object.keys(f))
+                    .filter((q) => !skip.includes(q)),
+                ),
+              ];
+              ends.push(en);
+              ev.push([st, 1], [en, -1]);
+              for (const q of props)
+                if (!WL.includes(q))
+                  bad.push(
+                    `${tg.tagName.toLowerCase()}${tg.id ? '#' + tg.id : tg.className && typeof tg.className === 'string' ? '.' + tg.className.split(' ')[0] : ''}:${q}`,
+                  );
+            }
+            ev.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+            let cur = 0,
+              peak = 0;
+            for (const [, d] of ev) {
+              cur += d;
+              peak = Math.max(peak, cur);
+            }
+            const steps = new Set([...S.querySelectorAll('[data-step]')].map((e) => e.dataset.step)).size;
+            const objs = {};
+            S.querySelectorAll('[data-m]').forEach((e) => {
+              const c = typeof e.className === 'string' ? e.className.split(' ')[0] : '';
+              if (c) objs[`${e.tagName.toLowerCase()}.${c}`] = e.dataset.m;
+            });
+            return {
+              n: an.length,
+              peak,
+              endMs: ends.length ? Math.max(...ends) : 0,
+              bad: [...new Set(bad)],
+              steps,
+              objs,
+              role: S.dataset.role || null,
+              why: S.dataset.transitionWhy || null,
+            transition: S.dataset.transition || document.documentElement.dataset.transition || null,
+            };
+          };
+const motionCss = (WL) => {
+      const ok = new Set(WL.map((w) => w.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase()))),
+        bad = new Set();
+      for (const sh of document.styleSheets) {
+        let rules;
+        try {
+          rules = sh.cssRules;
+        } catch (_) {
           continue;
         }
-        const it = e.item;
-        let result = e.strategy.startsWith('native') ? 'native' : 'raster',
-          reason;
-        // 原生图片：读取失败 / 格式不支持 / 越出 deck 目录 → 不跳过，该元素退为元素级栅格（所见即所得）并写入降级清单
-        if (it._src && !it._raster) {
-          const fb = (why) => {
-            it._raster = it._eid;
-            it._mode = it._emode;
-            e.strategy = 'raster';
-            result = 'raster';
-            reason = why;
-            report.flags.push({
-              page: i + 1,
-              id: it.id,
-              code: 'W-RASTER',
-              msg: `native image downgraded to element raster: ${why}`,
-            });
-          };
-          let buf,
-            ext,
-            why = '';
-          try {
-            if (it._src.startsWith('data:')) {
-              const m = /^data:image\/([\w.+-]+)[^,]*?(;base64)?,(.*)$/s.exec(it._src);
-              if (!m) throw new Error('malformed data URI');
-              ext = m[1].toLowerCase().replace('jpeg', 'jpg').replace(/\+.*$/, '');
-              buf = m[2] ? Buffer.from(m[3], 'base64') : Buffer.from(decodeURIComponent(m[3]));
-            } else if (/^https?:/i.test(it._src)) throw new Error('remote URL is never fetched');
-            else {
-              const p = it._src.startsWith('file:')
-                ? fileURLToPath(it._src)
-                : path.resolve(path.dirname(deckPath), decodeURIComponent(it._src.split(/[?#]/)[0]));
-              if (!inside(path.dirname(deckPath), p)) throw new Error('outside the deck directory');
-              ext = path.extname(p).slice(1).toLowerCase();
-              buf = fs.readFileSync(p);
-            }
-            if (!SUPPORTED_IMG.includes(ext)) why = `unsupported native image format .${ext || '?'}`;
-          } catch (err) {
-            why = String(err.message || err).slice(0, 100);
+        if (/deck\.css/.test(sh.href || '')) continue;
+        const walk = (rs) => {
+          for (const r of rs) {
+            if (r.type === CSSRule.KEYFRAMES_RULE)
+              for (const kf of r.cssRules)
+                for (let i = 0; i < kf.style.length; i++) {
+                  const q = kf.style[i];
+                  if (!ok.has(q) && !/^(animation-|--)/.test(q)) bad.add(`@keyframes ${r.name}:${q}`);
+                }
+            else if (r.cssRules) walk(r.cssRules);
           }
-          if (why) fb(why);
-          else {
-            const id = 'img' + ++aid;
-            ext = ext === 'jpeg' ? 'jpg' : ext;
-            fs.writeFileSync(path.join(assetsDir, `${id}.${ext}`), buf);
-            assets[id] = nativeAsset(it, id, buf);
-            it.image_id = id;
-            const pos = (it._pos || '50% 50%')
-              .split(' ')
-              .map((v) =>
-                v.endsWith('%')
-                  ? parseFloat(v) / 100
-                  : v === 'left' || v === 'top'
-                    ? 0
-                    : v === 'right' || v === 'bottom'
-                      ? 1
-                      : 0.5,
-              );
-            it.crop_focus = { x: pos[0] ?? 0.5, y: pos[1] ?? 0.5 };
-          }
-        }
-        if (it._cz) it.crop_zoom = Math.min(8, Math.max(1, +it._cz || 1));
-        if (it._dt) {
-          const [dk, lt] = it._dt.split(',').map((v) => v.trim().toUpperCase());
-          if (dk && lt) it.duotone = { dark: dk, light: lt };
-        }
-        if (it._raster) {
-          // isolated element screenshot with transparent background
-          await page.evaluate(
-            ([id, mode]) => {
-              document.documentElement.classList.add('dk-iso');
-              document.querySelector(`[data-dk-eid="${id}"]`).setAttribute('data-dk-iso', mode);
-            },
-            [it._raster, it._mode],
-          );
-          const file = `${it._raster}.png`,
-            clip = {
-              x: Math.max(0, it.x * PPI),
-              y: Math.max(0, it.y * PPI),
-              width: Math.min(PAGE.width_px, (it.x + it.w) * PPI) - Math.max(0, it.x * PPI),
-              height: Math.min(PAGE.height_px, (it.y + it.h) * PPI) - Math.max(0, it.y * PPI),
-            };
-          await page.screenshot({ path: path.join(assetsDir, file), clip, omitBackground: true });
-          const rf = ex.flags.find((f) => f.id === it._raster);
-          it._rinfo = {
-            dpr: 2,
-            px_w: Math.round(clip.width * 2),
-            px_h: Math.round(clip.height * 2),
-            scope: it._mode === 'tree' ? 'element + descendants' : 'element only',
-            why: rf ? rf.msg : undefined,
-          };
-          await page.evaluate(() => {
-            document.documentElement.classList.remove('dk-iso');
-            document.querySelectorAll('[data-dk-iso]').forEach((e) => e.removeAttribute('data-dk-iso'));
-          });
-          const id = it.id;
-          assets[id] = rasterAsset(it);
-          it.image_id = id;
-          it.x = +(clip.x / PPI).toFixed(4);
-          it.y = +(clip.y / PPI).toFixed(4);
-          it.w = +(clip.width / PPI).toFixed(4);
-          it.h = +(clip.height / PPI).toFixed(4);
-          fs.renameSync(path.join(assetsDir, file), path.join(assetsDir, id + '.png'));
-        }
-        const rinfo = it._rinfo,
-          sel = ex.marks[it._raster || it._eid];
-        const textLen = typeof it.content === 'string' ? it.content.replace(/\s+/g, '').length : 0;
-        for (const k of Object.keys(it)) if (k.startsWith('_') || it[k] === undefined) delete it[k];
-        els.push(it);
-        manifest.push({
-          page: i + 1,
-          page_id: ex.id,
-          id: it.id,
-          type: it.type,
-          strategy: e.strategy,
-          result,
-          src: e.src,
-          ...(sel ? { sel } : {}),
-          ...(reason || rinfo?.why ? { reason: reason || rinfo.why } : {}),
-          ...(rinfo ? { raster: { dpr: rinfo.dpr, px_w: rinfo.px_w, px_h: rinfo.px_h, scope: rinfo.scope } } : {}),
-          ...(textLen ? { text_len: textLen, text: it.content } : {}),
-          ...(it.type === 'chart' ? { chart: chartSummary(it.chart) } : {}),
-          ...(it.fit ? { fit: it.fit, ...(it.crop_focus ? { focus: it.crop_focus } : {}) } : {}),
-          x: it.x,
-          y: it.y,
-          w: it.w,
-          h: it.h,
-        });
+        };
+        walk(rules);
       }
-      // 保留了原生对象但丢了属性（阴影/装饰/渐变降级）的元素：结果记为 downgraded，进入验收的降级清单
-      ex.flags
-        .filter((f) => /^W-(SHADOW|DECOR|GRADIENT|WEIGHT|TEXT-|FONT-|RTL)/.test(f.code))
-        .forEach((f) => {
-          const m = manifest.find((x) => x.page === i + 1 && x.id === f.id && x.result === 'native');
-          if (m) {
-            m.result = 'downgraded';
-            m.reason = f.code + ' ' + f.msg;
-          }
-        });
-      ex.flags.forEach((f) => report.flags.push({ page: i + 1, ...f }));
-      pageInfo.push({
-        page: i + 1,
-        page_id: ex.id,
-        title: ex.title,
-        notes_declared: !!ex.notes,
-        notes_len: ex.notes.length,
+      document.querySelectorAll('.dk-stage .slide, .dk-stage .slide *').forEach((e) => {
+        const c = getComputedStyle(e);
+        const d = c.transitionDuration.split(',').some((x) => parseFloat(x) > 0);
+        if (d)
+          c.transitionProperty
+            .split(',')
+            .map((x) => x.trim())
+            .forEach((q) => {
+              if (q !== 'all' && !ok.has(q))
+                bad.add(
+                  `transition ${e.tagName.toLowerCase()}${e.className && typeof e.className === 'string' ? '.' + e.className.split(' ')[0] : ''}:${q}`,
+                );
+              else if (q === 'all') bad.add(`transition: all on ${e.tagName.toLowerCase()}`);
+            });
       });
-      // Story Spine 字段：缺失或非法不静默改写。回落值只为让 plan 过 schema，同时把页标 draft，production 以 E-PENDING 拦下。
-      const spineBad = (m) => report.flags.push({ page: i + 1, id: ex.id, code: 'W-DESIGN', msg: m });
-      const roleOk = ROLES.includes(ex.role);
-      if (!roleOk) spineBad(ex.role ? `data-role="${ex.role}" 不在 ${ROLES.join('|')}` : 'data-role 缺失（必填）；暂按 build 处理');
-      const wNum = Number(ex.weight);
-      const weightOk = ex.weight !== '' && Number.isInteger(wNum) && wNum >= 1 && wNum <= 5;
-      if (ex.weight !== '' && !weightOk) spineBad(`data-weight="${ex.weight}" 须为 1–5 的整数，已丢弃`);
-      pages.push({
-        id: ex.id,
-        role: roleOk ? ex.role : 'build',
-        focus: ex.focus || `【待判断】${ex.title}`,
-        composition_rationale: ex.rationale || undefined,
-        claim: ex.claim || undefined,
-        weight: weightOk ? wNum : undefined,
-        concept: ex.concept || undefined,
-        background: ex.bg,
-        speaker_notes: ex.notes || undefined,
-        design_state: ex.focus && ex.rationale && roleOk ? 'judged' : 'draft',
-        composition: designComposition(ex, els, report, i),
-        ...(ex._focusElement ? { focus_element: ex._focusElement } : {}),
-        elements: els,
-      });
-    }
-    const plan = {
-      schema_version: 2,
-      page: { width_px: PAGE.width_px, height_px: PAGE.height_px },
-      deck_id: meta.deck_id || path.basename(deckPath, '.html'),
-      title: meta.title || 'Untitled',
-      audience: meta.audience || '未声明',
-      goal: meta.goal || '未声明',
-      core_claim: meta.core_claim || '未声明',
-      brief: (() => {
-        const b = meta.brief || { insight: '未声明', concept: '未声明', veto: ['未声明'] },
-          mo = [...new Set([...(b.motif || []), ...motifs])];
-        return mo.length ? { ...b, motif: mo } : b;
-      })(),
-      page_numbers: { hide: pages.map((p) => p.id) },
-      fonts: meta.fonts,
-      palette: meta.palette,
-      assets,
-      pages,
-    };
-    Object.keys(plan).forEach((k) => plan[k] === undefined && delete plan[k]);
-    await page.context().close();
-    return { plan, manifest, report, pageInfo };
-  }
-
-  function chartSummary(c) {
-    // 逐图核验用：HTML 声明经契约解析后的数据、颜色、标签、图例、单位、轴起点
-    const d = c.data || {};
-    return {
-      kind: c.kind,
-      horizontal: c.horizontal,
-      stacked: c.stacked,
-      categories: d.categories,
-      series: (d.series || []).map((x) => ({ name: x.name, values: x.values, points: x.points })),
-      headers: d.headers,
-      rows: d.rows ? d.rows.length : undefined,
-      cells: d.rows ? d.rows.map((r) => r.map(String)) : undefined,
-      column_align: c.column_align,
-      legend: c.legend,
-      data_labels: c.data_labels,
-      palette: c.palette,
-      color_map: c.color_map,
-      unit: c.unit,
-      axis_min: c.value_axis?.min,
-      highlight: c.highlight_category,
-    };
-  }
-
-  /* DOM → plan 的素材来源映射：唯一一处。原生图与元素级栅格走同一份事实（来源、权利、生成、证据），栅格化不改写、不洗白。
-   sha256 只由真实字节计算；作者在 data-asset 里声明的 sha256 与字节不符时记 mismatch（由 checks.py 以 E-ASSET 阻断）。 */
-  function nativeAsset(it, id, buf) {
-    const m = (it._prov?.metas || [])[0] || {},
-      g = m.generation,
-      hash = sha(buf);
-    const a = {
-      source: m.source || `web deck asset ${path.basename(String(it._src).slice(0, 80))}`,
-      rights: it._prov?.rights || 'pending',
-      reference: m.reference || String(it._src).slice(0, 60),
-      sha256: hash,
-    };
-    if (m.notes) a.notes = String(m.notes);
-    if (g)
-      a.generation = {
-        status: 'generated',
-        ...g,
-        file: id,
-        sha256: g.sha256 && String(g.sha256).toLowerCase() !== hash ? String(g.sha256) : hash,
+      return [...bad];
+};
+const framePacing = async () => {
+      window.Deck.go(0, { instant: true, force: true });
+      await new Promise((r) => setTimeout(r, 200));
+      const ts = [];
+      let on = true;
+      const loop = (t) => {
+        ts.push(t);
+        if (on) requestAnimationFrame(loop);
       };
-    a.generated = !!g;
-    if (m.used_as_evidence === true || it.info_duty === 'evidence') a.used_as_evidence = true;
-    return a;
-  }
-  function rasterAsset(it) {
-    const ms = it._prov?.metas || [],
-      gen = ms.some((m) => m.generation),
-      ev = ms.some((m) => m.used_as_evidence === true) || it.info_duty === 'evidence';
-    const a = {
-      source: ms.length
-        ? `rasterized from web deck: ${[...new Set(ms.map((m) => m.source).filter(Boolean))].join(' | ') || 'element-level'}`
-        : 'rasterized from web deck (element-level)',
-      rights: it._prov?.rights || 'pending',
-      reference: ms.find((m) => m.reference)?.reference || it._raster,
-    };
-    if (gen) a.derived_from_generated = true;
-    if (ev) a.used_as_evidence = true;
-    return a;
-  }
+      requestAnimationFrame(loop);
+      window.Deck.go(1);
+      await new Promise((r) => setTimeout(r, 1800));
+      on = false;
+      const d = ts.slice(1).map((t, i) => t - ts[i]);
+      return {
+        frames: ts.length,
+        avg: d.reduce((a, b) => a + b, 0) / d.length,
+        p95: d.sort((a, b) => a - b)[Math.floor(d.length * 0.95)],
+      }
+};
 
-  return { buildPlan, chartSummary };
-}
+const pageGeometry = () => { const s = document.querySelector('.slide'); return s ? { w: s.offsetWidth, h: s.offsetHeight, page: window.Deck?.page || null } : null; };
+const responsive = () => {
+  const st = document.querySelector('.dk-stage').getBoundingClientRect(), bar = document.querySelector('.dk-bar').getBoundingClientRect(),
+    bs = [...document.querySelectorAll('.dk-bar button')].filter((b) => b.offsetParent).map((b) => b.getBoundingClientRect());
+  return { sw: document.scrollingElement.scrollWidth, iw: innerWidth, stage: [Math.round(st.width), Math.round(st.height), Math.round(st.left), Math.round(st.top)],
+    barTop: bar.top, stageBottom: st.bottom, minBtn: Math.min(...bs.map((b) => Math.min(b.width, b.height))), scale: +getComputedStyle(document.documentElement).getPropertyValue('--dk-s') };
+};
+const slideFonts = () => [...new Set([...document.querySelectorAll('.slide *')].map((e) => getComputedStyle(e).fontFamily.split(',')[0].replace(/["']/g, '').trim()))];
+window.__vad = { extractSlide, auditSlide, pixelContrast, motionRow, motionCss, framePacing, pageGeometry, responsive, slideFonts };
+})();

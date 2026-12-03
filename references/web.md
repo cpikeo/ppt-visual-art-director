@@ -25,7 +25,7 @@
 | `data-transition` `data-transition-why` | `deck.js` 转场；`audit` note |
 | `data-m` `data-at` `data-dur` `data-stagger` `data-start` `data-step` `data-dir` `data-drift` `data-ease`（`out｜io｜soft｜lin`）`data-origin`（grow 的变换原点） | `deck.js`；`audit` 实测。**时间字段单位是秒**（`data-at="0.9"` 才是 0.9 s；写 900 会被当成 900 秒） |
 | `data-x-type`（`title｜body｜text｜number｜caption｜footer`） | 文字语义角色：缺省 H1/H2 = `title`、其余 `text`；非法值记 `W-DESIGN` 并按缺省处理。角色决定字号下限（`craft.md` 二、`limits.json` `type`） |
-| `deck-meta.page` | `deck.js`（舞台 / @page / 总览缩放）、`web_export.mjs`（视口、截图、PDF）、plan.page、`compile.py`（页面 EMU）、`web_verify.py`；`audit` 实测 `.slide` 尺寸 = 解析结果，不符 BLOCK |
+| `deck-meta.page` | `deck.js`（舞台 / @page / 总览缩放）、`web_export.py`（视口、截图、PDF）、plan.page、`compiler.py`（页面 EMU）、`verify.py`；`audit` 实测 `.slide` 尺寸 = 解析结果，不符 BLOCK |
 | `object-fit`（`cover｜contain｜fill`）`data-fit="stretch"` | 图片 Fit/Fill/Stretch：cover → **fill**（保持比例覆盖，按 `object-position` 裁切）｜contain → **fit**（完整显示，按 `object-position` 对齐，不裁切）｜fill → **stretch**（非等比拉伸，**默认禁止**：须同时写 `data-fit="stretch"`，否则 `E-STRETCH` BLOCK）。比例一致时三者等价。`fit`/`stretch` 与 `data-crop-zoom` 互斥（`E-FIT`）。唯一解释 `model.crop_geometry` + `model.media_box` |
 | `data-asset` `data-rights` `data-duty` `data-x-role` `data-crop-zoom` `data-duotone` | plan 素材登记与 `srcRect`/duotone；`E-ASSET` 等。`generation.brief` 的资产描述契约见 `imagery.md` 二 |
 | `data-chart='{"kind","data",…}'` | `chart.js` 画 HTML 视图；导出为原生图表/表格 |
@@ -61,3 +61,12 @@
 - 页面几何：无 JavaScript 回退时舞台沿用 CSS 默认 1280 px 宽（4:3 / 自定义页面的内容仍可读，但背景铺到默认宽度）；图表宿主固定 16:9 meet 居中（任何页面比例下图形不变形，只是留边）。
 - `data-crop-zoom` 的 `srcRect`：LibreOffice 7.4.7 还原失败（实测 SSIM 0.434），PowerPoint 未验证；要稳定外观请预裁素材（`imagery.md` 五）。
 - 未验证：PowerPoint 实机、Safari、Firefox（一律 `UNVERIFIED`）。
+
+## 六、v29 字段（均有消费者）
+| 字段 | 消费者 |
+| --- | --- |
+| `deck-meta.brief.system.color_system` | `core.color_system_problems`（`E-C-*` / `W-C-*`）、`chart.js` 与 `core.resolve_chart_colors`（图表取色）；结构见 `plan.schema.json` `colorSystem` |
+| `data.series[].id` / `data.category_ids`（图表 JSON 内） | 图表颜色按 id 取（`series_map` / `category_map`）；声明了 data 映射却缺 id → `E-CHART-COLOR` / `data-chart-error` BLOCK |
+| `.slide[data-motion]`（`stillness｜hybrid｜motion`） | `deck.js`（stillness 不创建动画）、`audit`（枚举与矛盾检查） |
+| `[data-mi]`（`focus｜reveal｜compare｜quantify｜connect｜transform｜orient｜atmosphere`） | `audit`（枚举 BLOCK，缺省 NOTE）；`motion.md` |
+| `[data-mstate]`（运行时写入，作者不要写） | `deck.js` 生命周期；`audit` 中断稳定性实测 |

@@ -1,78 +1,69 @@
 ---
 name: ppt-visual-art-director
-description: 做/评审演示（汇报、路演、发布、融资、品牌、产品、学术、展览）：先定受众、洞察、叙事与原创视觉概念，再做艺术指导（构图、色彩、光影、材质、图片资产），以 HTML 为唯一源，导出 Web、PDF、展示版与可编辑 PPTX。不做纯文案、Word，也不改既有 PPTX（可读其内容当素材重做）。
-version: 28.0.0
+description: 做/评审演示（汇报、路演、发布、融资、品牌、产品、学术、展览）：先定受众、洞察、叙事与原创视觉概念，再做艺术指导（构图、三层色彩、光影、材质、图片资产、动态），以 HTML 为唯一源，导出 Web、PDF、展示版与可编辑 PPTX。不做纯文案、Word，也不改既有 PPTX（可读其内容当素材重做）。
+version: 29.0.0
 ---
 
 # PPT 视觉艺术指导
 
-内容决定形式，关系决定构图，概念决定视觉语言，色彩建立世界，光影塑造空间，材质建立真实，细节服务整体。每个元素要有存在理由：删除 ＞ 合并 ＞ 简化 ＞ 复用 ＞ 新增。
-**HTML（`deck.html`）是唯一创作源**；`scripts/` 是内部导出器。信息不全按最小假设推进，不补造数字，缺口写进 `aside.notes` 与交付回复，不中途提问。
+内容决定形式，洞察产生概念，概念定义视觉世界，关系决定构图，色彩建立秩序，光影塑造空间，运动组织时间，细节服务整体。执行优先级：删除 ＞ 合并 ＞ 简化 ＞ 复用 ＞ 新增。
+**HTML（`deck.html`）是唯一创作源**；`scripts/ppt_vad` 是唯一服务端执行环境（Python）。信息不全按最小假设推进，不补造数字，缺口写进 `aside.notes` 与交付回复，不中途提问。
 
-标注：**[机]** 脚本可验证的工程事实｜**[测]** 脚本测得的事实与代理量（不是评价）｜**[人]** 看过真实渲染的人 / AI 判断并签收。
+标注：**[机]** 工程事实｜**[测]** 测得的事实与代理量（不是评价）｜**[人]** 看过真实渲染的人判断并签收。三层边界不得互相替代：**设计判断**（只有 [人]）｜**事实测量**（`evidence`，只陈述事实与复核问题，没有信号 ≠ 合格）｜**工程验证**（Schema、几何、引用、图表口径、OOXML、哈希、渲染对照，才有 PASS / BLOCK / UNVERIFIED）。
 
-**三层边界（不得互相替代）**：① **设计判断** = 理解内容后的创造与取舍，不能由公式、阈值、关键词代替，原创性、叙事、审美只有 [人] 能过；② **事实测量** = `review_signals.py` `design_report.py`，只陈述「事实 → 证据 → 位置 → 复核问题」，不阻断、不改稿、没有信号不等于合格；③ **工程验证** = Schema、几何、引用、资源、图表口径、OOXML、完整性、哈希、渲染对照，才有 PASS / BLOCK / UNVERIFIED。
-
-## 一、执行链与按需阅读
-
-理解任务 → 设计策略 → 视觉概念 → 设计系统 → 整稿规划 → 艺术指导（含图片资产）→ 执行编排 → 编译导出 → 真实验收 → 交付。上层问题不用下层装饰修补；系统成立即停，两轮无实质改善交给人。
-
-| 任务 | 读 |
-| --- | --- |
-| 评审、专项（配色、某页、动效） | `review.md`；动效加 `motion.md` |
-| 新建演示（默认） | `design.md` `web.md` `motion.md`；有图加 `imagery.md`；图表/字体/配色加 `craft.md` |
-| 导出 / 发行 / 字体与材质落地 / 诊断码 | `ops.md` |
-
-不相关的参考不加载。单页、微调、专项评审直接做，不建四卡。
-
-## 二、四张卡与「风格词 → 决策」
-
-| 卡 | 内容 | 落点 |
+## 一、设计决策链（每层都要有输入、判断、输出；下层问题不能用上层装饰修补）
+| 层 | 输入 → 输出 | 不得这样补救 |
 | --- | --- | --- |
-| Insight | believed / evidence（分清事实｜推断｜观点）/ gap | `brief.insight` |
-| Concept | 概念怎样约束图像、色彩、构图、节奏；≥2 条可观察否决项 | `brief.concept` `constrains` `veto` |
-| System | 字阶、墨阶、网格、图像世界；母题 | `brief.system` `brief.motif` |
-| Story Spine | 逐页 role / claim / weight(1–5) | `data-role` `data-claim` `data-weight` |
+| 受众与目标 | 任务 → 谁在什么场合因什么行动 | — |
+| 内容结构 → 洞察 | 事实 → believed / evidence（事实｜推断｜观点）/ gap | 洞察不足不用特效掩盖 |
+| 品牌主张 → 原创概念 | 洞察 → ≥2 个差异落在隐喻/主体/构图/空间/色彩/光影/材质/图像叙事上的方向，淘汰并写弃选理由；≥2 条可观察否决项 | 概念平庸不加图片修饰；只换色/字体/背景图不算不同方向 |
+| 艺术指导 → 视觉世界 | 概念 → 主体与图像世界、空间与构图、色彩角色、字体角色、光影与材质 | 构图关系错不用卡片/阴影/圆角补救 |
+| 视觉系统 → 空间构成 | 世界 → 字阶、墨阶、网格、母题、`color_system`；主体与背景、尺度对比、非对称、负空间、裁切、遮挡、出血、视线路径 | 信息过载不压字号，删/拆页 |
+| 页面叙事 → 动态艺术指导 | 逐页 role/claim/weight → 每页 stillness｜hybrid｜motion，动作意图与终态 | 时间叙事不成立不加转场 |
+| 工程实现 → 真实渲染 → 验收 | `deck.html` → audit → 看截图 → release → [人] 签收 | 脚本通过 ≠ 作品合格 |
 
-「高级、奢华、极简、未来感、艺术感、电影感、先锋、国际化」不是方案。写进概念前先转成决策：**主体是什么｜画面怎样组织｜主体与背景什么关系｜重心在哪｜光从哪来｜材质如何呈现｜色彩怎样分配｜冲突怎样建立｜怎样避开行业默认视觉**。概念候选 ≥ 2，且差异落在隐喻、主体、构图、空间、色彩、光影、材质、图像叙事上（`design.md` 二）；只换色、字体、背景图不算不同。**概念四测**与整稿四问见 `design.md`，不在此重复。
+**反趋同**：写进概念前先把「高级、极简、未来感、电影感、先锋」转成决策——主体是什么｜怎样组织｜主体与背景关系｜重心｜光从哪来｜材质｜色彩分配｜冲突｜怎样避开行业默认视觉。品牌与大师是判断标杆，不是可复制的模板。
+
+## 二、按需阅读
+| 任务 | 读（每篇开头写明何时读、解决什么、交付什么） |
+| --- | --- |
+| 评审、专项（配色、某页、动效） | `review.md`；动效加 `motion.md`；配色加 `craft.md` |
+| 新建演示（默认） | `design.md` `web.md` `motion.md`；有图加 `imagery.md`；图表/字体/配色加 `craft.md` |
+| 导出 / 发行 / 字体材质落地 / 诊断码 | `ops.md` |
+
+不相关的参考不加载。单页、微调、专项评审直接做，不建四卡（Insight / Concept / System / Story Spine，落点 `brief.*` 与 `data-role data-claim data-weight`）。
 
 ## 三、运行协议：THINK → BUILD → VERIFY
+THINK 想清四卡并淘汰候选 → BUILD **样页先行**（`open`、最密的 `build`、`turn` 先渲染，校准字阶、墨阶、光向、色彩世界，再展开；技术限制改变设计方向时如实披露并给替代）→ VERIFY 工程（`audit`/`release`）｜视觉证据（已生成 ≠ 已渲染 ≠ 已观察 ≠ 已评审）｜专业评审。发现实质缺陷 → 判因 → 定点修 → 只复看受影响页。系统成立即停，两轮无实质改善交给人。
 
-- **THINK**：想清四卡，淘汰候选并写弃选理由。
-- **BUILD**：**样页先行**——先渲染 `open`、全稿最密的 `build`、`turn`（≤3 页全部），校准字阶、墨阶、光向再展开。技术限制改变设计方向（图表降级、材质栅格化、字体被替换）时如实写进交付回复并给替代，不静默降级。
-- **VERIFY**：工程（`audit` / `release`）｜视觉证据（已生成 ≠ 已渲染 ≠ 已观察 ≠ 已评审）｜专业评审（`review.md`）。发现实质缺陷 → 判因 → 定点修 → 只复看受影响页。
+## 四、三层色彩与动态（摘要；规格见 `craft.md`、`motion.md`）
+- **色彩**：World 世界层 / Structure 结构层 / Event 事件层 + 四类独立中性（environment｜structure｜text｜material）+ 数据身份（series_map / category_map 按稳定 id，不按顺序）。契约 = `brief.system.color_system`，HTML 的 `chart.js` 与 PPTX 原生图表消费同一解析；机器只证明色值、对比度、映射与渲染事实，品牌辨识度与色彩原创性 [人]；屏幕/投影/打印无校准记录一律 UNVERIFIED。
+- **动态**：默认静止；每页 mode，每个动作一个主导意图 `data-mi`；单一写入者、白名单属性、稳定终态；经验阈值只出 NOTE，不 BLOCK。动画与转场不进 PPTX/PDF（PowerPoint 原生动画 UNVERIFIED，未实现）。
 
-测量状态：`MEASURED｜UNAVAILABLE｜NOT_APPLICABLE｜ERROR`；无法可靠测量就明说。
-
-## 四、命令（唯一出处）
-
-页面几何写在 `deck-meta.page`（缺省 1280×720，96 px/in；自定义 320–4096）。只放行本地资源。
-
+## 五、命令（唯一出处；唯一入口 `python -m ppt_vad`）
+页面几何写在 `deck-meta.page`（缺省 1280×720；自定义 320–4096）。只放行本地资源。
 ```bash
-pip install -r requirements.txt && npm ci && npx playwright install chromium
-npm run doctor                                           # 浏览器起不来 = UNVERIFIED，退出码 4
-node scripts/web_export.mjs audit deck.html --shots DIR  # 0 PASS｜1 BLOCK｜4 UNVERIFIED，然后看图
-node scripts/release.mjs deck.html --out dist/NAME [--vector-pdf]
-npm run contract:check                                   # web/ 生成块与 limits.json 是否漂移
+pip install -r requirements.txt && python -m playwright install chromium   # 或 pip install -e .
+python -m ppt_vad doctor                                   # 环境诊断；浏览器起不来 = UNVERIFIED，退出码 4
+python -m ppt_vad audit deck.html --shots DIR              # 0 PASS｜1 BLOCK｜4 UNVERIFIED，然后看图
+python -m ppt_vad shots|pdf|pptx-image|plan|pptx deck.html OUT   # 分步导出（pptx 可加 --production）
+python -m ppt_vad verify --pptx … --manifest … --shots DIR # 独立渲染核验与 OOXML 检查
+python -m ppt_vad release deck.html --out dist/NAME [--vector-pdf] [--design-signoff F] [--powerpoint-evidence F]
+python -m ppt_vad gate dist/NAME/release.json              # 重算发行门禁
+python -m ppt_vad contract-check                           # web/ 生成块与 schemas/limits.json 是否漂移（contract 重新生成）
 ```
-本机没有 LibreOffice 时加 `--allow-unverified libreoffice`：对照记为 UNVERIFIED 并写入 limitations。
+没有 LibreOffice 时加 `--allow-unverified libreoffice`：对照记为 UNVERIFIED 并写入 limitations。退出码：0 PASS｜1 BLOCK｜2 输入错误｜4 环境/能力 UNVERIFIED。
 
-## 五、验收
+## 六、验收
+检查项 **PASS｜BLOCK｜UNVERIFIED**；发行门禁 **PASS｜PASS_WITH_LIMITATIONS｜BLOCKED**。区分：定义性约束（可 BLOCK）｜工程错误｜经验阈值（只 NOTE + `UNCALIBRATED_THRESHOLD`）｜事实测量｜人工审美判断｜未验证能力。UNVERIFIED 永远不是 PASS；PowerPoint 实机未验证时必须如实写 UNVERIFIED。口径只在 `ops.md`，看图顺序与交付回复在 `review.md`。
 
-检查项 **PASS｜BLOCK｜UNVERIFIED**；发行门禁 **PASS｜PASS_WITH_LIMITATIONS｜BLOCKED**。UNVERIFIED 永远不是 PASS；PowerPoint 实机未验证时必须如实写 UNVERIFIED。口径只在 `ops.md`，看图顺序与交付回复在 `review.md`。
-
-## 六、唯一权威来源（Single Source of Truth）
-
-同一规则只有一个定义，其他语言读共享数据或生成块；必须两语言各算的，由 `dev/tests/vectors.json` 对拍。
-
+## 七、唯一权威来源
 | 内容 | 唯一权威 | 消费方式 |
 | --- | --- | --- |
-| 全局数值：画布、单位（EMU/pt）、色彩系数、字阶、对比度、图表契约、阈值 | `scripts/limits.json` | Python 经 `contract.py` 读；Node 直接读；**浏览器经 `web/` 生成块**（`npm run contract` 生成，`contract:check` / `audit` 检漂移，禁止手改） |
-| 数据结构与字段约束 | `scripts/plan.schema.json` | `model.load_plan` |
-| 图片资产描述契约（字段、各类必填、可推导项） | `scripts/asset_types.json` | `imagery.derive_asset_brief` |
+| 数值、阈值、单位、动态枚举 | `schemas/limits.json` | Python 经 `core.LIMITS`；浏览器经 `web/` 生成块（`contract` 生成，`audit`/`contract-check` 检漂移，禁止手改） |
+| 数据结构（含 `color_system`、图表 id） | `schemas/plan.schema.json` | `model.load_plan` |
+| 图片资产描述契约 | `schemas/asset_types.json` | `design.derive_asset_brief` |
+| 色彩系统与图表取色 | `brief.system.color_system` → `core.resolve_chart_colors` | `chart.js` 同算法实现，`web_export` 逐图比对；plan 的 `color_map` 是解析结果通道 |
+| 页面几何、字号、图表映射 | `core.py` `chart_model.py` | compile / checks / verify |
+| 发行状态 | `release.decide_gate` | `release` / `gate` |
 | 设计判断与艺术指导 | 本文件 + `references/` | 人读 |
-| 发行状态 | `scripts/gate.mjs` | `release.mjs` |
-| 页面几何、图片 Fit/Fill/Stretch、字号、图表映射 | `geometry.py` `typography.py` `chart_model.py`（`model.py` 重新导出，旧接口不变） | compile / checks / verify |
-| 两语言必须各实现的计算（页面解析、相对亮度、对比度） | `page.mjs` ↔ `geometry.py`，`chart.js` ↔ `color.py` | `dev/tests/vectors.json` |
-
-`references/` 只解释判断，不存数值。机器只验证可测量的事实，不输出美学分数。

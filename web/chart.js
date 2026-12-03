@@ -1,4 +1,4 @@
-/* >>> GENERATED DK_CONTRACT：由 scripts/gen_contract.mjs 从 scripts/limits.json 生成，禁止手改（改 limits.json 后运行 npm run contract） */
+/* >>> GENERATED DK_CONTRACT：由 `python -m ppt_vad contract` 从 schemas/limits.json 生成，禁止手改 */
 window.DK_CONTRACT = {
  "dark_luminance": 0.18,
  "color": {
@@ -104,7 +104,7 @@ window.DK_CONTRACT = {
 };
 /* <<< GENERATED DK_CONTRACT */
 /* data-chart → HTML 视图。与 PPTX 导出读取同一份 JSON，且缺省值只来自 本文件顶部的 DK_CONTRACT 块（limits.json 的派生副本，audit 比对）。
-   window.DeckChart.resolve(chart, {meta, mode}) 是 HTML 的唯一“解析”入口：web_export.mjs 把它的结果显式写进 plan，
+   window.DeckChart.resolve(chart, {meta, mode}) 是 HTML 的唯一“解析”入口：web_export.py 把它的结果显式写进 plan，
    PPTX 因此不再自行推导 legend / data_labels / palette / color_map / unit / 轴起点。
    支持 bar（竖/横、多系列）、line、pie、donut、table；area / scatter 同样由本文件绘制（宿主保留 data-chart，导出仍是原生图表）。
    数值轴：柱/面积/线数据全非负且未写 value_axis.min 时从 0 起（契约 axis_zero_based_kinds），不截轴。须在 deck.js 之前加载（契约块已内嵌于本文件顶部）。 */
@@ -136,7 +136,22 @@ window.DK_CONTRACT = {
     const items = order === 'categories' ? (d.categories || []).map(String) : (d.series || []).map((s) => String(s.name));
     const palette = ((c.palette && c.palette.length ? c.palette : meta.palette && meta.palette.length ? meta.palette : CT.palette)).map((x) => String(x).toUpperCase());
     const explicit = Object.fromEntries(Object.entries(c.color_map || {}).map(([k, v]) => [String(k), String(v).toUpperCase()]));
-    const color_map = Object.fromEntries(items.map((n, i) => [n, explicit[n] || palette[i % palette.length]]));
+    /* v29 色彩身份绑定：颜色按「数据实体 id」取，不按数组位置。算法与 Python core.resolve_chart_colors 相同，audit 逐图比对。
+       优先级：chart.color_map（按名称显式覆盖）＞ brief.system.color_system.data（按 id）＞ 位置色序（仅当整稿未声明 data 映射）。 */
+    const cs = (meta.brief && meta.brief.system && meta.brief.system.color_system) || null;
+    const byCat = order === 'categories', idMap = Object.fromEntries(Object.entries(((cs && cs.data) || {})[byCat ? 'category_map' : 'series_map'] || {}).map(([k, v]) => [k, String(v).toUpperCase()]));
+    const rawIds = byCat ? (d.category_ids || []) : (d.series || []).map((s) => s.id);
+    const item_ids = items.map((n, i) => (rawIds[i] != null && rawIds[i] !== '' ? String(rawIds[i]) : null));
+    const color_map = {}, color_source = {}, color_issues = [];
+    items.forEach((n, i) => {
+      const id = item_ids[i];
+      if (explicit[n]) { color_map[n] = explicit[n]; color_source[n] = 'color_map'; }
+      else if (cs && Object.keys(idMap).length) {
+        if (id == null) { color_issues.push(`${n}: 缺 ${byCat ? 'category_ids' : 'series.id'}，色彩系统按身份取色而不是按位置`); color_source[n] = 'unresolved'; }
+        else if (!idMap[id]) { color_issues.push(`${n}(${id}): color_system.data.${byCat ? 'category_map' : 'series_map'} 没有该 id`); color_source[n] = 'unresolved'; }
+        else { color_map[n] = idMap[id]; color_source[n] = 'color_system'; }
+      } else { color_map[n] = palette[i % palette.length]; color_source[n] = 'palette'; }
+    });
     const nSeries = (d.series || []).length, legRule = pick(CT.contract.legend_default, kind);
     const legend = c.legend != null ? !!c.legend : legRule === 'multi_series' ? nSeries > 1 : !!legRule;
     const data_labels = c.data_labels != null ? !!c.data_labels : !!pick(CT.contract.data_labels_default, kind);
@@ -148,7 +163,7 @@ window.DK_CONTRACT = {
     const hl = CT.contract.highlight;
     const highlight = c.highlight_category != null && kind === hl.kind && nSeries === 1 ? c.highlight_category : null;
     const mode = o.mode || 'light';
-    return { kind, legend, data_labels, items, palette, color_map, unit, axis_min, axis_max: va.max != null ? va.max : null, highlight, dim_color: CT.deemphasis[mode], mode };
+    return { kind, legend, data_labels, items, item_ids, color_source, color_issues, palette, color_map, unit, axis_min, axis_max: va.max != null ? va.max : null, highlight, dim_color: CT.deemphasis[mode], mode };
   }
 
   const num = (v, u) => Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }) + (u || '');
@@ -178,6 +193,7 @@ window.DK_CONTRACT = {
     let c; try { c = JSON.parse(host.dataset.chart); } catch (e) { return fail(host, 'invalid JSON'); }
     if (!CT) return fail(host, 'contract.js missing');
     const ink = host.dataset.ink || 'currentColor', R = resolve(c, { mode: surfaceMode(host) }), d = c.data || {};
+    if (R.color_issues && R.color_issues.length) return fail(host, 'color-identity: ' + R.color_issues.join('; '));
     if (c.kind !== 'table') { const sh = surfaceHex(host); const bad = sh ? R.items.map((n) => [n, R.color_map[n]]).filter(([, col]) => col && ratio(col, sh) < CT.contract.invisible_ratio) : []; if (bad.length) return fail(host, `E-CHART series colour ${bad.map(([n, col]) => `「${n}」${col}`).join(', ')} is below ${CT.contract.invisible_ratio}:1 on surface ${sh}: export would BLOCK; set chart.palette / color_map or change the surface`); }
     if (c.kind === 'table') return table(host, d, ink);
     if (c.kind === 'pie' || c.kind === 'donut') return pie(host, c, R, ink);

@@ -192,6 +192,9 @@
       },
       "image_world": {
        "$ref": "#/$defs/str"
+      },
+      "color_system": {
+       "$ref": "#/$defs/colorSystem"
       }
      },
      "description": "System 卡：字阶、墨阶、网格、图像世界（母题见 brief.motif）"
@@ -1452,6 +1455,27 @@
      "propertyNames": {
       "$ref": "#/$defs/str"
      }
+    },
+    "item_ids": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "稳定的数据实体 id（小写字母/数字/下划线）：颜色按 id 取，改名或换顺序都不改色"
+     },
+     "description": "由 HTML 解析写出：与 chart_items 同序的数据实体 id"
+    },
+    "color_source": {
+     "type": "object",
+     "additionalProperties": {
+      "enum": [
+       "color_map",
+       "color_system",
+       "palette",
+       "unresolved"
+      ]
+     },
+     "description": "每个条目的取色来源（诊断用）"
     }
    }
   },
@@ -1525,9 +1549,21 @@
        },
        "basis": {
         "type": "string"
+       },
+       "id": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*$"
        }
       }
      }
+    },
+    "category_ids": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+     },
+     "description": "与 categories 同序的类别 id（饼/环按类别取色时必需）"
     }
    }
   },
@@ -1572,6 +1608,10 @@
        },
        "basis": {
         "type": "string"
+       },
+       "id": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]*$"
        }
       }
      }
@@ -1607,6 +1647,213 @@
         "string",
         "number"
        ]
+      }
+     }
+    }
+   }
+  },
+  "colorSystem": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "mode",
+    "world",
+    "structure",
+    "event",
+    "neutrals"
+   ],
+   "description": "三层色彩系统（world 世界层 / structure 结构层 / event 事件层）+ 四类中性（environment / structure / text / material）+ data 身份映射。HTML 与 PPTX 消费同一份解析结果；字段只在被使用时才写。",
+   "properties": {
+    "mode": {
+     "enum": [
+      "light",
+      "dark"
+     ]
+    },
+    "rationale": {
+     "$ref": "#/$defs/str"
+    },
+    "world": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "background"
+     ],
+     "properties": {
+      "background": {
+       "$ref": "#/$defs/color"
+      },
+      "surface": {
+       "$ref": "#/$defs/color"
+      },
+      "temperature": {
+       "enum": [
+        "cool",
+        "cool-neutral",
+        "neutral",
+        "warm-neutral",
+        "warm"
+       ]
+      }
+     }
+    },
+    "structure": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [],
+     "properties": {
+      "surface": {
+       "$ref": "#/$defs/color"
+      },
+      "boundary": {
+       "$ref": "#/$defs/color"
+      },
+      "divider": {
+       "$ref": "#/$defs/color"
+      },
+      "grid": {
+       "$ref": "#/$defs/color"
+      }
+     }
+    },
+    "event": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "primary"
+     ],
+     "properties": {
+      "primary": {
+       "$ref": "#/$defs/color"
+      },
+      "positive": {
+       "$ref": "#/$defs/color"
+      },
+      "negative": {
+       "$ref": "#/$defs/color"
+      },
+      "warning": {
+       "$ref": "#/$defs/color"
+      }
+     }
+    },
+    "neutrals": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "text"
+     ],
+     "properties": {
+      "environment": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [],
+       "properties": {
+        "base": {
+         "$ref": "#/$defs/color"
+        },
+        "secondary": {
+         "$ref": "#/$defs/color"
+        }
+       }
+      },
+      "structure": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [],
+       "properties": {
+        "subtle": {
+         "$ref": "#/$defs/color"
+        },
+        "default": {
+         "$ref": "#/$defs/color"
+        },
+        "strong": {
+         "$ref": "#/$defs/color"
+        }
+       }
+      },
+      "text": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "primary"
+       ],
+       "properties": {
+        "primary": {
+         "$ref": "#/$defs/color"
+        },
+        "secondary": {
+         "$ref": "#/$defs/color"
+        },
+        "tertiary": {
+         "$ref": "#/$defs/color"
+        },
+        "inverse": {
+         "$ref": "#/$defs/color"
+        }
+       }
+      },
+      "material": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [],
+       "properties": {
+        "base": {
+         "$ref": "#/$defs/color"
+        },
+        "highlight": {
+         "$ref": "#/$defs/color"
+        },
+        "shadow": {
+         "$ref": "#/$defs/color"
+        }
+       }
+      }
+     }
+    },
+    "data": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "series_map": {
+       "type": "object",
+       "additionalProperties": {
+        "$ref": "#/$defs/color"
+       },
+       "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+       },
+       "description": "系列 id → 颜色（身份色）"
+      },
+      "category_map": {
+       "type": "object",
+       "additionalProperties": {
+        "$ref": "#/$defs/color"
+       },
+       "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+       },
+       "description": "类别 id → 颜色（身份色）"
+      }
+     }
+    },
+    "exceptions": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "token",
+       "reason"
+      ],
+      "properties": {
+       "token": {
+        "$ref": "#/$defs/str"
+       },
+       "reason": {
+        "$ref": "#/$defs/str"
+       }
       }
      }
     }
