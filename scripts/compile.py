@@ -5,6 +5,7 @@ plan.json → 原生可编辑 PPTX。
 
 用法：
     python scripts/compile.py plan.json out.pptx [--assets DIR] [--report report.json] [--force]
+    python scripts/compile.py image-deck PNG_DIR out.pptx [--title T] [--width-px W --height-px H]   # 展示版（原 image_pptx.py）
 
 只做确定性执行：校验契约、按 plan 建对象、写出文件。不自动缩字、换色、补数据或联网取图。
 除对象级的工程检查（可 HARD）外，还会输出“复核信号”[NOTE]（review_signals.py：主角尺寸代理、跨页骨架重复、
@@ -27,10 +28,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from lxml import etree
 
+import brief_lint
 from charts import add_chart, add_legend
 from checks import validate
 from review_signals import review_signals
-from model import presentation_format, canvas_emu, canvas_px, media_box, show, write_atomic, place_atomic, temp_beside, EMU, list_indent_for, deck_palette, guard_paths, LIMITS, Report, TEXT_TYPES, crop_geometry, canvas, default_asset_root, explicit_box, load_plan, package_problems, parse_xml, is_dark, page_bg, page_numbers, page_views, paragraph_runs, pn_box, pn_ink, qn, resolve_asset, resolve_points, text_style, utf8_stdio, alt_text
+from model import image_size, presentation_format, canvas_emu, canvas_px, media_box, show, write_atomic, place_atomic, temp_beside, EMU, list_indent_for, deck_palette, guard_paths, LIMITS, Report, TEXT_TYPES, crop_geometry, canvas, default_asset_root, explicit_box, load_plan, package_problems, parse_xml, is_dark, page_bg, page_numbers, page_views, paragraph_runs, pn_box, pn_ink, qn, resolve_asset, resolve_points, text_style, utf8_stdio, alt_text
 from ooxml import app_props_xml, stabilize_package, apply_duotone, apply_fill_alpha, apply_gradient, apply_shadow, apply_stroke, set_corner_radius, set_run_font, strip_style
 
 
@@ -173,13 +175,10 @@ def add_path(slide, page, el, boxes):
 
 def add_image(slide, page, el, asset_root: Path):
     from pptx.util import Inches
-    from PIL import Image
-
     path = resolve_asset(asset_root, el["image_id"])
     if path is None:
         raise FileNotFoundError(f"素材缺失 {el['image_id']}")
-    with Image.open(path) as img:
-        src_w, src_h = img.size
+    src_w, src_h = image_size(path)   # 与 validate 同一份缓存：每个文件只解码一次
     fit = el.get("fit", "fill")
     box = media_box(src_w, src_h, explicit_box(el), fit, el.get("crop_focus"))   # fit 才会缩小绘制框；fill / stretch 即声明框
     pic = slide.shapes.add_picture(str(path), Inches(box[0]), Inches(box[1]), Inches(box[2]), Inches(box[3]))
@@ -481,8 +480,46 @@ def diagnostic_target(plan_path: Path, out_path: Path, report_path: Optional[Pat
     return target, f"诊断文件：{target}（不是交付物）"
 
 
+def image_deck_main(argv: List[str]) -> int:
+    """展示版 PPTX（不可编辑）：把 web_export.mjs 渲染的整页 PNG 按页序原样装进与 HTML 同尺寸的幻灯片（原 image_pptx.py）。
+    只做打包：PNG 字节不重采样、不重编码；不是第二个创作入口。用法：compile.py image-deck PNG_DIR OUT.pptx [--title T] [--width-px W --height-px H]"""
+    import re
+    from datetime import datetime, timezone
+    from pptx import Presentation
+    from pptx.util import Emu
+    from model import set_page
+    ap = argparse.ArgumentParser(prog="compile.py image-deck")
+    ap.add_argument("png_dir"); ap.add_argument("out"); ap.add_argument("--title", default="Deck")
+    ap.add_argument("--width-px", type=int); ap.add_argument("--height-px", type=int)
+    a = ap.parse_args(argv)
+    pngs = sorted((p for p in Path(a.png_dir).iterdir() if re.fullmatch(r"slide-\d+\.png", p.name)), key=lambda p: int(re.findall(r"\d+", p.name)[0]))
+    if not pngs:
+        print("ERROR 目录里没有 slide-NN.png", file=sys.stderr); return 2
+    try:
+        set_page({"width_px": a.width_px, "height_px": a.height_px} if a.width_px and a.height_px else None)
+    except ValueError as exc:
+        print(f"ERROR {exc}", file=sys.stderr); return 2
+    sw, sh = canvas_emu()
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Emu(sw), Emu(sh)
+    for i, png in enumerate(pngs, 1):
+        pic = prs.slides.add_slide(prs.slide_layouts[6]).shapes.add_picture(str(png), 0, 0, width=Emu(sw), height=Emu(sh))
+        pic.name = f"slide-{i:02d}-render"
+        pic._element.nvPicPr.cNvPr.set("descr", f"第 {i} 页（HTML 终态渲染图像，不可编辑）")
+    cp = prs.core_properties
+    cp.title = a.title; cp.author = "ppt-visual-art-director"; cp.comments = "Image-only presentation: each slide is the final HTML render. Not editable."
+    cp.created = cp.modified = datetime(2000, 1, 1, tzinfo=timezone.utc)   # 固定时间戳：同输入同字节
+    prs.save(a.out)
+    stabilize_package(Path(a.out), replace={"docProps/app.xml": app_props_xml(presentation_format(), len(pngs))})   # 与可编辑版同一份 app.xml 规则
+    print(f"wrote {a.out} ({len(pngs)} slides)")
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     utf8_stdio()
+    args_in = sys.argv[1:] if argv is None else argv
+    if args_in[:1] == ["image-deck"]:
+        return image_deck_main(args_in[1:])
     parser = argparse.ArgumentParser(description="plan.json → 原生可编辑 PPTX")
     parser.add_argument("plan")
     parser.add_argument("out")
@@ -491,7 +528,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--force", action="store_true", help="允许替换已存在的输出文件")
     parser.add_argument("--web", action="store_true", help="plan 来自 Web 演示导出（web_export.mjs）：版面权威是浏览器里已验收的 HTML，E-OVERLAP / E-PAGE 降为 SOFT（W-*-WEB）；其余校验不变")
     parser.add_argument("--production", action="store_true", help="生产模式：设计判断仍是待判断（draft / 占位符 / 缺构图理由）即阻断；默认草稿模式只提示")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(args_in)
 
     plan_path = Path(args.plan).resolve()
     out_path = Path(args.out).resolve()
@@ -509,8 +546,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     try:
         views = page_views(plan)   # 遍历与几何解析一次，validate / review_signals / build 共用（plan 在此之后不再被修改）
-        rep.extend(validate(plan, asset_root, args.production, views))
-        rep.extend(review_signals(plan, views))
+        lint = brief_lint.scan(plan, LIMITS["brief_lint"])   # 字段 Lint 只扫一次：validate 取记录缺口，review_signals 取复核信号
+        rep.extend(validate(plan, asset_root, args.production, views, lint))
+        rep.extend(review_signals(plan, views, lint))
         if args.web:
             for it in rep.items:
                 if it.level == "HARD" and it.code in ("E-OVERLAP", "E-PAGE"):

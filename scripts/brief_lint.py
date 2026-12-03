@@ -26,6 +26,8 @@ PLACEHOLDERS = {
 _PH_RE = re.compile(r"^(?:[xX]+|[.\-_?\s·…。]+|\d{1,2}|[a-zA-Z])$")
 _PH_IN = re.compile(r"未声明|待判断|lorem ipsum|\bTBD\b|待定|待补|同上", re.I)
 
+UNDECLARED = "未声明"   # web 导出在 deck-meta 缺字段时写入的占位；唯一出处（checks 的 E/W-PENDING 与 review_signals 的 L-* 共用）
+
 CARDS = {"constrains": ("image", "color", "composition", "rhythm"), "system": ("type_scale", "ink", "grid", "image_world")}
 
 
@@ -91,6 +93,26 @@ def check_deck(plan: Dict[str, Any], cfg: Dict[str, Any]) -> List[Lint]:
             out.append(Lint("card_empty", f"brief.{card}", f"brief.{card} 的 {'、'.join(empty)} 为空或占位词",
                             "这些子项是有意留空，还是尚未决定？"))
     return out
+
+
+def undeclared_fields(plan: Dict[str, Any]) -> List[str]:
+    brief = plan.get("brief") or {}
+    miss = [k for k in ("audience", "goal", "core_claim") if UNDECLARED in str(plan.get(k) or "")]
+    miss += [f"brief.{k}" for k in ("insight", "concept") if UNDECLARED in str(brief.get(k) or "")]
+    if any(UNDECLARED in str(v) for v in (brief.get("veto") or [])):
+        miss.append("brief.veto")
+    return miss
+
+
+class Scan(NamedTuple):
+    undeclared: List[str]   # 仍是「未声明」占位的整稿字段（非空时整稿字段不做复制比较：占位词互相相似没有意义）
+    lints: List[Lint]       # placeholder | structure（工程记录缺口，checks 消费）与 copy | card_empty（复核信号，review_signals 消费）
+
+
+def scan(plan: Dict[str, Any], cfg: Dict[str, Any]) -> Scan:
+    """一次扫描：整稿字段 + 页面字段只遍历、比较一次；工程与复核两类消费者按 kind 各取所需。"""
+    miss = undeclared_fields(plan)
+    return Scan(miss, ([] if miss else check_deck(plan, cfg)) + check_pages(plan.get("pages") or [], cfg))
 
 
 def check_pages(pages: List[Dict[str, Any]], cfg: Dict[str, Any]) -> List[Lint]:

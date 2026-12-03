@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 
 from lxml import etree
 
-from model import (ser_name, chart_min_value, chart_non_negative, legend_label, chart_type_name, LIMITS, chart_flags, PT_EMU, chart_color_map, chart_items, chart_label_plan, chart_mode,
+from model import (NF, nice_floor, ser_name, chart_min_value, chart_non_negative, legend_label, chart_type_name, LIMITS, chart_flags, PT_EMU, chart_color_map, chart_items, chart_label_plan, chart_mode,
                    chart_style, chart_surface, chart_unit, contrast_ratio, explicit_box, mix_toward, qn, best_ink)
 from ooxml import ensure_family, set_run_font, strip_style
 
@@ -245,12 +245,12 @@ def _style_axes(obj, chart, style, family, kind: str) -> None:
             # 柱/面积的长度即数值：自动轴会在数据挤在高位时把起点抬离 0（PowerPoint 的 5/6 规则），
             # 差异被放大而页面上没有任何说明。要截轴必须显式写 value_axis.min 与 note。
             va.minimum_scale = 0.0
-        elif kind in _NF["kinds"]:
+        elif kind in NF["kinds"]:
             low = chart_min_value(chart)
             if low is not None and low < 0:
                 # 含负值：下界取整齐刻度并多留余量（契约 axis_negative_floor，与 web/chart.js 同源）；
                 # 自动轴会让负柱直标与类别标签相撞，折线触底。
-                va.minimum_scale = _nice_floor(low * _NF["factor"])
+                va.minimum_scale = nice_floor(low * NF["factor"])
         if axis_cfg.get("max") is not None:
             va.maximum_scale = float(axis_cfg["max"])
         if axis_cfg.get("major_unit") is not None:
@@ -301,20 +301,6 @@ def _inset_pie_plot(obj) -> None:
     for tag, val in (("layoutTarget", "inner"), ("xMode", "edge"), ("yMode", "edge"),
                      ("x", "0.24"), ("y", "0.2"), ("w", "0.52"), ("h", "0.66")):
         etree.SubElement(manual, qn("c:" + tag)).set("val", val)
-
-
-_NF = LIMITS["chart"]["contract"]["axis_negative_floor"]
-
-
-def _nice_floor(v: float) -> float:
-    """不大于 v（负数）的整齐刻度：limits.json 的 axis_negative_floor.steps × 10^n（HTML、编译、核验同源）。"""
-    import math
-    m = abs(v)
-    mag = 10 ** math.floor(math.log10(m))
-    for k in _NF["steps"]:
-        if k * mag >= m:
-            return -k * mag
-    return -10 * mag
 
 
 def _split_combo(obj, combo: set, names: List[str], colors: List[str]):

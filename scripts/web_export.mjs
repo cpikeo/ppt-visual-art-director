@@ -341,10 +341,10 @@ export async function runCommand(argv, { browser: shared = null, out: emit = con
           /* 展示版 PPTX：每页一张整页 PNG（同一批字节），不可编辑，不伪装为可编辑文件。python-pptx 只做打包，不重采样。 */
           const r = spawnSync(
             process.env.PYTHON || 'python3',
-            [path.join(HERE, 'image_pptx.py'), work, tmp, '--title', deckMeta().title || 'Deck', '--width-px', String(PAGE.width_px), '--height-px', String(PAGE.height_px)],
+            [path.join(HERE, 'compile.py'), 'image-deck', work, tmp, '--title', deckMeta().title || 'Deck', '--width-px', String(PAGE.width_px), '--height-px', String(PAGE.height_px)],
             { encoding: 'utf8' },
           );
-          if (r.status !== 0) throw new Error('image_pptx.py 失败: ' + (r.stderr || r.stdout).slice(-600));
+          if (r.status !== 0) throw new Error('compile.py image-deck 失败: ' + (r.stderr || r.stdout).slice(-600));
           report = {
             mode: 'image',
             page: PAGE,

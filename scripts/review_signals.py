@@ -1,6 +1,6 @@
 """设计观察信号（ADVISORY）：只产出 Observation（事实 → 证据 → 位置 → 复核问题），永不产出 HARD / SOFT。
 
-输入是 plan 的几何与字段（不是渲染图；渲染图上的像素量测在 spatial.py）。
+输入是 plan 的几何与字段（不是渲染图；渲染图上的像素量测在 design_report.py）。
 本模块的每个数值都是有限的代理量，不能推出“好看 / 有主次 / 有节奏 / 原创”：
   - size_proxy_in2：文字 = 字号² × 字数（em 方块面积）；图 / 图表 / 色块 = 包围盒面积。两类量纲不同，只能粗略比较尺度，
     既不是视觉重量，也不是视觉显著性（色彩、位置、对比、留白、动态都没有计入）；
@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+import brief_lint
 from model import LIMITS, TEXT_TYPES, Report, all_elements, canvas, page_views
 
 CAPS_LABEL = re.compile(r"^[A-Z][A-Z0-9 &/·.\-–—]{2,23}$")
@@ -135,22 +136,15 @@ def _deck_signals(rep: Report, plan: Dict[str, Any], views: List[Dict[str, Any]]
                 break
 
 
-def field_signals(rep: Report, plan: Dict[str, Any]) -> None:
-    """字段文本 Lint 的复核信号（L-COPY / L-CARD）。原先只由 compile 路径的 checks 产出，design-report 与 release 读不到；
-    现在与其他信号同出一处。整稿字段仍是占位时不做复制比较（占位词互相相似没有意义）。"""
-    import brief_lint
-    from checks import _UNDECLARED
-    cfg = LIMITS["brief_lint"]
-    brief = plan.get("brief") or {}
-    undeclared = any(_UNDECLARED in str(plan.get(k) or "") for k in ("audience", "goal", "core_claim")) or \
-        any(_UNDECLARED in str(brief.get(k) or "") for k in ("insight", "concept")) or \
-        any(_UNDECLARED in str(v) for v in (brief.get("veto") or []))
-    for lint in ([] if undeclared else brief_lint.check_deck(plan, cfg)) + brief_lint.check_pages(plan.get("pages") or [], cfg):
-        if lint.kind in ("copy", "card_empty"):
-            rep.signal("L-COPY" if lint.kind == "copy" else "L-CARD", lint.where, lint.observation, lint.question)
+def field_signals(rep: Report, lint: brief_lint.Scan) -> None:
+    """字段文本 Lint 的复核信号（L-COPY / L-CARD）：消费 brief_lint.scan 的同一份结果（checks 取其 placeholder / structure）。"""
+    for item in lint.lints:
+        if item.kind in ("copy", "card_empty"):
+            rep.signal("L-COPY" if item.kind == "copy" else "L-CARD", item.where, item.observation, item.question)
 
 
-def review_signals(plan: Dict[str, Any], views: Optional[List[Dict[str, Any]]] = None) -> Report:
+def review_signals(plan: Dict[str, Any], views: Optional[List[Dict[str, Any]]] = None,
+                   lint: Optional[brief_lint.Scan] = None) -> Report:
     """页面级 + 整稿级信号。返回的 Report 只有 signals，没有 items。"""
     rep = Report()
     views = page_views(plan) if views is None else views
@@ -158,5 +152,5 @@ def review_signals(plan: Dict[str, Any], views: Optional[List[Dict[str, Any]]] =
         _page_signals(rep, page, view)
     if len(plan.get("pages") or []) >= 2:
         _deck_signals(rep, plan, views, LIMITS["evidence"])
-    field_signals(rep, plan)
+    field_signals(rep, brief_lint.scan(plan, LIMITS["brief_lint"]) if lint is None else lint)
     return rep

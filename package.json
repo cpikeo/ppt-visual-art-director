@@ -1,6 +1,6 @@
 {
   "name": "ppt-visual-art-director",
-  "version": "26.7.0",
+  "version": "27.0.0",
   "private": true,
   "type": "module",
   "description": "HTML 为唯一创作源的演示导出引擎：Web、PDF、展示版 PPTX、可编辑 PPTX。",

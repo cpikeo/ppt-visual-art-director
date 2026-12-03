@@ -46,6 +46,9 @@
 ## 五、开发与发行边界
 正式包 = `SKILL.md` + `references/` + `scripts/` + `web/` + `requirements.txt` + `package.json`（+ lock）。`dev/`（Tests、Evals 记录）只用于研发，**不进入正式包、不进入常规上下文**；发行门禁只由 `release.mjs` 与 `web_verify.py` 判定，Tests 通过不能替代看图签收，设计签收也不能替代程序核验。
 
+## 五·补、脚本职责图（V27，9 个 Python 文件）
+`model.py` 纯契约与共享计算（页面几何、图片 Fit/Fill/Stretch、字号、图表映射、`image_size` 缓存、`nice_floor`）｜`brief_lint.py` 字段 Lint，**`scan()` 一次扫描**，`checks.py` 取 placeholder/structure，`review_signals.py` 取 copy/card_empty，二者不再各扫一遍｜`checks.py` 工程校验（可 BLOCK）｜`review_signals.py` plan 层复核信号｜`design_report.py` 视觉证据报告（含原 `spatial.py` 的像素测量）｜`charts.py` `ooxml.py` 原生图表 / OOXML 写入｜`compile.py` 可编辑 PPTX 编译，`compile.py image-deck PNG_DIR OUT.pptx` 为展示版（原 `image_pptx.py`）｜`web_verify.py` 成品独立核验。对外命令与 `web_verify.py --image-pptx` 等参数不变。
+
 ## 六、能力边界
 见 `web.md` 五（唯一出处）。
 

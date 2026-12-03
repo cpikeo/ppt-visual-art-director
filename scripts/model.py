@@ -298,7 +298,7 @@ def canvas() -> Tuple[float, float]:
 
 def presentation_format(w: Optional[int] = None, h: Optional[int] = None) -> str:
     """docProps/app.xml 的 PresentationFormat：由页面几何推出（16:9 → Widescreen，4:3 → On-screen Show (4:3)，其余 Custom）。
-    compile.py 与 image_pptx.py 共用；不再有固定值。"""
+    compile.py（含 image-deck 模式）共用；不再有固定值。"""
     if w is None or h is None:
         w, h = canvas_px()
     if w * 9 == h * 16:
@@ -597,6 +597,19 @@ def chart_min_value(chart: Dict[str, Any]) -> Optional[float]:
     """坐标轴契约：数据最小值（无数值为 None）。"""
     values = _chart_numbers(chart)
     return min(values) if values else None
+
+NF = LIMITS["chart"]["contract"]["axis_negative_floor"]
+
+
+def nice_floor(v: float) -> float:
+    """不大于 v（负数）的整齐刻度：limits.json 的 axis_negative_floor.steps × 10^n（HTML、编译、核验同源；原 charts._nice_floor）。"""
+    m = abs(v)
+    mag = 10 ** math.floor(math.log10(m))
+    for k in NF["steps"]:
+        if k * mag >= m:
+            return -k * mag
+    return -10 * mag
+
 
 def chart_non_negative(chart: Dict[str, Any]) -> bool:
     """坐标轴契约：全部数据 ≥ 0 时，柱/面积的值轴从 0 起。charts 设轴、verify 核轴共用。"""
@@ -1078,12 +1091,28 @@ def resolve_bg(page: Dict[str, Any], target: Dict[str, Any]) -> Optional[str]:
         base = color if alpha >= 0.999 else mix_toward(base, color, alpha)
     return base
 
+_SIZE_CACHE: Dict[Tuple[str, int, int], Tuple[int, int]] = {}   # 键含 mtime_ns 与字节数：文件变了即失效；只存两个整数，无内存压力
+
+
+def image_size(path: Path) -> Tuple[int, int]:
+    """素材像素尺寸的唯一入口：首次解码时 verify()（损坏 / SVG / 超限像素在此抛异常），之后同一文件复用结果。
+    原先 checks（verify）、image_probe、compile.add_image 各自 Image.open 一次，现在每个文件一次。"""
+    from PIL import Image
+    st = Path(path).stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    hit = _SIZE_CACHE.get(key)
+    if hit is None:
+        with Image.open(path) as img:
+            size = img.size
+            img.verify()
+        hit = _SIZE_CACHE[key] = (int(size[0]), int(size[1]))
+    return hit
+
+
 def image_probe(path: Path, w: float, h: float, focus: Optional[Dict[str, float]], zoom: Optional[float] = None, fit: str = "fill"):
     """返回（有效 ppi, 被裁掉的原图比例）。裁掉太多说明画幅选错，不是"裁切很紧"。"""
     try:
-        from PIL import Image
-        with Image.open(path) as img:
-            px_w, px_h = img.size
+        px_w, px_h = image_size(path)
     except Exception:
         return None, None
     if w <= 0 or h <= 0 or not px_w or not px_h:

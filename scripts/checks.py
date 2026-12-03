@@ -10,23 +10,26 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
-from model import page_views, chart_data_problems, LABEL_INK_MIN, backdrop_image, zone_contrast, zone_probe, page_bg, CARRIERS, LIMITS, Report, TEXT_TYPES, intersection, union_box, all_elements, canvas, chart_color_map, chart_flags, chart_readout_problems, gray_conflicts, chart_style, chart_surface, chart_surface_known, chart_items, chart_palette, contrast_ratio, contrast_limit, explicit_box, fit_height_in, image_probe, image_signature, page_numbers, paragraph_runs, pn_box, resolve_asset, resolve_bg, resolve_points, rot_box, rotated_ancestors, substantive_overlap, text_style
+import brief_lint
+from model import image_size, pending_fields, page_views, chart_data_problems, LABEL_INK_MIN, backdrop_image, zone_contrast, zone_probe, page_bg, CARRIERS, LIMITS, Report, TEXT_TYPES, intersection, union_box, all_elements, canvas, chart_color_map, chart_flags, chart_readout_problems, gray_conflicts, chart_style, chart_surface, chart_surface_known, chart_items, chart_palette, contrast_ratio, contrast_limit, explicit_box, fit_height_in, image_probe, image_signature, page_numbers, paragraph_runs, pn_box, resolve_asset, resolve_bg, resolve_points, rot_box, rotated_ancestors, substantive_overlap, text_style
 
 LAYER_STRATEGIES = ("layered", "interlock", "diagonal", "bleed")   # 声明了这些构图，图片之间的层叠才算有依据
 
 
-def validate(plan: Dict[str, Any], asset_root: Path, production: bool = False, views: Optional[List[Dict[str, Any]]] = None) -> Report:
+def validate(plan: Dict[str, Any], asset_root: Path, production: bool = False, views: Optional[List[Dict[str, Any]]] = None,
+             lint: Optional[brief_lint.Scan] = None) -> Report:
     """确定性工程契约校验（可 HARD）。views：model.page_views(plan)；传入则与 review_signals/compile 共用一次遍历。
     设计观察（主角尺寸代理、跨页骨架重复、装饰线…）不在这里，见 review_signals.py。"""
     rep = Report()
     views = page_views(plan) if views is None else views
+    lint = brief_lint.scan(plan, LIMITS["brief_lint"]) if lint is None else lint
     w, h = canvas()
     tol = LIMITS["canvas"]["bound_tolerance_in"]
     pages = plan.get("pages") or []
     assets = plan.get("assets") or {}
     pn_cfg = page_numbers(plan)
 
-    _check_deck_pending(rep, plan, production)
+    _check_deck_pending(rep, lint, production)
 
     rhythm = plan.get("rhythm")
     if rhythm and len(rhythm) != len(pages):
@@ -337,9 +340,7 @@ def check_image(el, loc, ew, eh, assets, asset_root: Path, rep: Report) -> None:
         rep.hard("E-IMG", loc, f"素材文件不存在或不在素材根内：{asset_root / image_id}")
         return
     try:  # 早拦：损坏、SVG 等不可解码或超大像素的素材，否则要到写包末段才以 E-RUNTIME（退出码 3）失败
-        from PIL import Image
-        with Image.open(path) as probe_img:
-            probe_img.verify()
+        image_size(path)
     except Exception as exc:
         rep.hard("E-IMG", loc, f"素材无法解码（仅支持 PNG/JPEG/WebP，且像素数在安全上限内）：{path.name}（{type(exc).__name__}）")
         return
@@ -610,34 +611,24 @@ def check_chart(loc: str, el: Dict[str, Any], plan: Dict[str, Any], page: Dict[s
 
 INVISIBLE_RATIO = LIMITS["chart"]["contract"]["invisible_ratio"]   # 系列色对承载面低于此值：肉眼几乎看不见，直接阻断（limits.json 是唯一出处；web/chart.js 同值）
 
-_UNDECLARED = "未声明"
-
-
-def _check_deck_pending(rep: Report, plan: Dict[str, Any], production: bool) -> None:
+def _check_deck_pending(rep: Report, lint: brief_lint.Scan, production: bool) -> None:
     """整稿字段的记录缺口（占位词、空值、缺结构）→ W-PENDING；production 下“未声明”占位 → E-PENDING。
-    字段互相复制、概念卡空项只是文本 Lint（brief_lint.py）：由 review_signals.field_signals 产出（compile 与 design_report 共用），不进 SOFT / HARD。"""
-    import brief_lint
-    cfg = LIMITS["brief_lint"]
-    miss = [k for k in ("audience", "goal", "core_claim") if _UNDECLARED in str(plan.get(k) or "")]
-    brief = plan.get("brief") or {}
-    miss += [f"brief.{k}" for k in ("insight", "concept") if _UNDECLARED in str(brief.get(k) or "")]
-    if any(_UNDECLARED in str(v) for v in (brief.get("veto") or [])):
-        miss.append("brief.veto")
-    if miss:
-        msg = f"整稿字段仍是占位「{_UNDECLARED}」：{'、'.join(miss)}。在 deck-meta 里写出受众 / 目标 / 核心主张与视觉概念（含否决项）"
+    字段互相复制、概念卡空项只是文本 Lint（brief_lint.py）：由 review_signals.field_signals 取同一份 Scan，不进 SOFT / HARD。"""
+    if lint.undeclared:
+        msg = f"整稿字段仍是占位「{brief_lint.UNDECLARED}」：{'、'.join(lint.undeclared)}。在 deck-meta 里写出受众 / 目标 / 核心主张与视觉概念（含否决项）"
         if production:
             rep.hard("E-PENDING", "整稿", msg)
         else:
             rep.soft("W-PENDING", "整稿", msg + "（--production 会阻断）")
-    for lint in ([] if miss else brief_lint.check_deck(plan, cfg)) + brief_lint.check_pages(plan.get("pages") or [], cfg):
-        if lint.kind in ("placeholder", "structure"):
-            rep.soft("W-PENDING", lint.where, f"{lint.observation}：{lint.question}")
+    for item in lint.lints:
+        if item.kind in ("placeholder", "structure"):
+            rep.soft("W-PENDING", item.where, f"{item.observation}：{item.question}")
 
 
 def _check_design_intent(rep: Report, pid: str, page: Dict[str, Any], ids: set, production: bool) -> None:
     """设计意图的“记录一致性”：判断是否已做、声明与元素是否自相矛盾。不评价构图好不好。
     草稿模式：待判断只给 W-PENDING；生产模式（--production）：待判断即阻断 E-PENDING。"""
-    pending = M_pending(page)
+    pending = pending_fields(page)
     if pending:
         msg = f"设计判断未完成：{'、'.join(pending)}。先由 AI 按真实渲染补 focus 与 composition_rationale（并把 design_state 改为 judged）"
         if production:
@@ -659,11 +650,6 @@ def _check_design_intent(rep: Report, pid: str, page: Dict[str, Any], ids: set, 
         rep.soft("W-FOCUS", pid, "声明了 hero_ratio 却没有 focus_element：比例无从核对")
     if comp.get("exception") is None and mode in (None, "single") and comp.get("grid") == "none":
         rep.info("I-GRID", pid, "本页声明不用网格（grid=none）但没有写 composition.exception：说明秩序由什么建立")
-
-
-def M_pending(page: Dict[str, Any]) -> List[str]:
-    from model import pending_fields
-    return pending_fields(page)
 
 
 def check_asset(loc: str, image_id: str, asset: Dict[str, Any], asset_root: Path, rep: Report) -> None:

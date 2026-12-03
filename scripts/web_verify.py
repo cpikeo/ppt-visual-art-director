@@ -125,7 +125,6 @@ def _table_check(tb, c, loc):
 
 def _axis_check(c, ch, loc, bad):
     """数值轴起点：与契约一致（显式 min 照写；否则非负的柱/面积/折线从 0 起）。"""
-    from model import LIMITS
     if c.get("kind") in ("pie", "donut"):
         return
     try:
@@ -139,27 +138,25 @@ def _axis_check(c, ch, loc, bad):
         if got is None or abs(got) > 1e-9: bad.append(f"{loc} axis min {got} != 0 (zero-based contract)")
     elif vals and min(vals) < 0 and c.get("kind") in LIMITS["chart"]["contract"]["axis_negative_floor"]["kinds"]:
         # 含负值：成品下界必须等于契约整齐下界（与 charts.py / web/chart.js 同源），且不得高于最小数据值
-        from charts import _nice_floor
-        want = _nice_floor(min(vals) * LIMITS["chart"]["contract"]["axis_negative_floor"]["factor"])
+        want = M.nice_floor(min(vals) * M.NF["factor"])
         if got is None or abs(got - want) > 1e-9: bad.append(f"{loc} axis min {got} != {want} (negative-floor contract)")
         elif got > min(vals): bad.append(f"{loc} axis min {got} above data min {min(vals)}")
 
 
 def _chart_check(sh, m, bad):
     """逐图核验：类型、类别、系列名与数值、颜色（系列或扇区）、图例、数据标签，全部对照 manifest 里的契约解析结果。"""
-    from model import chart_type_name
     c, ch = m["chart"], sh.chart
     loc = f"p{m['page']}/{m['id']}"
     _axis_check(c, ch, loc, bad)
     spec = {"kind": c["kind"], "stacked": c.get("stacked"), "horizontal": c.get("horizontal")}
-    want_type = chart_type_name(spec)
+    want_type = M.chart_type_name(spec)
     if ch.chart_type.name != want_type:
         bad.append(f"{loc} type {ch.chart_type.name}≠{want_type}")
     plot = ch.plots[0]
-    from model import allowed_label_positions   # dLblPos 合法性：每处写入都要合法，否则 PowerPoint 打开会提示修复
+    # dLblPos 合法性：每处写入都要合法，否则 PowerPoint 打开会提示修复
     for el in ch._chartSpace.xpath(".//c:plotArea/*[c:ser]"):
         tag, grp = el.tag.split("}")[1], (el.xpath("./c:grouping/@val") or ["clustered"])[0]
-        ok = allowed_label_positions(tag, grp)
+        ok = M.allowed_label_positions(tag, grp)
         bad_pos = sorted({v for v in el.xpath(".//c:dLblPos/@val") if ok is None or v not in ok})
         if bad_pos:
             bad.append(f"{loc} {tag}({grp}) dLblPos={bad_pos} illegal (allowed: {sorted(ok) if ok else 'none'})")
@@ -460,7 +457,6 @@ def classify_render(worst_share, worst_ssim, lim):
 
 
 def verify_pptx_render(render_pdf, shots, pages, res, ver):
-    from model import LIMITS
     from PIL import Image
     lim = LIMITS["web_verify"]["pptx_render"]
     stats = []
