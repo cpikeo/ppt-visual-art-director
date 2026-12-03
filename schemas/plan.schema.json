@@ -80,7 +80,7 @@
   },
   "schema_version": {
    "const": 2,
-   "description": "契约版本；与 web_extract.mjs 产出一致，不符即 E-SCHEMA"
+   "description": "契约版本；与 web/probe.js 产出一致，不符即 E-SCHEMA"
   },
   "page": {
    "type": "object",
@@ -846,7 +846,7 @@
       "fit",
       "stretch"
      ],
-     "description": "fill=保持比例覆盖并按 crop_focus 裁切（默认）｜fit=保持比例完整显示，按 crop_focus 对齐｜stretch=非等比拉伸（须显式声明）。唯一解释：model.crop_geometry / model.media_box"
+     "description": "fill=保持比例覆盖并按 crop_focus 裁切（默认）｜fit=保持比例完整显示，按 crop_focus 对齐｜stretch=非等比拉伸（须显式声明）。唯一解释：geometry.crop_geometry / geometry.media_box"
     }
    },
    "allOf": [

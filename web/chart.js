@@ -136,7 +136,7 @@ window.DK_CONTRACT = {
     const items = order === 'categories' ? (d.categories || []).map(String) : (d.series || []).map((s) => String(s.name));
     const palette = ((c.palette && c.palette.length ? c.palette : meta.palette && meta.palette.length ? meta.palette : CT.palette)).map((x) => String(x).toUpperCase());
     const explicit = Object.fromEntries(Object.entries(c.color_map || {}).map(([k, v]) => [String(k), String(v).toUpperCase()]));
-    /* v29 色彩身份绑定：颜色按「数据实体 id」取，不按数组位置。算法与 Python core.resolve_chart_colors 相同，audit 逐图比对。
+    /* v29 色彩身份绑定：颜色按「数据实体 id」取，不按数组位置。算法与 Python color.resolve_chart_colors 相同，audit 逐图比对。
        优先级：chart.color_map（按名称显式覆盖）＞ brief.system.color_system.data（按 id）＞ 位置色序（仅当整稿未声明 data 映射）。 */
     const cs = (meta.brief && meta.brief.system && meta.brief.system.color_system) || null;
     const byCat = order === 'categories', idMap = Object.fromEntries(Object.entries(((cs && cs.data) || {})[byCat ? 'category_map' : 'series_map'] || {}).map(([k, v]) => [k, String(v).toUpperCase()]));

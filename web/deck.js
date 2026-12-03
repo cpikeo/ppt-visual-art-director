@@ -386,7 +386,7 @@ function key(e) {
   if (m) { e.preventDefault(); m(); }
 }
 
-/* 静态下载：只在页内带有发布清单（gate = PASS 或 PASS_WITH_LIMITATIONS，与 release.mjs 同口径；BLOCKED 不出现）、且文件真实存在（HTTP HEAD）时出现；file:// 无法证明存在，不显示。 */
+/* 静态下载：只在页内带有发布清单（gate = PASS 或 PASS_WITH_LIMITATIONS，与 release.decide_gate 同口径；BLOCKED 不出现）、且文件真实存在（HTTP HEAD）时出现；file:// 无法证明存在，不显示。 */
 async function downloads() {
   let rel; try { rel = JSON.parse(document.getElementById('deck-release')?.textContent || 'null'); } catch (_) { return; }
   if (EXPORT || !rel || !['PASS', 'PASS_WITH_LIMITATIONS'].includes(rel.gate) || !Array.isArray(rel.files) || !/^https?:$/.test(location.protocol)) return;

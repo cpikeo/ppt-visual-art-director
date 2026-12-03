@@ -8,13 +8,12 @@ import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .core import EXIT_UNVERIFIED
+from .core import EXIT_UNVERIFIED, WEB_DIR
 
-ROOT = Path(__file__).resolve().parents[2]
-PROBE_JS = (ROOT / "web" / "probe.js").read_text("utf-8")
+
+PROBE_JS = (WEB_DIR / "probe.js").read_text("utf-8")
 
 
 class BrowserUnavailable(Exception):

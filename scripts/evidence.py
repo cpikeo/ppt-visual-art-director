@@ -1,5 +1,21 @@
 from __future__ import annotations
 
+import argparse
+import hashlib
+import json
+import math
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from . import design as brief_lint
+from .core import LIMITS, utf8_stdio
+from .geometry import all_elements, canvas, rot_box, set_page
+from .model import Report, TEXT_TYPES, page_views
+
+
 # ===== merged from review_signals.py =====
 """设计观察信号（ADVISORY）：只产出 Observation（事实 → 证据 → 位置 → 复核问题），永不产出 HARD / SOFT。
 
@@ -11,11 +27,6 @@ from __future__ import annotations
 没有任何信号 ≠ 设计合格；有信号 ≠ 设计有问题。结果只引导人 / AI 去看对应页的真实渲染。
 """
 
-import re
-from typing import Any, Dict, List, Optional, Tuple
-
-from . import design as brief_lint
-from .model import LIMITS, TEXT_TYPES, Report, all_elements, canvas, page_views
 
 CAPS_LABEL = re.compile(r"^[A-Z][A-Z0-9 &/·.\-–—]{2,23}$")
 DECOR_KINDS = ("shape", "divider", "path", "legend")
@@ -169,24 +180,12 @@ def review_signals(plan: Dict[str, Any], views: Optional[List[Dict[str, Any]]] =
 
 不做：评判空白是否合理、构图是否高级、主角是否真突出、整稿是否有节奏、是否原创、材质是否真实；
 不改 HTML、不生成布局动作、不豁免任何页面的审查。没有 observation ≠ 设计合格；整稿设计状态永远是 UNVERIFIED，
-直到有人对完整页面集合与整稿序列签收（release.mjs --design-signoff）。
+直到有人对完整页面集合与整稿序列签收（release --design-signoff）。
 
 用法：python3 scripts/design_report.py --plan plan.json --shots DIR --out DIR [--json design-report.json]
 退出码：0 = 已生成；2 = 输入错误。
 """
 
-import argparse
-import hashlib
-import json
-import math
-import os
-import re
-import sys
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, Dict, List, Sequence, Tuple
-
-from . import model as M
 
 # ══ 渲染图与几何的纯测量（原 spatial.py；MEASURE，不评价；唯一消费者是下方 build）══
 # 渲染图与几何的纯测量（MEASURE，不评价）。
@@ -376,12 +375,11 @@ STATUS_VOCABULARY = {
     "ERROR": "测量执行失败（原因在 error）；不使用默认值或猜测值顶替",
 }
 EVIDENCE_NOTE = ("evidence.generation / render 由本工具按事实写入；review 恒为 NOT_OBSERVED——机器无法观察作品。"
-                 "REVIEWED 只在 release.mjs 校验到绑定本次渲染的有效签收后写入 release.json。")
+                 "REVIEWED 只在 release 校验到绑定本次渲染的有效签收后写入 release.json。")
 PER_PAGE_QUESTIONS = ["构图与视觉主次是否服务本页论断？", "层级、字体与中文排版是否成立？", "图像的主体、景别、裁切与融合是否成立？",
                       "色彩、材质、光影与空间是否属于同一个世界？", "删掉每个图形元素后，重心与读序是否仍成立？"]
 SEQUENCE_QUESTIONS = ["开场、推进、转折、高潮、停顿与收束是否读得出来？", "品牌与视觉系统在整稿内是否一致，母题是否被有意使用与回扣？",
                       "重复的版面是有意的秩序，还是惯性？", "概念换主题还成立吗（盲评）？是否只是行业惯例的表面变化？"]
-TEXT_TYPES = M.TEXT_TYPES
 
 
 def _sheet(pngs: List[Path], out: Path, gray: bool, cols: int = 3, tw: int = 384) -> None:
@@ -446,14 +444,14 @@ def _group_pairs(ids: List[str], pairs: List[Tuple[int, int]]) -> List[List[str]
 
 def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
     pages = plan.get("pages") or []
-    views = M.page_views(plan)
-    w_in, h_in = M.canvas()
+    views = page_views(plan)
+    w_in, h_in = canvas()
     ids = [str(p.get("id")) for p in pages]
     pngs = [shots / f"slide-{i + 1:02d}.png" for i in range(len(pages))]
     missing = [str(p) for p in pngs if not p.is_file()]
     if missing:
-        raise FileNotFoundError(f"缺少页面 PNG: {missing[:3]}（先运行 web_export.mjs shots）")
-    ev, sim = M.LIMITS["evidence"], M.LIMITS["visual_similarity"]
+        raise FileNotFoundError(f"缺少页面 PNG: {missing[:3]}（先运行 ppt_vad shots）")
+    ev, sim = LIMITS["evidence"], LIMITS["visual_similarity"]
     obs = _Obs(ids)
     rows, measures = [], []
 
@@ -485,7 +483,7 @@ def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
             fe = next((e for e in view["elems"] if e.get("id") == focus_id and "x" in e), None)
             gap_txt = ""
             if neg.get("role") == "focus" and fe is not None:
-                fb = M.rot_box((float(fe["x"]), float(fe["y"]), float(fe["w"]), float(fe["h"])), fe.get("rotation"))
+                fb = rot_box((float(fe["x"]), float(fe["y"]), float(fe["w"]), float(fe["h"])), fe.get("rotation"))
                 gap_txt = f"；最大空白矩形与 {focus_id} 包围盒的最短距离 {rect_gap_in(box, fb):.2f} in"
             obs.add("V-DECLARED-SPACE", "render_measure+declaration", pid,
                     f"页面声明 temperament={comp.get('temperament')}、negative_space={neg.get('role')}；测得内容像素占比 {pm.content_pixel_share:.0%}，最大空白矩形 {pm.largest_empty_rect_share:.0%}",
@@ -572,7 +570,7 @@ def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
                     f"同类型同尺寸元素（{o['type']} {o['size_in'][0]}×{o['size_in'][1]} in）跨页最大位置差 {o['max_offset_in']} in（> {sim['position_offset_same_in']} in，≤ {sim['position_offset_drift_in']} in）",
                     "这是有意的位移，还是想对齐但没对齐？母题是否应保持同位？", f"页：{', '.join(o['pages'])}", pages=o["pages"])
 
-    # plan 几何 / 字段层面的复核信号（review_signals.py、brief_lint.py）
+    # plan 几何 / 字段层面的复核信号（review_signals.py、design.py）
     sig = review_signals(plan, views)
     for o in sig.signals:
         kind = "field_lint" if o.code.startswith("L-") else "plan_geometry"
@@ -626,7 +624,7 @@ def build(plan: Dict[str, Any], shots: Path, out: Path) -> Dict[str, Any]:
 
 
 def main(argv=None) -> int:
-    M.utf8_stdio()
+    utf8_stdio()
     ap = argparse.ArgumentParser(description="视觉证据报告（只测量与陈述，不评分）")
     ap.add_argument("--plan", required=True)
     ap.add_argument("--shots", required=True)
@@ -635,7 +633,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     try:
         plan = json.load(open(a.plan, encoding="utf-8"))
-        M.set_page(plan.get("page"))     # 页面几何以 plan 为准（4:3 / 自定义），旧版漏了这一步，非 16:9 稿的英寸换算会错
+        set_page(plan.get("page"))     # 页面几何以 plan 为准（4:3 / 自定义），旧版漏了这一步，非 16:9 稿的英寸换算会错
         rep = build(plan, Path(a.shots), Path(a.out))
     except (OSError, ValueError, FileNotFoundError) as e:
         print(f"ERROR {e}", file=sys.stderr)

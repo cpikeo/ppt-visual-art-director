@@ -7,12 +7,12 @@ import json
 import sys
 from typing import List, Optional
 
-from . import browser as br
-from . import compiler, evidence, verify
-from .core import CliError, EXIT_ERROR, EXIT_UNVERIFIED, contract_sync, utf8_stdio
+from . import browser as br, compiler, evidence, verify
+from .core import CliError, EXIT_ERROR, EXIT_UNVERIFIED, utf8_stdio
 from .release import gate_from_file, run_release
-from .web_audit import run_audit
-from .web_export import Deck, J, cmd_image_export, cmd_plan, cmd_shots
+from .web_audit import contract_sync, run_audit
+from .web_export import Deck, cmd_image_export, cmd_plan, cmd_shots
+
 
 CMDS = "doctor | audit | shots | pdf | pptx-image | plan | pptx | compile | verify | evidence | release | gate | contract | contract-check"
 

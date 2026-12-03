@@ -4,31 +4,19 @@
 
 几何、色彩、文字度量、图片、图表模型、包安全、文件系统已按职责拆到同目录模块；这里重新导出，旧接口不变。不依赖 python-pptx。
 """
-
 from __future__ import annotations
 
-import collections
-import hashlib
 import json
-import math
 import os
-import re
-import sys
-import tempfile
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from lxml import etree
 
-from .core import EMU, HERE, LIMITS, PT_EMU
-from .core import _LIN, _lab, _lum_rgb, contrast_limit, contrast_ratio, deck_palette, hex_rgb, is_dark, lightness, mix_toward, page_bg, rel_luminance
-from .core import Box, CARRIERS, EMU_PER_PX, FIT_MODES, PX_PER_IN, _PAGE, all_elements, anchor_point, canvas, canvas_emu, canvas_px, corner_adj, crop_geometry, explicit_box, flatten, intersection, media_box, page_label, presentation_format, px, resolve_bg, resolve_page, rot_box, rotated_ancestors, set_page, substantive_overlap, union_box
-from .ooxml import PPTX_MAIN_CT, SAFE_PARSER, _NS, _XML_BAD, _rel_target, _xml_part_problems, content_types, effective_content_types, package_integrity, package_problems, parse_xml, qn, ser_name, xml_illegal
-from .core import guard_paths, place_atomic, temp_beside, utf8_stdio, write_atomic
-from .core import LIST_INDENT_IN, _boundary_em, _em_width, _is_cjk, fit_height_in, fit_lines, line_pitch_em, list_indent, list_indent_for, para_width_em, paragraph_runs, text_pad, text_style
-from .design import ASSET_TYPES, aspect_mismatch, corners_transparent, derive_asset_brief, _RGB_CACHE, _RGB_CACHE_MAX_PIXELS, _RGB_CACHE_SLOTS, _SIZE_CACHE, backdrop_image, image_probe, image_signature, image_size, rgb_view, zone_contrast, zone_probe
-from .chart_model import LABEL_INK_MIN, NF, _chart_numbers, allowed_label_positions, best_ink, chart_color_map, chart_data_problems, chart_flags, chart_items, chart_label_plan, chart_min_value, chart_mode, chart_non_negative, chart_palette, chart_readout_problems, chart_style, chart_surface, chart_surface_known, chart_type_name, chart_unit, gray_conflicts, is_finite_number, legend_label, nice_floor, non_finite_series, series_ink
+from .color import contrast_ratio, is_dark, page_bg
+from .core import EMU, LIMITS, SCHEMAS_DIR
+from .geometry import Box, PX_PER_IN, all_elements, anchor_point, canvas, explicit_box, flatten, rot_box, set_page, union_box
+from .opc import xml_illegal
+
 
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
@@ -37,11 +25,10 @@ from .chart_model import LABEL_INK_MIN, NF, _chart_numbers, allowed_label_positi
 compile / verify / web_verify 共用这一份实现；这里不依赖 python-pptx，可单独校验 plan。
 """
 
-SCHEMA: Dict[str, Any] = json.loads((HERE / "plan.schema.json").read_text(encoding="utf-8-sig"))
+SCHEMA: Dict[str, Any] = json.loads((SCHEMAS_DIR / "plan.schema.json").read_text(encoding="utf-8-sig"))
 
 TEXT_TYPES = ("title", "body", "text", "number", "caption", "footer")
 
-from .ooxml import DASH
 @dataclass
 class Issue:
     level: str          # HARD | SOFT | INFO

@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
 """Web → PPTX / PDF 对照核验：真实读取导出文件，逐页与 HTML 终态截图、导出清单（manifest）比对。
-用法: python scripts/web_verify.py --pptx deck.pptx --manifest deck.plan.manifest.json
+用法: python -m ppt_vad verify --pptx deck.pptx --manifest deck.plan.manifest.json
         [--pdf deck.pdf [--pdf-report r.json]] --shots DIR [--render-pptx | --pptx-render 渲染.pdf] --out DIR [--json report.json] [--force]
 
 状态口径（唯一）：检查项 PASS｜BLOCK（核验失败，必须修）｜UNVERIFIED（没执行、环境缺失或无法判定）｜INFO。
 汇总只有一条规则：BLOCK > UNVERIFIED > PASS，且 PASS 要求没有任何 UNVERIFIED 项；没跑的不是通过。
 退出码与状态一一对应（EXIT_BY_STATUS 唯一出处，报告里的 exit_code 同值）：PASS 0、BLOCK 1、输入/契约错误 2、UNVERIFIED 4。
 PDF 栅格化只用 pypdfium2（Apache-2.0）；SSIM 只需 numpy。"""
-import argparse, io, json, os, sys
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from . import model as M
-from .model import LIMITS, Report, guard_paths, write_atomic
+from .chart_model import NF, allowed_label_positions, chart_type_name, nice_floor
+from .core import LIMITS, guard_paths, write_atomic
+from .geometry import canvas_emu, canvas_px, media_box, page_label, set_page
+from .model import Report
+
 
 IN = int(LIMITS["units"]["emu_per_in"])   # 单位换算只在 limits.json units
 EXIT_BY_STATUS = {"PASS": 0, "BLOCK": 1, "ERROR": 2, "UNVERIFIED": 4}
@@ -41,14 +49,14 @@ def rollup(res):
 def use_page(spec):
     """核验用的页面几何：只来自 HTML 导出链写进 manifest / report 的 page（= model.resolve_page），这里不再有 16:9 常数。"""
     try:
-        return M.set_page(spec)
+        return set_page(spec)
     except ValueError as e:
         raise SystemExit(f"ERROR 页面几何无效: {e}")
 
 
 def _check_page_size(res, area, prs):
-    w, h = M.canvas_px(); ew, eh = M.canvas_emu()
-    check(res, area, f"page size {M.page_label()} ({ew}×{eh} EMU = {w}×{h} px)", "PASS" if (prs.slide_width, prs.slide_height) == (ew, eh) else "BLOCK", f"{prs.slide_width}×{prs.slide_height}")
+    w, h = canvas_px(); ew, eh = canvas_emu()
+    check(res, area, f"page size {page_label()} ({ew}×{eh} EMU = {w}×{h} px)", "PASS" if (prs.slide_width, prs.slide_height) == (ew, eh) else "BLOCK", f"{prs.slide_width}×{prs.slide_height}")
 
 
 def load_manifest(path):
@@ -138,7 +146,7 @@ def _axis_check(c, ch, loc, bad):
         if got is None or abs(got) > 1e-9: bad.append(f"{loc} axis min {got} != 0 (zero-based contract)")
     elif vals and min(vals) < 0 and c.get("kind") in LIMITS["chart"]["contract"]["axis_negative_floor"]["kinds"]:
         # 含负值：成品下界必须等于契约整齐下界（与 charts.py / web/chart.js 同源），且不得高于最小数据值
-        want = M.nice_floor(min(vals) * M.NF["factor"])
+        want = nice_floor(min(vals) * NF["factor"])
         if got is None or abs(got - want) > 1e-9: bad.append(f"{loc} axis min {got} != {want} (negative-floor contract)")
         elif got > min(vals): bad.append(f"{loc} axis min {got} above data min {min(vals)}")
 
@@ -149,14 +157,14 @@ def _chart_check(sh, m, bad):
     loc = f"p{m['page']}/{m['id']}"
     _axis_check(c, ch, loc, bad)
     spec = {"kind": c["kind"], "stacked": c.get("stacked"), "horizontal": c.get("horizontal")}
-    want_type = M.chart_type_name(spec)
+    want_type = chart_type_name(spec)
     if ch.chart_type.name != want_type:
         bad.append(f"{loc} type {ch.chart_type.name}≠{want_type}")
     plot = ch.plots[0]
     # dLblPos 合法性：每处写入都要合法，否则 PowerPoint 打开会提示修复
     for el in ch._chartSpace.xpath(".//c:plotArea/*[c:ser]"):
         tag, grp = el.tag.split("}")[1], (el.xpath("./c:grouping/@val") or ["clustered"])[0]
-        ok = M.allowed_label_positions(tag, grp)
+        ok = allowed_label_positions(tag, grp)
         bad_pos = sorted({v for v in el.xpath(".//c:dLblPos/@val") if ok is None or v not in ok})
         if bad_pos:
             bad.append(f"{loc} {tag}({grp}) dLblPos={bad_pos} illegal (allowed: {sorted(ok) if ok else 'none'})")
@@ -247,9 +255,9 @@ def verify_pptx(path, manifest, pages, res):
             if order[sh.name] < last: order_bad.append(loc)
             last = max(last, order[sh.name])
             ex, ey, ew_, eh_ = m["x"], m["y"], m["w"], m["h"]
-            if m.get("fit") == "fit" and st0 == "native-image" and sh.shape_type == 13:   # fit：期望绘制框 = 完整显示的内接矩形（model.media_box）
+            if m.get("fit") == "fit" and st0 == "native-image" and sh.shape_type == 13:   # fit：期望绘制框 = 完整显示的内接矩形（geometry.media_box）
                 iw0, ih0 = sh.image.size
-                ex, ey, ew_, eh_ = M.media_box(iw0, ih0, (ex, ey, ew_, eh_), "fit", m.get("focus"))
+                ex, ey, ew_, eh_ = media_box(iw0, ih0, (ex, ey, ew_, eh_), "fit", m.get("focus"))
             dx = max(abs(sh.left - ex * IN), abs(sh.top - ey * IN), abs(sh.width - ew_ * IN), abs(sh.height - eh_ * IN)) / IN
             if dx > 0.02: geom_bad.append(f"{loc} Δ{dx:.3f}in")
             st = m.get("strategy", "")
@@ -358,15 +366,15 @@ def verify_pdf(pdf, rep, shots, pages, res):
     n = len(reader.pages)
     check(res, "PDF", "page count == HTML slides", "PASS" if n == pages else "BLOCK", f"{n} vs {pages}")
     sizes = {(round(float(p.mediabox.width)), round(float(p.mediabox.height))) for p in reader.pages}
-    pw, ph = M.canvas_px()
+    pw, ph = canvas_px()
     want_pt = {(round(pw * 0.75), round(ph * 0.75))}   # CSS px → PDF pt = ×0.75
-    check(res, "PDF", f"page size {M.page_label()} ({pw * 0.75:g}×{ph * 0.75:g} pt = {pw}×{ph} px)", "PASS" if sizes == want_pt else "BLOCK", str(sizes))
+    check(res, "PDF", f"page size {page_label()} ({pw * 0.75:g}×{ph * 0.75:g} pt = {pw}×{ph} px)", "PASS" if sizes == want_pt else "BLOCK", str(sizes))
     missing = [i for i in range(1, n + 1) if _baseline(shots, i) is None]
     if missing:
-        check(res, "PDF", "PDF vs HTML baseline", "UNVERIFIED", f"missing baseline pages {missing[:8]} (run web_export.mjs shots)")
+        check(res, "PDF", "PDF vs HTML baseline", "UNVERIFIED", f"missing baseline pages {missing[:8]} (run ppt_vad shots)")
         return None
     raster = []
-    for i, im in enumerate(_doc_pages(pdf, M.canvas_px()[0] * dpr), 1):
+    for i, im in enumerate(_doc_pages(pdf, canvas_px()[0] * dpr), 1):
         b = _baseline(shots, i)
         raster.append(pixel_stats(im, b) if im.size == b.size else {"differing_pixels": -1, "ssim": 0.0, "note": f"size {im.size}≠{b.size}"})
     text = sum(len("".join((p.extract_text() or "").split())) for p in reader.pages)
@@ -411,12 +419,12 @@ def verify_image_pptx(pptx, rep, shots, res):
         if len(shapes) != 1 or shapes[0].shape_type != 13 or any(sh.has_text_frame and sh.text_frame.text.strip() for sh in shapes):
             bad_obj.append(f"p{i}:{len(shapes)} shapes"); continue
         pic = shapes[0]
-        if (pic.left, pic.top, pic.width, pic.height) != (0, 0, *M.canvas_emu()): bad_cover.append(f"p{i}")
+        if (pic.left, pic.top, pic.width, pic.height) != (0, 0, *canvas_emu()): bad_cover.append(f"p{i}")
         raw = zf.read(str(slide.part.related_part(pic._element.blip_rId).partname).lstrip("/"))
         sha = hashlib.sha256(raw).hexdigest(); rows.append(sha[:12])
         if sha != w["png_sha256"]: bad_sha.append(f"p{i}")
         im = Image.open(io.BytesIO(raw))
-        if im.size != (M.canvas_px()[0] * dpr, M.canvas_px()[1] * dpr): bad_dim.append(f"p{i}:{im.size}")
+        if im.size != (canvas_px()[0] * dpr, canvas_px()[1] * dpr): bad_dim.append(f"p{i}:{im.size}")
         if shots:
             b = _baseline(shots, i)
             if b is None or b.size != im.size: bad_base.append(f"p{i}:no comparable baseline")
@@ -426,7 +434,7 @@ def verify_image_pptx(pptx, rep, shots, res):
     check(res, "展示版 PPTX", "each slide = exactly one picture, no text/editable objects (image-only by design)", "PASS" if not bad_obj else "BLOCK", ", ".join(bad_obj) or "image-only")
     check(res, "展示版 PPTX", "picture fills the whole slide (no crop/stretch offset)", "PASS" if not bad_cover else "BLOCK", ", ".join(bad_cover) or "0,0,full")
     check(res, "展示版 PPTX", "unpacked media SHA-256 == PNG batch used for PDF, in slide order", "PASS" if not bad_sha and len(rows) == len(want) else "BLOCK", ", ".join(bad_sha) or " ".join(rows))
-    check(res, "展示版 PPTX", f"original pixel size {M.canvas_px()[0] * dpr}×{M.canvas_px()[1] * dpr} ({M.page_label()}, not resampled)", "PASS" if not bad_dim else "BLOCK", ", ".join(bad_dim) or "ok")
+    check(res, "展示版 PPTX", f"original pixel size {canvas_px()[0] * dpr}×{canvas_px()[1] * dpr} ({page_label()}, not resampled)", "PASS" if not bad_dim else "BLOCK", ", ".join(bad_dim) or "ok")
     if shots:
         check(res, "展示版 PPTX", "image pixels == independently rendered HTML baseline (differing pixels must be 0)", "PASS" if not bad_base else "BLOCK", ", ".join(bad_base) or "0 differing pixels on every page")
     else:
@@ -460,7 +468,7 @@ def verify_pptx_render(render_pdf, shots, pages, res, ver):
     from PIL import Image
     lim = LIMITS["web_verify"]["pptx_render"]
     stats = []
-    pw, ph = M.canvas_px()
+    pw, ph = canvas_px()
     for i, im in enumerate(_doc_pages(render_pdf, pw), 1):
         b = _baseline(shots, i)
         if b is None:
@@ -479,9 +487,9 @@ def verify_pptx_render(render_pdf, shots, pages, res, ver):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--pptx"); ap.add_argument("--manifest"); ap.add_argument("--pdf"); ap.add_argument("--pdf-report", help="web_export.mjs pdf 写出的 *.pdf-report.json（缺省取 PDF 同名）")
+    ap.add_argument("--pptx"); ap.add_argument("--manifest"); ap.add_argument("--pdf"); ap.add_argument("--pdf-report", help="ppt_vad pdf 写出的 *.pdf-report.json（缺省取 PDF 同名）")
     ap.add_argument("--image-pptx", help="展示版（整页图像）PPTX"); ap.add_argument("--image-pptx-report", help="pptx-image 写出的 *.image-pptx-report.json")
-    ap.add_argument("--shots", help="web_export.mjs shots 的 HTML 基准图目录")
+    ap.add_argument("--shots", help="ppt_vad shots 的 HTML 基准图目录")
     ap.add_argument("--render-pptx", action="store_true", help="用本机 LibreOffice 真实渲染 PPTX 后比对")
     ap.add_argument("--pptx-render", help="已有的 PPTX 渲染 PDF（LibreOffice / PowerPoint 导出）")
     ap.add_argument("--out", default="verify-out"); ap.add_argument("--json"); ap.add_argument("--force", action="store_true", help="允许覆盖已存在的报告/对比图")
@@ -525,7 +533,7 @@ def main(argv=None):
         if a.pdf:
             rp = a.pdf_report or str(Path(a.pdf).with_suffix("")) + ".pdf-report.json"
             prep = json.load(open(rp, encoding="utf-8")) if os.path.isfile(rp) else None
-            if not a.shots: check(res, "PDF", "PDF raster comparison", "UNVERIFIED", "需要 --shots（web_export.mjs shots 的基准图）才能逐页比对")
+            if not a.shots: check(res, "PDF", "PDF raster comparison", "UNVERIFIED", "需要 --shots（ppt_vad shots 的基准图）才能逐页比对")
             elif prep is None: check(res, "PDF", "PDF report missing", "UNVERIFIED", f"找不到 {rp}：无法确认 PDF 的来源与模式")
             else:
                 check(res, "PDF", "pdf-report sha256 == file sha256", "PASS" if prep.get("pdf_sha256") == __import__("hashlib").sha256(open(a.pdf, "rb").read()).hexdigest() else "BLOCK", f"mode={prep.get('mode')}")

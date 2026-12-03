@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import json
 import re
+import re as _re
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, List, Tuple
 
-from .core import CliError, LIMITS, EXIT_BLOCK, EXIT_UNVERIFIED
+from .core import CliError, EXIT_BLOCK, EXIT_UNVERIFIED, LIMITS, RESOURCES
 from .web_export import Deck, J, shot_name
+
 
 WL = LIMITS["motion"]["property_whitelist"]
 MO = LIMITS["motion"]
@@ -251,3 +253,43 @@ def run_audit(deck: Deck, browser: Any, shots: str, emit: Callable[[str], None])
     unv = sum(c["status"] == "UNVERIFIED" for c in R["checks"])
     emit(J({"status": "BLOCK" if bad else "UNVERIFIED" if unv else "PASS", "checks": R["checks"], "shots": str(shots_dir)}))
     return EXIT_BLOCK if bad else EXIT_UNVERIFIED if unv else 0
+
+
+# ---- web/ 生成块：浏览器读不到 schemas/limits.json（contract / contract-check 命令）----
+_GEN_RE = lambda name: _re.compile(rf"/\* >>> (?:GENERATED {name}|{name})[\s\S]*?/\* <<< (?:GENERATED {name}|{name}) \*/")
+
+def _gen_blocks() -> Dict[str, Tuple[str, str]]:
+    L = LIMITS
+    J = lambda v: json.dumps(v, indent=1, ensure_ascii=False)
+    chart_body = "window.DK_CONTRACT = " + J({
+        "dark_luminance": L["contrast"]["dark_background_luminance"],
+        "color": {"luma": L["color"]["luma"], "srgb_linear_threshold": L["color"]["srgb_linear_threshold"]},
+        "page": {**L["canvas"], "px_per_in": L["canvas"]["px_per_in"]},
+        "contract": L["chart"]["contract"], "deemphasis": L["chart"]["deemphasis"], "palette": L["defaults"]["palette"],
+        "style": L["chart"]["style"], "font_pt": L["chart"]["font_pt"],
+    }) + ";"
+    page_body = "const DK_PAGE = " + J({"min_px": L["canvas"]["min_px"], "max_px": L["canvas"]["max_px"], "default": L["canvas"]["default"]}) + ";"
+    motion_body = "const DK_MOTION = " + J({k: L["motion"][k] for k in ("modes", "intents", "states", "property_whitelist")}) + ";"
+    return {"web/chart.js": ("DK_CONTRACT", chart_body), "web/deck.js": ("DK_PAGE", page_body), "web/deck.js#motion": ("DK_MOTION", motion_body)}
+
+def contract_sync(check: bool) -> List[str]:
+    """浏览器读不到 schemas/limits.json：把浏览器必须知道的部分写进 web/ 的生成块。
+    check=True 只比对；漂移返回非空列表。"""
+    root = RESOURCES
+    drift: List[str] = []
+    for key, (name, body) in _gen_blocks().items():
+        rel = key.split("#")[0]
+        f = root / rel
+        cur = f.read_text("utf-8")
+        wrapped = f"/* >>> GENERATED {name}：由 `python -m ppt_vad contract` 从 schemas/limits.json 生成，禁止手改 */\n{body}\n/* <<< GENERATED {name} */"
+        rx = _GEN_RE(name)
+        if not rx.search(cur):
+            drift.append(f"{rel}: 缺少 {name} 生成块标记")
+            continue
+        nxt = rx.sub(lambda _m: wrapped, cur, count=1)
+        if nxt != cur:
+            if check:
+                drift.append(f"{rel}: {name} 与 limits.json 不一致")
+            else:
+                f.write_text(nxt, "utf-8")
+    return drift

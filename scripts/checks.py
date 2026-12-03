@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """plan 校验：硬错误（E-）、软提示（W-）与整稿模式信号。只读 plan，不写文件。"""
-
 from __future__ import annotations
 
 import hashlib
@@ -9,11 +8,24 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-
 from . import design as brief_lint
-from .design import ASSET_TYPES
-from .core import color_system_of, color_system_problems, resolve_chart_colors
-from .model import derive_asset_brief, aspect_mismatch, corners_transparent, image_size, pending_fields, page_views, chart_data_problems, LABEL_INK_MIN, backdrop_image, zone_contrast, zone_probe, page_bg, CARRIERS, LIMITS, Report, TEXT_TYPES, intersection, union_box, all_elements, canvas, chart_color_map, chart_flags, chart_readout_problems, gray_conflicts, chart_style, chart_surface, chart_surface_known, chart_items, chart_palette, contrast_ratio, contrast_limit, explicit_box, fit_height_in, image_probe, image_signature, page_numbers, paragraph_runs, pn_box, resolve_asset, resolve_bg, resolve_points, rot_box, rotated_ancestors, substantive_overlap, text_style
+from .chart_model import (
+    LABEL_INK_MIN, chart_color_map, chart_data_problems, chart_flags, chart_items, chart_palette,
+    chart_readout_problems, chart_style, chart_surface, chart_surface_known, gray_conflicts
+)
+from .color import color_system_of, color_system_problems, contrast_limit, contrast_ratio, page_bg, resolve_chart_colors
+from .core import LIMITS
+from .geometry import (
+    CARRIERS, all_elements, canvas, explicit_box, intersection, resolve_bg, rot_box, rotated_ancestors,
+    substantive_overlap, union_box
+)
+from .imagery import (
+    ASSET_TYPES, aspect_mismatch, backdrop_image, corners_transparent, derive_asset_brief, image_probe, image_signature,
+    image_size, zone_contrast, zone_probe
+)
+from .model import Report, TEXT_TYPES, page_numbers, page_views, pending_fields, pn_box, resolve_asset, resolve_points
+from .typography import fit_height_in, paragraph_runs, text_style
+
 
 LAYER_STRATEGIES = ("layered", "interlock", "diagonal", "bleed")   # 声明了这些构图，图片之间的层叠才算有依据
 
@@ -628,7 +640,7 @@ INVISIBLE_RATIO = LIMITS["chart"]["contract"]["invisible_ratio"]   # 系列色�
 
 def _check_deck_pending(rep: Report, lint: brief_lint.Scan, production: bool) -> None:
     """整稿字段的记录缺口（占位词、空值、缺结构）→ W-PENDING；production 下“未声明”占位 → E-PENDING。
-    字段互相复制、概念卡空项只是文本 Lint（brief_lint.py）：由 review_signals.field_signals 取同一份 Scan，不进 SOFT / HARD。"""
+    字段互相复制、概念卡空项只是文本 Lint（design.py）：由 review_signals.field_signals 取同一份 Scan，不进 SOFT / HARD。"""
     if lint.undeclared:
         msg = f"整稿字段仍是占位「{brief_lint.UNDECLARED}」：{'、'.join(lint.undeclared)}。在 deck-meta 里写出受众 / 目标 / 核心主张与视觉概念（含否决项）"
         if production:

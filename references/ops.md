@@ -6,7 +6,8 @@
 - **检查项**：`PASS｜BLOCK｜UNVERIFIED`。提示（原 WARN/INFO）是 PASS 上的 `note:true`，不是第四个状态，不进 BLOCK。UNVERIFIED 永远不是 PASS。
 - **发行门禁**：`BLOCKED`（任一 BLOCK、步骤失败、渲染不确定、未获允许的 UNVERIFIED，不生成可下载清单，旧产物不被替换）｜`PASS_WITH_LIMITATIONS`（无 BLOCK，UNVERIFIED 只剩允许的例外并逐条写入 `release.json` 的 limitations）｜`PASS`（无任何 UNVERIFIED、无 WARN、无未校准阈值依赖、无待签收页；须有与本次可编辑 PPTX SHA-256 相符的 `--powerpoint-evidence` 与 LibreOffice 对照）。**判定只在 `scripts/release.py` 一处**，`limitations` 与 Gate 由同一份结果生成：`HUMAN_REVIEW_PENDING` 在没有覆盖全部页面与整稿序列的有效签收时出现（有无 observation 都一样）；WARN（暂定阈值未过）与 `UNCALIBRATED_THRESHOLD`（暂定阈值通过但未校准）都使门禁降为 `PASS_WITH_LIMITATIONS`。允许的例外：`powerpoint`（永久）、`libreoffice` / `contrast`（显式 `--allow-unverified`）。
 - **退出码**：0 PASS｜1 BLOCK｜2 输入/路径错误｜3 成品包不合格（`compiler.py`）｜**4 环境 UNVERIFIED（Chromium 起不来等，不是稿件问题）**。
-- **写出规则**：已存在默认不覆盖（`--force` 才替换，脚本从不替用户追加）；先写暂存再原子放入；输出不得是符号链接/目录/输入文件。规范实现是 `scripts/model.py` 的 `guard_paths` / `write_atomic`；`web_export.py` 的 `guardOut` / `placeAtomic` 与之同口径。
+- **写出规则**：已存在默认不覆盖（`--force` 才替换，脚本从不替用户追加）；先写暂存再原子放入；输出不得是符号链接/目录/输入文件。规范实现是 `scripts/core.py` 的 `guard_paths` / `write_atomic` / `place_atomic`；`web_export.py` 的 `Deck.guard_out` 复用同一实现。
+- **E 类阻断先于落盘**：`plan` / `pptx` 命令在存在任何 `E-*` 阻断时不写出 PPTX、plan、manifest、assets（暂存清理），退出码 1。
 - **阈值**：`limits.json`。`definitional`（标准或定义给定：画布、对比度、图表契约）可进 BLOCK；其余全是经验值（provisional）：默认只进 note / limitations，不进 BLOCK。**唯一例外**：LibreOffice 对照设有「明显还原失败」硬线（`pptx_render.share_gt40_block` / `ssim_block`，同样 provisional），越线 BLOCK，介于暂定线与硬线之间 WARN（门禁降级）。校准状态见 `_governance.calibration`，未校准前不得宣称“稳定生产质量”。
 
 **测量状态**（`design-report.json`）：`MEASURED｜UNAVAILABLE｜NOT_APPLICABLE｜ERROR`。占用类量测以“页底色 = 众数色”为参照，底色覆盖不足 50% 像素（满版图、渐变、多色分区）时标 `UNAVAILABLE` 并给原因，不输出数字；未声明 `focus_element` 的尺寸/灰度代理为 `NOT_APPLICABLE`；单页 PNG 读不出为 `ERROR` + 该页 `RENDER_FAILED`，其余页照常。`release.json` 的 `design.visual_evidence` 记录 生成｜渲染｜评审 三维度。本机无 LibreOffice 时 `release` 默认 BLOCKED（渲染对照缺失不是 PASS），显式 `--allow-unverified libreoffice` 才降为 `PASS_WITH_LIMITATIONS`。
@@ -43,12 +44,14 @@
 ## 四、字体落地（本地 assets + 子集化 + 许可）
 1. 选字体并确认许可（开源免费商用：思源黑体/宋体 SIL OFL；系统字体不得分发）。2. 把字体文件放进 `assets/fonts/`，用 `@font-face` 的本地 `url()` 引用（远程字体被阻断）。3. 子集化（`pip install fonttools brotli`）：`pyftsubset X.otf --text-file=deck.txt --flavor=woff2 --output-file=assets/fonts/X.subset.woff2`，`deck.txt` 为 deck 全部文字去重——**含属性里的字**（`data-chart` 的类别名、`data-alt`），否则这些字落在子集外：无 CJK 回落字体的机器上图表标签会整段消失，且 audit 不会报（字形覆盖校验尚未实现）。4. 在 `assets/fonts/LICENSES.md` 逐个登记：字体名、版本、许可证、来源 URL、是否子集化。5. **PPTX 不嵌入字体**：可编辑 PPTX 取决于目标机是否安装同名字体，缺失即 `UNVERIFIED`；需要稳定外观时交付 PDF。
 
-## 五、开发与发行边界
+## 五、脚本职责图（v30，Python 全部在 `scripts/` 根目录，逻辑包名 `ppt_vad`）
+**契约与共享计算**（每个公开名只有一个定义处，没有转发枢纽）：`core.py`（`limits.json` 唯一读取点、资源根 `RESOURCES`、单位、退出码、哈希、路径守卫 `guard_paths`、原子写入 `write_atomic`）｜`color.py`（相对亮度、对比度、CIELAB、三层色彩系统、`resolve_chart_colors`）｜`geometry.py`（页面解析、px/in/EMU、盒子、`crop_geometry` / `media_box`、背景解析）｜`typography.py`（字宽、折行、装载估高，仅供预检）｜`imagery.py`（图片尺寸与像素、落字区量测、资产描述契约推导）｜`chart_model.py`（图表口径、色彩映射、轴刻度、标签方案）｜`opc.py`（XML 安全解析、PPTX 包完整性）｜`model.py`（诊断 `Report`、plan 载入与 Schema 校验、plan 取值）。
+**执行**：`design.py` 字段 Lint｜`checks.py` 工程校验（可 BLOCK）｜`evidence.py` 复核信号与视觉证据报告｜`charts.py` + `ooxml.py` 原生图表 / OOXML 写入｜`compiler.py` 编译（展示版 PPTX 亦在此）｜`verify.py` 成品独立核验。
+**Web 与发行**：`browser.py`（Playwright 唯一驱动、`doctor`）｜`web_export.py`（HTML → plan / PDF / 展示版）｜`web_audit.py`（浏览器审计、`contract_sync` 生成 / 检查 `web/` 契约块）｜`release.py`（发行门禁 `decide_gate` 唯一决策点、PowerPoint 证据与人工签收校验）｜`cli.py` 入口。
+**版本**：只在 `scripts/__init__.py` 的 `__version__`；`pyproject.toml` 动态读取，SKILL.md / README 与之一致（验证套件检查）。
 
-## 五·补、脚本职责图（V28）
-**契约与共享计算（`model.py` 重新导出全部公开名，`from model import …` 不变）**：`core.py`（`limits.json` 唯一读取点、单位）｜`core.py`（相对亮度、对比度、CIELAB）｜`core.py`（页面解析、px/in/EMU、盒子、`crop_geometry` / `media_box`、背景解析）｜`core.py`（字宽、折行、装载估高）｜`design.py`（图片尺寸与像素、落字区量测、**资产描述契约推导**）｜`chart_model.py`（图表口径、色彩映射、轴刻度、标签方案）｜`ooxml.py`（XML 安全解析、PPTX 包完整性）｜`core.py`（路径守卫、原子写入）｜`model.py`（诊断 `Report`、载入与 Schema 校验、plan 取值）。
-**执行**：`design.py` 字段 Lint（`scan()` 一次）｜`checks.py` 工程校验（可 BLOCK）｜`evidence.py` 复核信号｜`evidence.py` 视觉证据报告｜`charts.py` `ooxml.py` 原生图表 / OOXML 写入｜`compiler.py` 编译（`image-deck` 为展示版）｜`verify.py` 成品独立核验。
-**Node**：`web_export.py` `web_export.py（抽取在 web/probe.js）` `web_audit.py` `release.py` `browser.py`｜`core.py`（与 `geometry.resolve_page` 对拍）｜`release.py`（门禁唯一决策点）｜`core.contract_sync`（生成 / 检查 `web/` 契约块）。
+## 五·补、PowerPoint 实机证据（`--powerpoint-evidence F.json`）
+没有证据 = `UNVERIFIED`（LibreOffice 是另一套排版引擎，不能替代）。证据必须可复核：`application`（Microsoft PowerPoint）、`app_version`、`platform`、`reviewer`、`date`、`editable_pptx_sha256`（绑定本次成品）、`renders[]`（覆盖全部页面：`page`、`file`（与证据文件同目录的 PNG/JPG）、`sha256`、`baseline_sha256`（绑定本次 HTML 基准图）、`comparison` = `match｜acceptable_difference + note｜mismatch`）。渲染图不得与基准图同文件、彼此不同、长宽比与页面一致；任一不符仍为 UNVERIFIED，自述 `mismatch` 则 BLOCK。证据文件自身的 SHA-256 写入 `release.json`。局限：只能核对材料自洽与绑定，不能密码学证明截图来自 PowerPoint。
 
 ## 六、能力边界
 见 `web.md` 五（唯一出处）。

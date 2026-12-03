@@ -607,7 +607,7 @@
           flag(
             el.id,
             'W-CHART-CONTRACT',
-            'chart.js/contract.js not loaded: plan carries raw chart (PPTX falls back to model.py defaults)',
+            'chart.js/contract.js not loaded: plan carries raw chart (PPTX falls back to chart_model.py defaults)',
           );
         else if (chart.kind !== 'table')
           chart = {
@@ -665,7 +665,7 @@
           ar = el.naturalWidth / el.naturalHeight,
           br = b.w / b.h,
           rad = parseFloat(cs.borderTopLeftRadius) || 0;
-        /* Fit / Fill / Stretch 与 model.media_box / crop_geometry 同一解释：cover → fill（裁切）｜contain → fit（完整显示）｜
+        /* Fit / Fill / Stretch 与 geometry.media_box / crop_geometry 同一解释：cover → fill（裁切）｜contain → fit（完整显示）｜
            fill → stretch（非等比拉伸，默认禁止，须 data-fit="stretch" 显式声明）。比例一致时三者等价，按 fill 导出。 */
         const sameRatio = Math.abs(ar - br) <= 0.02;
         let nativeFit = null,

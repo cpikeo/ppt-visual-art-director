@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """原生图表与表格的构建（python-pptx + OOXML 补丁）。"""
-
 from __future__ import annotations
 
+from lxml import etree
 from typing import Any, Dict, List
 
-from lxml import etree
-
-from .model import NF, nice_floor, ser_name, chart_min_value, chart_non_negative, legend_label, chart_type_name, LIMITS, chart_flags, PT_EMU, chart_color_map, chart_items, chart_label_plan, chart_mode, chart_style, chart_surface, chart_unit, contrast_ratio, explicit_box, mix_toward, qn, best_ink
+from .chart_model import (
+    NF, best_ink, chart_color_map, chart_flags, chart_items, chart_label_plan, chart_min_value, chart_mode,
+    chart_non_negative, chart_style, chart_surface, chart_type_name, chart_unit, legend_label, nice_floor
+)
+from .color import contrast_ratio, mix_toward
+from .core import LIMITS, PT_EMU
+from .geometry import explicit_box
 from .ooxml import ensure_family, set_run_font, strip_style
+from .opc import qn, ser_name
 
 
 def _deemphasize(bg: str, kind: str) -> str:

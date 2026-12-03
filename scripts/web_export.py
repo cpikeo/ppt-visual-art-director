@@ -8,7 +8,6 @@ import base64
 import contextlib
 import io
 import json
-import os
 import re
 import shutil
 import tempfile
@@ -17,15 +16,17 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import compiler
-from .browser import open_deck, lock_network
-from .core import (CliError, LIMITS, color_system_of, place_atomic, resolve_chart_colors, resolve_page, sha256_bytes, sha256_file, temp_beside)
+from .browser import lock_network, open_deck
+from .color import color_system_of, resolve_chart_colors
+from .core import CliError, LIMITS, place_atomic, sha256_bytes, sha256_file, temp_beside
+from .geometry import resolve_page
+from .model import SCHEMA, TEXT_TYPES
+
 
 PPI = LIMITS["canvas"]["px_per_in"]
 SUPPORTED_IMG = ("png", "jpg", "jpeg", "webp")
-SCHEMA = json.loads((Path(__file__).resolve().parents[2] / "schemas" / "plan.schema.json").read_text("utf-8"))
 ROLES = SCHEMA["$defs"]["page"]["properties"]["role"]["enum"]
 _COMP = SCHEMA["$defs"]["page"]["properties"]["composition"]["properties"]
-TEXT_TYPES = SCHEMA["$defs"]["textType"]["enum"]
 TEMPERAMENTS = _COMP["temperament"]["enum"]
 NEG_ROLES = _COMP["negative_space"]["properties"]["role"]["enum"]
 ISO_CSS = ("html.dk-iso,html.dk-iso body,html.dk-iso .dk-stage,html.dk-iso .dk-viewport,html.dk-iso .dk-fit{background:transparent!important}"
@@ -478,7 +479,7 @@ def build_plan(deck: Deck, browser: Any, assets_dir: Path) -> Dict[str, Any]:
                 "audience": meta.get("audience") or "未声明", "goal": meta.get("goal") or "未声明", "core_claim": meta.get("core_claim") or "未声明", "brief": brief,
                 "page_numbers": {"hide": [p["id"] for p in pages]}, "fonts": meta.get("fonts"), "palette": meta.get("palette"), "assets": assets, "pages": pages}
         plan = {k: v for k, v in plan.items() if v is not None}
-        # 色彩一致性：浏览器解析（chart.js）与 Python 规范解析（core.resolve_chart_colors）必须一致，否则 HTML 与 PPTX 会各说各话
+        # 色彩一致性：浏览器解析（chart.js）与 Python 规范解析（color.resolve_chart_colors）必须一致，否则 HTML 与 PPTX 会各说各话
         cs, pal = color_system_of(plan), [c.upper() for c in (plan.get("palette") or LIMITS["defaults"]["palette"])]
         for pg in pages:
             for it in pg["elements"]:
@@ -522,12 +523,13 @@ def cmd_plan(deck: Deck, browser: Any, cmd: str, out: Optional[str], assets: Opt
             with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
                 code = compiler.main(argv)
             compile_info = {"exit": code, "log": [l for l in buf.getvalue().split("\n") if re.match(r"^\[(HARD|ERROR|SOFT|PENDING|INFO|NOTE)|E-|已写出", l)][:40]}
-        ok = compile_info is None or compile_info["exit"] == 0
+        compile_ok = compile_info is None or compile_info["exit"] == 0
         by, res = {}, {}
         for m in manifest:
             by[m["strategy"]] = by.get(m["strategy"], 0) + 1
             res[m["result"]] = res.get(m["result"], 0) + 1
         blockers = [f for f in report["flags"] if str(f["code"]).startswith("E-")]
+        ok = compile_ok and not blockers   # E 类阻断必须先于任何正式文件落盘生效：BLOCK 不留下可被误认为交付物的 PPTX / plan / manifest / assets
         if ok:
             files = sorted((stage / "assets").iterdir()) if (stage / "assets").exists() else []
             clash = [] if deck.force else [f.name for f in files if (assets_dir / f.name).exists()]
@@ -542,10 +544,10 @@ def cmd_plan(deck: Deck, browser: Any, cmd: str, out: Optional[str], assets: Opt
                 t = temp_beside(dst)
                 shutil.copyfile(src, t)
                 deck.place(t, dst)
-        emit(J({"status": "BLOCK" if (not ok or blockers) else "DONE", "plan": str(plan_path) if ok else None, "manifest": str(man_path) if ok else None,
+        emit(J({"status": "DONE" if ok else "BLOCK", "plan": str(plan_path) if ok else None, "manifest": str(man_path) if ok else None,
                 "pptx": str(outp) if ok and cmd == "pptx" else None, "assets": str(assets_dir) if ok else None, "elements": len(manifest), "by_strategy": by,
                 "by_result": res, "flags": len(report["flags"]), "blocking_flags": blockers, "compile": compile_info,
-                "note": None if ok else "编译失败：未写出任何文件（暂存已清理）"}))
-        return 1 if (not ok or blockers) else 0
+                "note": None if ok else ("存在 E 类阻断：未写出任何文件（暂存已清理），修正后重跑" if compile_ok else "编译失败：未写出任何文件（暂存已清理）")}))
+        return 0 if ok else 1
     finally:
         shutil.rmtree(stage, ignore_errors=True)

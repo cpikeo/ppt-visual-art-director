@@ -18,12 +18,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 from . import evidence, verify
-from .core import CliError, sha256_file
+from . import __version__
+from .core import WEB_DIR, CliError, sha256_file
 from .web_audit import run_audit
 from .web_export import Deck, cmd_image_export, cmd_plan, cmd_shots
 
-SKILL_ROOT = Path(__file__).resolve().parents[2]
-VERSION = (SKILL_ROOT / "VERSION").read_text("utf-8").strip() if (SKILL_ROOT / "VERSION").exists() else "29.0.0"
+
+VERSION = __version__   # 版本号唯一出处：scripts/__init__.py（pyproject 动态读取）
 
 
 def check_kind(c: Dict[str, Any]) -> str:
@@ -59,6 +60,70 @@ def validate_signoff(ev: Any, design_sha: str, editable_sha: str, page_ids: List
     if ev.get("sequence_reviewed") is not True:
         return {"ok": False, "note": "签收缺 sequence_reviewed: true（整稿序列：节奏、转折、高潮、停顿、首尾回扣，须单独审查）"}
     return {"ok": True, "note": None}
+
+
+_PPT_APP = re.compile(r"microsoft\s+(office\s+)?powerpoint", re.I)
+
+
+def validate_powerpoint_evidence(ev: Any, base: Path, edit_sha: str, baseline: List[Dict[str, Any]], page_px: Any) -> Dict[str, Any]:
+    """Microsoft PowerPoint 实机渲染证据：必须是可复核的材料，而不是一句声明。
+
+    要求：application 为 Microsoft PowerPoint（LibreOffice / WPS / Keynote 不能替代）、app_version / platform / reviewer / date；
+    editable_pptx_sha256 绑定本次可编辑 PPTX；renders 覆盖全部页面，每页给出渲染图文件（证据文件同目录内）、其 SHA-256、
+    与本次 HTML 基准图 SHA-256 的绑定、逐页对照结论（match | acceptable_difference + note | mismatch）。
+    渲染图必须与基准图不是同一文件、彼此不同、长宽比与页面一致。
+    局限：这里只能核对材料自洽与绑定关系，无法密码学证明截图来自 PowerPoint；证据本身的 SHA-256 写入 release.json 供复核。
+    ok=False 时 PowerPoint 项保持 UNVERIFIED；block=True 仅用于证据自称存在 mismatch。"""
+    def bad(note: str, block: bool = False) -> Dict[str, Any]:
+        return {"ok": False, "block": block, "note": note}
+    if not isinstance(ev, dict):
+        return bad("证据文件不是 JSON 对象")
+    if not _PPT_APP.search(str(ev.get("application") or "")):
+        return bad("application 必须是 Microsoft PowerPoint（LibreOffice / WPS / Keynote 不能替代）")
+    missing = [k for k in ("app_version", "platform", "reviewer", "date") if not str(ev.get(k) or "").strip()]
+    if missing:
+        return bad(f"证据缺字段: {','.join(missing)}")
+    if ev.get("editable_pptx_sha256") != edit_sha:
+        return bad("证据绑定的可编辑 PPTX SHA-256 与本次不符（成品已变化，须重新在 PowerPoint 中渲染）")
+    renders = ev.get("renders")
+    if not isinstance(renders, list) or not renders:
+        return bad("证据缺 renders（逐页 PowerPoint 渲染图清单）")
+    by: Dict[int, Dict[str, Any]] = {}
+    for r in renders:
+        if not isinstance(r, dict) or not isinstance(r.get("page"), int):
+            return bad("renders 项必须是含整数 page 的对象")
+        by[r["page"]] = r
+    root = base.resolve()
+    seen: Dict[str, int] = {}
+    base_hashes = {b["sha256"] for b in baseline}
+    from PIL import Image  # 局部导入：仅此处需要读图像尺寸
+    for b in baseline:
+        r = by.get(b["page"])
+        if r is None:
+            return bad(f"renders 未覆盖第 {b['page']} 页（须覆盖全部页面）")
+        f = (root / str(r.get("file") or "")).resolve()
+        if root not in f.parents or not f.is_file() or f.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+            return bad(f"第 {b['page']} 页渲染图缺失、不在证据目录内或不是 PNG/JPG: {r.get('file')}")
+        sha = sha256_file(f)
+        if sha != r.get("sha256"):
+            return bad(f"第 {b['page']} 页渲染图 SHA-256 与证据声明不符")
+        if r.get("baseline_sha256") != b["sha256"]:
+            return bad(f"第 {b['page']} 页未绑定本次 HTML 基准图（baseline_sha256 不符，稿件或渲染已变化）")
+        if sha in base_hashes:
+            return bad(f"第 {b['page']} 页渲染图与 HTML 基准图是同一文件：不是 PowerPoint 渲染")
+        if sha in seen:
+            return bad(f"第 {b['page']} 页与第 {seen[sha]} 页渲染图完全相同")
+        seen[sha] = b["page"]
+        with Image.open(f) as im:
+            w, h = im.size
+        if w < 640 or abs(w / h - page_px[0] / page_px[1]) > 0.01 * page_px[0] / page_px[1]:
+            return bad(f"第 {b['page']} 页渲染图尺寸 {w}x{h} 过小或长宽比与页面 {page_px[0]}x{page_px[1]} 不一致")
+        cmp_ = r.get("comparison")
+        if cmp_ == "mismatch":
+            return bad(f"第 {b['page']} 页在 PowerPoint 中与 HTML 基准不一致（证据自述 mismatch）", block=True)
+        if cmp_ not in ("match", "acceptable_difference") or (cmp_ == "acceptable_difference" and not str(r.get("note") or "").strip()):
+            return bad(f"第 {b['page']} 页 comparison 必须是 match，或 acceptable_difference 且附 note")
+    return {"ok": True, "block": False, "note": None}
 
 
 def gate_from_file(path: str, allow: Set[str]) -> int:
@@ -106,7 +171,7 @@ def run_release(deck_arg: str, out_arg: str, browser: Any, dpr: int = 2, force: 
         dl, work, site, rep = (stage / d for d in ("downloads", "work", "site", "reports"))
         for d in (dl, work, site, rep):
             d.mkdir(parents=True)
-        shutil.copytree(SKILL_ROOT / "web", site / "web", ignore=shutil.ignore_patterns("*.map", "probe.js"))
+        shutil.copytree(WEB_DIR, site / "web", ignore=shutil.ignore_patterns("*.map", "probe.js"))
         adir = deck.path.parent / "assets"
         if adir.exists():
             shutil.copytree(adir, site / "assets")
@@ -202,17 +267,26 @@ def run_release(deck_arg: str, out_arg: str, browser: Any, dpr: int = 2, force: 
                        "detail": f"pages differ: {','.join(map(str, diff))}" if diff else f"{len(ba['pages'])} pages identical"})
         if not any("PowerPoint" in c["name"] for c in checks):
             checks.append({"area": "PPTX", "name": "Microsoft PowerPoint real render", "status": "UNVERIFIED", "detail": "not run in this environment (no PowerPoint); LibreOffice is a different layout engine"})
-        ppt_ev = None
+        ppt_ev, ppt_note, ppt_block, ppt_sha = None, None, False, None
         if ppt_evidence:
             try:
-                ev = json.loads(Path(ppt_evidence).read_text("utf-8"))
-                if ev.get("editable_pptx_sha256") == edit_sha and ev.get("application") and ev.get("reviewer") and ev.get("date"):
-                    ppt_ev = ev
-            except Exception:  # noqa: BLE001
-                pass
+                ep = Path(ppt_evidence).resolve()
+                ev = json.loads(ep.read_text("utf-8"))
+                pv = validate_powerpoint_evidence(ev, ep.parent, edit_sha, bb["pages"], deck.page_px)
+                if pv["ok"]:
+                    ppt_ev, ppt_sha = ev, sha256_file(ep)
+                else:
+                    ppt_note, ppt_block = pv["note"], pv["block"]
+            except Exception as e:  # noqa: BLE001
+                ppt_note = f"证据文件无法读取: {e}"
         for c in checks:
-            if c["status"] == "UNVERIFIED" and check_kind(c) == "powerpoint" and ppt_ev:
-                c["status"], c["detail"] = "PASS", f"evidence: {ppt_ev['application']}, {ppt_ev['reviewer']}, {ppt_ev['date']}"
+            if c["status"] == "UNVERIFIED" and check_kind(c) == "powerpoint":
+                if ppt_ev:
+                    c["status"], c["detail"] = "PASS", f"{ppt_ev['application']} {ppt_ev['app_version']} / {ppt_ev['platform']}；{ppt_ev['reviewer']} @ {ppt_ev['date']}；{len(ppt_ev['renders'])} 页渲染图已逐页绑定 HTML 基准；证据 SHA-256 {ppt_sha}"
+                elif ppt_note:
+                    c["detail"] = f"已提供证据但未被接受，仍为 UNVERIFIED：{ppt_note}"
+                    if ppt_block:
+                        c["status"] = "BLOCK"
         g = decide_gate(checks, allow, len(page_ids), bool(signoff))
         obs = design_rep.get("observations", [])
         limitations: List[Dict[str, Any]] = [
@@ -243,7 +317,7 @@ def run_release(deck_arg: str, out_arg: str, browser: Any, dpr: int = 2, force: 
                               "signals": len(obs), "signed_off": bool(signoff),
                               "visual_evidence": {"generation": "GENERATED", "render": "RENDERED" if all((r.get("evidence") or {}).get("render") == "RENDERED" for r in design_rep.get("pages", [])) else "RENDER_FAILED",
                                                   "review": "REVIEWED" if signoff else "UNVERIFIED" if signoff_note else "NOT_OBSERVED"}},
-                   "verify_status": vr.get("status"), "powerpoint": "PASS" if ppt_ev else "UNVERIFIED", "pdf": {"mode": pdf_rep["mode"], "dpr": pdf_rep["dpr"], "claim": pdf_rep["claim"]},
+                   "verify_status": vr.get("status"), "powerpoint": "PASS" if ppt_ev else "BLOCK" if ppt_block else "UNVERIFIED", "powerpoint_evidence": {"sha256": ppt_sha, "accepted": bool(ppt_ev), "note": ppt_note}, "pdf": {"mode": pdf_rep["mode"], "dpr": pdf_rep["dpr"], "claim": pdf_rep["claim"]},
                    "stats": vr.get("stats"), "files": files, "counts": {"PASS": sum(c["status"] == "PASS" for c in checks), "BLOCK": len(g["blocks"]), "UNVERIFIED": len(g["unv"])},
                    "limitations": limitations, "checks": [{k: (str(c[k])[:400] if k == "detail" else c[k]) for k in ("area", "name", "status", "detail") if k in c} | ({"provisional": True} if c.get("provisional") else {}) for c in checks]}
         (stage / "release.json").write_text(json.dumps(release, ensure_ascii=False, indent=2), "utf-8")

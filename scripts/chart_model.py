@@ -1,16 +1,17 @@
 # -*- coding: utf-8 -*-
 """图表数据模型：口径、色彩映射、轴刻度、标签方案（HTML 视图与原生图表共用的契约计算；写 PPTX 的部分在 charts.py）。
 
-由 model.py 按职责拆出（v28）；model.py 重新导出全部公开名，旧的 `from model import ...` 保持可用。
+由 model.py 按职责拆出；各名只在定义处导入，model.py 不再转发。
 """
 from __future__ import annotations
 
 import collections
 import math
 from typing import Any, Dict, List, Optional, Tuple
+
+from .color import color_system_of, contrast_ratio, deck_palette, lightness, page_bg, resolve_chart_colors
 from .core import LIMITS
-from .core import contrast_ratio, deck_palette, lightness, page_bg
-from .core import resolve_bg, color_system_of, resolve_chart_colors
+from .geometry import resolve_bg
 
 
 def chart_palette(plan: Dict[str, Any], chart: Dict[str, Any]) -> List[str]:
@@ -108,7 +109,7 @@ def chart_color_map(plan: Dict[str, Any], chart: Dict[str, Any]) -> List[str]:
     if not items:
         return []
     base = chart_palette(plan, chart) or LIMITS["defaults"]["palette"]
-    # 身份绑定的唯一解析在 core.resolve_chart_colors（chart.js 是同一算法的浏览器端实现，audit 比对）。
+    # 身份绑定的唯一解析在 color.resolve_chart_colors（chart.js 是同一算法的浏览器端实现，audit 比对）。
     r = resolve_chart_colors(color_system_of(plan), chart, base)
     return [it["color"] or base[i % len(base)] for i, it in enumerate(r["items"])]   # 未解析项由 checks 以 E-CHART-COLOR 阻断，不会流入成品
 

@@ -9,31 +9,41 @@ plan.json → 原生可编辑 PPTX。
 
 只做确定性执行：校验契约、按 plan 建对象、写出文件。不自动缩字、换色、补数据或联网取图。
 除对象级的工程检查（可 HARD）外，还会输出“复核信号”[NOTE]（review_signals.py：主角尺寸代理、跨页骨架重复、
-标题下细线、全大写标签、素材复用、满幅图开场；brief_lint.py：字段互相复制）——它们是事实 + 复核问题，
+标题下细线、全大写标签、素材复用、满幅图开场；design.py：字段互相复制）——它们是事实 + 复核问题，
 不阻断、不计入警告、不改稿，是否接受由看过渲染的人判断。
 
 硬错误（E-）在写文件前阻断；输出与报告都不得指向 plan 自己。目标文件已存在时默认不动，
 确认要替换才加 --force。先写临时文件再原子替换，失败不留半成品；运行期异常另写
 <名称>.error.pptx 供排查，该文件不是交付物。
 """
-
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
 import sys
+from lxml import etree
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-
-from lxml import etree
 
 from . import design as brief_lint
 from .charts import add_chart, add_legend
 from .checks import validate
+from .color import deck_palette, is_dark, page_bg
+from .core import EMU, LIMITS, guard_paths, place_atomic, temp_beside, utf8_stdio, write_atomic
 from .evidence import review_signals
-from .model import image_size, presentation_format, canvas_emu, canvas_px, media_box, show, write_atomic, place_atomic, temp_beside, EMU, list_indent_for, deck_palette, guard_paths, LIMITS, Report, TEXT_TYPES, crop_geometry, canvas, default_asset_root, explicit_box, load_plan, package_problems, parse_xml, is_dark, page_bg, page_numbers, page_views, paragraph_runs, pn_box, pn_ink, qn, resolve_asset, resolve_points, text_style, utf8_stdio, alt_text
-from .ooxml import app_props_xml, stabilize_package, apply_duotone, apply_fill_alpha, apply_gradient, apply_shadow, apply_stroke, set_corner_radius, set_run_font, strip_style
+from .geometry import canvas, canvas_emu, canvas_px, crop_geometry, explicit_box, media_box, presentation_format
+from .imagery import image_size
+from .model import (
+    Report, TEXT_TYPES, alt_text, default_asset_root, load_plan, page_numbers, page_views, pn_box, pn_ink,
+    resolve_asset, resolve_points, show
+)
+from .ooxml import (
+    app_props_xml, apply_duotone, apply_fill_alpha, apply_gradient, apply_shadow, apply_stroke, set_corner_radius,
+    set_run_font, stabilize_package, strip_style
+)
+from .opc import package_problems, parse_xml, qn
+from .typography import list_indent_for, paragraph_runs, text_style
 
 
 # ---------------------------------------------------------------- 建对象
@@ -481,13 +491,13 @@ def diagnostic_target(plan_path: Path, out_path: Path, report_path: Optional[Pat
 
 
 def image_deck_main(argv: List[str]) -> int:
-    """展示版 PPTX（不可编辑）：把 web_export.mjs 渲染的整页 PNG 按页序原样装进与 HTML 同尺寸的幻灯片（原 image_pptx.py）。
+    """展示版 PPTX（不可编辑）：把 web_export.py 渲染的整页 PNG 按页序原样装进与 HTML 同尺寸的幻灯片（原 image_pptx.py）。
     只做打包：PNG 字节不重采样、不重编码；不是第二个创作入口。用法：compile.py image-deck PNG_DIR OUT.pptx [--title T] [--width-px W --height-px H]"""
     import re
     from datetime import datetime, timezone
     from pptx import Presentation
     from pptx.util import Emu
-    from .model import set_page
+    from .geometry import set_page
     ap = argparse.ArgumentParser(prog="compile.py image-deck")
     ap.add_argument("png_dir"); ap.add_argument("out"); ap.add_argument("--title", default="Deck")
     ap.add_argument("--width-px", type=int); ap.add_argument("--height-px", type=int)
@@ -526,7 +536,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--assets", default=None, help="素材目录；缺省为 plan 同级 assets/ 或 plan 所在目录")
     parser.add_argument("--report", default=None, help="把诊断写成 JSON")
     parser.add_argument("--force", action="store_true", help="允许替换已存在的输出文件")
-    parser.add_argument("--web", action="store_true", help="plan 来自 Web 演示导出（web_export.mjs）：版面权威是浏览器里已验收的 HTML，E-OVERLAP / E-PAGE 降为 SOFT（W-*-WEB）；其余校验不变")
+    parser.add_argument("--web", action="store_true", help="plan 来自 Web 演示导出（web_export.py）：版面权威是浏览器里已验收的 HTML，E-OVERLAP / E-PAGE 降为 SOFT（W-*-WEB）；其余校验不变")
     parser.add_argument("--production", action="store_true", help="生产模式：设计判断仍是待判断（draft / 占位符 / 缺构图理由）即阻断；默认草稿模式只提示")
     args = parser.parse_args(args_in)
 
