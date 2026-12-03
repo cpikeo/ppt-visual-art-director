@@ -6,12 +6,22 @@
 'use strict';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const Q = new URLSearchParams(location.search);
-/* 页面几何：deck-meta.page（{width_px,height_px}），缺省 1280×720。范围与默认值是 scripts/limits.json canvas 的浏览器端镜像
-   （浏览器读不到该文件）；`audit` 实测 .slide 尺寸 = 导出链解析出的页面，漂移 BLOCK。 */
+/* 页面几何：deck-meta.page（{width_px,height_px}），缺省与范围来自下面的生成块（limits.json canvas，浏览器读不到该文件）；
+   `audit` 实测 .slide 尺寸 = 导出链解析出的页面，漂移 BLOCK。 */
+/* >>> GENERATED DK_PAGE：由 scripts/gen_contract.mjs 从 scripts/limits.json 生成，禁止手改（改 limits.json 后运行 npm run contract） */
+const DK_PAGE = {
+ "min_px": 320,
+ "max_px": 4096,
+ "default": {
+  "width_px": 1280,
+  "height_px": 720
+ }
+};
+/* <<< GENERATED DK_PAGE */
 const PAGE = (() => {
   let p = {}; try { p = JSON.parse(document.getElementById('deck-meta')?.textContent || '{}').page || {}; } catch (_) {}
-  const ok = (v) => Number.isInteger(v) && v >= 320 && v <= 4096;
-  return ok(p.width_px) && ok(p.height_px) ? { width_px: p.width_px, height_px: p.height_px } : { width_px: 1280, height_px: 720 };
+  const ok = (v) => Number.isInteger(v) && v >= DK_PAGE.min_px && v <= DK_PAGE.max_px;
+  return ok(p.width_px) && ok(p.height_px) ? { width_px: p.width_px, height_px: p.height_px } : { ...DK_PAGE.default };
 })();
 {
   const rs = document.documentElement.style;

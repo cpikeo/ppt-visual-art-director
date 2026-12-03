@@ -9,6 +9,20 @@
   "px_per_in": 96,
   "bound_tolerance_in": 0.02
  },
+ "units": {
+  "_note": "单位换算的唯一出处：Python（contract.py）、Node（page.mjs）、核验（web_verify.py / ooxml.py）都读这里",
+  "emu_per_in": 914400,
+  "emu_per_pt": 12700
+ },
+ "color": {
+  "_note": "WCAG 2.x 相对亮度的系数与 sRGB 线性化阈值；Python（color.py）与浏览器审计（web_audit.mjs）同读",
+  "luma": [
+   0.2126,
+   0.7152,
+   0.0722
+  ],
+  "srgb_linear_threshold": 0.03928
+ },
  "type": {
   "min_pt": {
    "title": 24,

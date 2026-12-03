@@ -11,7 +11,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 import brief_lint
-from model import image_size, pending_fields, page_views, chart_data_problems, LABEL_INK_MIN, backdrop_image, zone_contrast, zone_probe, page_bg, CARRIERS, LIMITS, Report, TEXT_TYPES, intersection, union_box, all_elements, canvas, chart_color_map, chart_flags, chart_readout_problems, gray_conflicts, chart_style, chart_surface, chart_surface_known, chart_items, chart_palette, contrast_ratio, contrast_limit, explicit_box, fit_height_in, image_probe, image_signature, page_numbers, paragraph_runs, pn_box, resolve_asset, resolve_bg, resolve_points, rot_box, rotated_ancestors, substantive_overlap, text_style
+from imagery import ASSET_TYPES
+from model import derive_asset_brief, aspect_mismatch, corners_transparent, image_size, pending_fields, page_views, chart_data_problems, LABEL_INK_MIN, backdrop_image, zone_contrast, zone_probe, page_bg, CARRIERS, LIMITS, Report, TEXT_TYPES, intersection, union_box, all_elements, canvas, chart_color_map, chart_flags, chart_readout_problems, gray_conflicts, chart_style, chart_surface, chart_surface_known, chart_items, chart_palette, contrast_ratio, contrast_limit, explicit_box, fit_height_in, image_probe, image_signature, page_numbers, paragraph_runs, pn_box, resolve_asset, resolve_bg, resolve_points, rot_box, rotated_ancestors, substantive_overlap, text_style
 
 LAYER_STRATEGIES = ("layered", "interlock", "diagonal", "bleed")   # 声明了这些构图，图片之间的层叠才算有依据
 
@@ -705,3 +706,23 @@ def check_asset(loc: str, image_id: str, asset: Dict[str, Any], asset_root: Path
         rep.hard("E-ASSET", loc, f"{image_id} 与 generation.file={gen.get('file')} 不是同一物理文件")
     elif str(gen.get("sha256", "")).lower() != hashlib.sha256(path.read_bytes()).hexdigest():
         rep.hard("E-ASSET", loc, f"{image_id} 实际 SHA-256 与登记不符")
+    _check_asset_brief(loc, image_id, asset, gbrief, path, rep)
+
+
+ASSET_MEASURE_TOL = ASSET_TYPES["measure"]["aspect_tolerance"]
+
+
+def _check_asset_brief(loc: str, image_id: str, asset: Dict[str, Any], brief: Any, path: Path, rep: Report) -> None:
+    """资产描述契约（asset_types.json）：只指出缺哪些决定与可测的事实偏差；不评价图好不好看。"""
+    if not isinstance(brief, dict) or not brief.get("asset_type"):
+        return   # 旧式简报（intent / quiet_zone / reject）仍按上面的口径处理
+    got = derive_asset_brief(brief, asset)
+    if got["gaps"]:
+        rep.soft("W-ASSET", loc, f"{image_id}（{got['type']}）简报缺少：{', '.join(got['gaps'])}；这些决定推导不出，需要作者写明（见 imagery.md）")
+    size = image_size(path)
+    if brief.get("aspect_ratio") and size:
+        dev = aspect_mismatch(brief["aspect_ratio"], size)
+        if dev is not None and dev > ASSET_MEASURE_TOL:
+            rep.soft("W-ASSET", loc, f"{image_id} 声明 aspect_ratio={brief['aspect_ratio']}，像素比例 {size[0]}×{size[1]} 偏差 {dev:.1%}")
+    if brief.get("transparent_background") is True and corners_transparent(path) is not True:
+        rep.soft("W-ASSET", loc, f"{image_id} 声明 transparent_background 但四角不透明（或无 alpha）；独立对象图会带着底色进页面")

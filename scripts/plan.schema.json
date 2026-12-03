@@ -317,11 +317,6 @@
     "brief": {
      "type": "object",
      "additionalProperties": false,
-     "required": [
-      "intent",
-      "quiet_zone",
-      "reject"
-     ],
      "properties": {
       "intent": {
        "$ref": "#/$defs/str"
@@ -335,6 +330,59 @@
        "items": {
         "$ref": "#/$defs/str"
        }
+      },
+      "asset_type": {
+       "enum": [
+        "background",
+        "hero",
+        "illustration",
+        "atmosphere"
+       ]
+      },
+      "visual_role": {
+       "type": "string"
+      },
+      "concept": {
+       "type": "string"
+      },
+      "subject": {
+       "type": "string"
+      },
+      "composition": {
+       "type": "string"
+      },
+      "focal_point": {
+       "type": "string"
+      },
+      "negative_space": {
+       "type": "string"
+      },
+      "lighting": {
+       "type": "string"
+      },
+      "palette": {
+       "type": "string"
+      },
+      "material": {
+       "type": "string"
+      },
+      "camera_language": {
+       "type": "string"
+      },
+      "aspect_ratio": {
+       "type": "string"
+      },
+      "placement": {
+       "type": "string"
+      },
+      "text_safe_area": {
+       "type": "string"
+      },
+      "provenance": {
+       "type": "string"
+      },
+      "transparent_background": {
+       "type": "boolean"
       }
      }
     }

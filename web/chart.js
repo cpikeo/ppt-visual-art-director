@@ -1,6 +1,24 @@
-/* >>> DK_CONTRACT：scripts/limits.json 的派生副本（浏览器读不到该文件）；改数值先改 limits.json 再同步到此块，web_audit 逐键比对，漂移 BLOCK */
+/* >>> GENERATED DK_CONTRACT：由 scripts/gen_contract.mjs 从 scripts/limits.json 生成，禁止手改（改 limits.json 后运行 npm run contract） */
 window.DK_CONTRACT = {
  "dark_luminance": 0.18,
+ "color": {
+  "luma": [
+   0.2126,
+   0.7152,
+   0.0722
+  ],
+  "srgb_linear_threshold": 0.03928
+ },
+ "page": {
+  "default": {
+   "width_px": 1280,
+   "height_px": 720
+  },
+  "min_px": 320,
+  "max_px": 4096,
+  "px_per_in": 96,
+  "bound_tolerance_in": 0.02
+ },
  "contract": {
   "invisible_ratio": 1.5,
   "version": 1,
@@ -84,20 +102,24 @@ window.DK_CONTRACT = {
   "table": 18
  }
 };
-/* <<< DK_CONTRACT */
+/* <<< GENERATED DK_CONTRACT */
 /* data-chart → HTML 视图。与 PPTX 导出读取同一份 JSON，且缺省值只来自 本文件顶部的 DK_CONTRACT 块（limits.json 的派生副本，audit 比对）。
    window.DeckChart.resolve(chart, {meta, mode}) 是 HTML 的唯一“解析”入口：web_export.mjs 把它的结果显式写进 plan，
    PPTX 因此不再自行推导 legend / data_labels / palette / color_map / unit / 轴起点。
    支持 bar（竖/横、多系列）、line、pie、donut、table；area / scatter 同样由本文件绘制（宿主保留 data-chart，导出仍是原生图表）。
-   数值轴：柱/面积/线数据全非负且未写 value_axis.min 时从 0 起（契约 axis_zero_based_kinds），不截轴。须在 deck.js 之前、contract.js 之后加载。 */
+   数值轴：柱/面积/线数据全非负且未写 value_axis.min 时从 0 起（契约 axis_zero_based_kinds），不截轴。须在 deck.js 之前加载（契约块已内嵌于本文件顶部）。 */
 (() => {
   const CT = window.DK_CONTRACT;
+  /* 相对亮度：系数与阈值来自生成块（limits.json color）；web_audit 通过 window.DeckColor 复用，不再各写一份。 */
+  const lin8 = (v) => { v /= 255; return v <= CT.color.srgb_linear_threshold ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; };
+  const lumRGB = (r, g, b) => CT.color.luma[0] * lin8(r) + CT.color.luma[1] * lin8(g) + CT.color.luma[2] * lin8(b);
+  window.DeckColor = { lum: lumRGB };
   const PX = Object.fromEntries(Object.entries(CT.font_pt).map(([k, v]) => [k, +(v * 4 / 3).toFixed(2)]));   // pt → px，与 PPTX 原生图表同源
   let META = {}; try { META = JSON.parse(document.getElementById('deck-meta')?.textContent || '{}'); } catch (e) { /* 无 meta 用契约默认色 */ }
   const NS = 'http://www.w3.org/2000/svg';
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const fail = (host, why) => { host.dataset.chartError = why; };
-  const lum = (hex) => { const f = (v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }; const n = parseInt(hex.slice(1), 16); return .2126 * f(n >> 16 & 255) + .7152 * f(n >> 8 & 255) + .0722 * f(n & 255); };
+  const lum = (hex) => { const n = parseInt(hex.slice(1), 16); return lumRGB(n >> 16 & 255, n >> 8 & 255, n & 255); };
   const hexOf = (css) => { const m = /rgba?\(([^)]+)\)/.exec(css || ''); if (!m) return null; const p = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); if ((p[3] ?? 1) < .5) return null; return '#' + p.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase(); };
   const surfaceMode = (host) => { for (let e = host; e; e = e.parentElement) { const h = hexOf(getComputedStyle(e).backgroundColor); if (h) return lum(h) < CT.dark_luminance ? 'dark' : 'light'; } return 'light'; };
   const surfaceHex = (host) => { for (let e = host; e; e = e.parentElement) { const h = hexOf(getComputedStyle(e).backgroundColor); if (h) return h; } return null; };

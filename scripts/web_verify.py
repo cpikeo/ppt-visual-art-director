@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import model as M  # noqa: E402
 from model import LIMITS, Report, guard_paths, write_atomic  # noqa: E402  共用路径守卫与原子写入（与 compile 同一实现）
 
-IN = 914400
+IN = int(LIMITS["units"]["emu_per_in"])   # 单位换算只在 limits.json units
 EXIT_BY_STATUS = {"PASS": 0, "BLOCK": 1, "ERROR": 2, "UNVERIFIED": 4}
 # 渲染差异阈值不在这里写常数：见 limits.json 的 web_verify（见 limits.json 注明的来源与暂定状态）。
 RESULTS = {"native", "raster", "downgraded", "skipped", "dropped"}   # manifest 每个源元素必须落在其中之一

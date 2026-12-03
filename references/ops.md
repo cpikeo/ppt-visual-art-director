@@ -46,8 +46,11 @@
 ## 五、开发与发行边界
 正式包 = `SKILL.md` + `references/` + `scripts/` + `web/` + `requirements.txt` + `package.json`（+ lock）。`dev/`（Tests、Evals 记录）只用于研发，**不进入正式包、不进入常规上下文**；发行门禁只由 `release.mjs` 与 `web_verify.py` 判定，Tests 通过不能替代看图签收，设计签收也不能替代程序核验。
 
-## 五·补、脚本职责图（V27，9 个 Python 文件）
-`model.py` 纯契约与共享计算（页面几何、图片 Fit/Fill/Stretch、字号、图表映射、`image_size` 缓存、`nice_floor`）｜`brief_lint.py` 字段 Lint，**`scan()` 一次扫描**，`checks.py` 取 placeholder/structure，`review_signals.py` 取 copy/card_empty，二者不再各扫一遍｜`checks.py` 工程校验（可 BLOCK）｜`review_signals.py` plan 层复核信号｜`design_report.py` 视觉证据报告（含原 `spatial.py` 的像素测量）｜`charts.py` `ooxml.py` 原生图表 / OOXML 写入｜`compile.py` 可编辑 PPTX 编译，`compile.py image-deck PNG_DIR OUT.pptx` 为展示版（原 `image_pptx.py`）｜`web_verify.py` 成品独立核验。对外命令与 `web_verify.py --image-pptx` 等参数不变。
+## 五·补、脚本职责图（V28）
+**契约与共享计算（`model.py` 重新导出全部公开名，`from model import …` 不变）**：`contract.py`（`limits.json` 唯一读取点、单位）｜`color.py`（相对亮度、对比度、CIELAB）｜`geometry.py`（页面解析、px/in/EMU、盒子、`crop_geometry` / `media_box`、背景解析）｜`typography.py`（字宽、折行、装载估高）｜`imagery.py`（图片尺寸与像素、落字区量测、**资产描述契约推导**）｜`chart_model.py`（图表口径、色彩映射、轴刻度、标签方案）｜`package_security.py`（XML 安全解析、PPTX 包完整性）｜`filesystem.py`（路径守卫、原子写入）｜`model.py`（诊断 `Report`、载入与 Schema 校验、plan 取值）。
+**执行**：`brief_lint.py` 字段 Lint（`scan()` 一次）｜`checks.py` 工程校验（可 BLOCK）｜`review_signals.py` 复核信号｜`design_report.py` 视觉证据报告｜`charts.py` `ooxml.py` 原生图表 / OOXML 写入｜`compile.py` 编译（`image-deck` 为展示版）｜`web_verify.py` 成品独立核验。
+**Node**：`web_export.mjs` `web_extract.mjs` `web_audit.mjs` `release.mjs` `launch.mjs`｜`page.mjs`（与 `geometry.resolve_page` 对拍）｜`gate.mjs`（门禁唯一决策点）｜`gen_contract.mjs`（生成 / 检查 `web/` 契约块）。
+**漂移防线**：`npm run contract:check`（生成块 = `limits.json`）｜`audit` 运行时逐键比对 `DK_CONTRACT`｜`dev/tests/vectors.json` 两语言对拍｜`dev/tests/test_contract.py` 的重复常量守卫。浏览器端 CSS 的 1280×720 回退值（无 JS 时）仍是手写，已在 `web.md` 五披露。
 
 ## 六、能力边界
 见 `web.md` 五（唯一出处）。

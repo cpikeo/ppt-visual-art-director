@@ -72,13 +72,7 @@ export async function runAudit(C, browser) {
             .map(Number);
           return { r: p[0], g: p[1], b: p[2], a: p[3] ?? 1 };
         };
-        const lum = (c) => {
-          const f = (v) => {
-            v /= 255;
-            return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-          };
-          return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
-        };
+        const lum = (c) => window.DeckColor.lum(c.r, c.g, c.b);   // 系数来自 limits.json（chart.js 生成块）
         const avail = (name) => {
           const t = 'mmmmwwwiii测试あ한',
             c = document.createElement('canvas').getContext('2d');
@@ -284,11 +278,7 @@ export async function runAudit(C, browser) {
           const cx = cv.getContext('2d', { willReadFrequently: true });
           cx.drawImage(img, 0, 0);
           const k = img.width / innerWidth,
-            lin = (v) => {
-              v /= 255;
-              return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-            };
-          const L = (r, g, b) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+            L = (r, g, b) => window.DeckColor.lum(r, g, b);
           return rects.map((q) => {
             const x0 = Math.max(0, Math.floor(q.x * k)),
               y0 = Math.max(0, Math.floor(q.y * k)),
@@ -340,6 +330,8 @@ export async function runAudit(C, browser) {
   {
     const want = {
       dark_luminance: LIM.contrast.dark_background_luminance,
+      color: { luma: LIM.color.luma, srgb_linear_threshold: LIM.color.srgb_linear_threshold },
+      page: LIM.canvas,
       contract: LIM.chart.contract,
       deemphasis: LIM.chart.deemphasis,
       palette: LIM.defaults.palette,

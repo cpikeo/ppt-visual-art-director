@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional
 
 from lxml import etree
 
-from model import Box, DASH, LIMITS, corner_adj, qn
+from model import Box, DASH, LIMITS, PT_EMU, corner_adj, qn
 
 
 # a:blip 里排在 duotone 之后的元素（ECMA-376 CT_Blip 的 EG_ColorTransform 次序）。
@@ -80,7 +80,7 @@ def apply_shadow(shape, sh: Dict[str, Any]) -> None:
     for old in eff.findall(qn("a:outerShdw")):
         eff.remove(old)
     o = etree.SubElement(eff, qn("a:outerShdw"))
-    for k, v in (("blurRad", sh["blur_pt"] * 12700), ("dist", sh["dist_pt"] * 12700), ("dir", sh["dir"] * 60000)):
+    for k, v in (("blurRad", sh["blur_pt"] * PT_EMU), ("dist", sh["dist_pt"] * PT_EMU), ("dir", sh["dir"] * 60000)):
         o.set(k, str(int(round(v))))
     o.set("algn", "ctr")
     o.set("rotWithShape", "0")

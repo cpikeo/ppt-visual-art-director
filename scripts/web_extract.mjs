@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LIMITS } from './page.mjs';
+const PPI = LIMITS.canvas.px_per_in;   // px/in 唯一出处 limits.json
 
 export function makeExtract(C) {
   const { PAGE, SUPPORTED_IMG, deckPath, inside, open, sha } = C;
@@ -29,7 +31,7 @@ export function makeExtract(C) {
       items = [],
       flags = [];
     let n = 0;
-    const PX = 1 / 96;
+    const PX = 1 / window.DK_CONTRACT.page.px_per_in;   // limits.json canvas.px_per_in（chart.js 生成块）
     const rgba = (c) => {
       const m = /rgba?\(([^)]+)\)/.exec(c || '');
       if (!m) return null;
@@ -959,10 +961,10 @@ export function makeExtract(C) {
           );
           const file = `${it._raster}.png`,
             clip = {
-              x: Math.max(0, it.x * 96),
-              y: Math.max(0, it.y * 96),
-              width: Math.min(PAGE.width_px, (it.x + it.w) * 96) - Math.max(0, it.x * 96),
-              height: Math.min(PAGE.height_px, (it.y + it.h) * 96) - Math.max(0, it.y * 96),
+              x: Math.max(0, it.x * PPI),
+              y: Math.max(0, it.y * PPI),
+              width: Math.min(PAGE.width_px, (it.x + it.w) * PPI) - Math.max(0, it.x * PPI),
+              height: Math.min(PAGE.height_px, (it.y + it.h) * PPI) - Math.max(0, it.y * PPI),
             };
           await page.screenshot({ path: path.join(assetsDir, file), clip, omitBackground: true });
           const rf = ex.flags.find((f) => f.id === it._raster);
@@ -980,10 +982,10 @@ export function makeExtract(C) {
           const id = it.id;
           assets[id] = rasterAsset(it);
           it.image_id = id;
-          it.x = +(clip.x / 96).toFixed(4);
-          it.y = +(clip.y / 96).toFixed(4);
-          it.w = +(clip.width / 96).toFixed(4);
-          it.h = +(clip.height / 96).toFixed(4);
+          it.x = +(clip.x / PPI).toFixed(4);
+          it.y = +(clip.y / PPI).toFixed(4);
+          it.w = +(clip.width / PPI).toFixed(4);
+          it.h = +(clip.height / PPI).toFixed(4);
           fs.renameSync(path.join(assetsDir, file), path.join(assetsDir, id + '.png'));
         }
         const rinfo = it._rinfo,
