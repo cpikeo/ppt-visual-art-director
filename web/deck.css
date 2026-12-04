@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · Web Presentation runtime v33.0.0 (engine only; deck look lives in the deck's own <style>)
+/* PPT Visual Art Director · Web Presentation runtime v34.0.0 (engine only; deck look lives in the deck's own <style>)
    Contract: stage = canvas (fixed 16:9 · 1280×720, set by deck.js as --dk-w/--dk-h/--dk-ar), scaled by --dk-s. Motion tokens are CSS variables so a deck can retune rhythm in one place. */
 :root{--dk-ease-out:cubic-bezier(.16,1,.3,1);--dk-ease-io:cubic-bezier(.76,0,.24,1);--dk-ease-soft:cubic-bezier(.33,1,.68,1);
   --dk-micro:160ms;--dk-base:520ms;--dk-scene:760ms;--dk-ui:#f3f0e8;--dk-ui-bg:rgba(12,14,16,.78);--dk-accent:#e0592a}
@@ -53,6 +53,19 @@ html.dk-fs.dk-idle,html.dk-fs.dk-idle *{cursor:none!important}
 @media (max-width:1000px){.dk-bar{padding:6px 8px;gap:4px}.dk-dots{display:none}.dk-count{flex:1;text-align:left}}
 @media (prefers-reduced-motion:reduce){.dk-progress,.dk-progress i,.dk-bar,.dk-toast,.dk-dots button::before,.dk-bar button{transition:none!important}}
 @media (max-height:480px) and (orientation:landscape){.dk-bar{padding-top:4px;padding-bottom:calc(4px + env(safe-area-inset-bottom,0px))}.dk-bar button{height:28px}.dk-panel{bottom:14px}.dk-help,.dk-dl{bottom:48px}}
+/* v34：工具栏是覆盖浮层（不占画布）；页码输入、进度条定位、动效控制、总览焦点 */
+.dk-bar button[hidden]{display:none}
+.dk-stage:focus{outline:none}
+.dk-progress{cursor:pointer}.dk-progress::after{content:"";position:absolute;left:0;right:0;top:0;height:14px}.dk-progress:hover{height:6px}.dk-progress.is-idle{pointer-events:none}
+.dk-count{display:flex;align-items:center;gap:4px;min-width:84px;justify-content:center;font-variant-numeric:tabular-nums}
+.dk-goto{all:unset;box-sizing:border-box;width:3em;height:28px;text-align:center;background:rgba(255,255,255,.1);border-radius:5px;font:inherit;color:inherit;cursor:text}
+.dk-goto:focus,.dk-goto:focus-visible{outline:2px solid var(--dk-accent);background:rgba(255,255,255,.18)}
+.dk-total{opacity:.7}
+.dk-ov-x{all:unset;position:fixed;right:18px;top:12px;z-index:61;width:36px;height:36px;display:grid;place-items:center;border-radius:50%;background:rgba(255,255,255,.12);color:var(--dk-ui);font:400 22px/1 system-ui;cursor:pointer}
+.dk-ov-x:hover,.dk-ov-x:focus-visible{background:rgba(255,255,255,.24);outline:2px solid var(--dk-accent)}
+.dk-thumb>span{contain:strict}
+.dk-clone,.dk-clone *{animation:none!important;transition:none!important}   /* 缩略图只是冻结的真实渲染：不重放作者 CSS 动画 */
+@media (max-width:520px){.dk-bar{gap:2px;padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px))}.dk-bar button{min-width:30px;height:32px}.dk-bar [data-a=help]{display:none}.dk-count{min-width:70px}}
 /* export / print: every slide at its final state (PDF pages are Chromium print output: text stays searchable) */
 html.dk-export,html.dk-export body{overflow:visible;height:auto}
 html.dk-export .dk-bar,html.dk-export .dk-progress,html.dk-export .dk-panel,html.dk-export .dk-help,html.dk-export .dk-overview,html.dk-export .dk-dl,html.dk-export .dk-toast{display:none!important}

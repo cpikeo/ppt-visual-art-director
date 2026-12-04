@@ -41,4 +41,6 @@ PPTX 每个槽位一个字体：中文取 CSS 栈里第一个 CJK 字体并映�
 `E-CANVAS` 画幅｜`E-SCHEMA` 契约｜`E-RUNTIME` 页面未就绪｜`E-RESOURCE` 外部/越界资源｜`E-IMAGE` 图片未加载｜`E-FONT` 字体超时｜`E-CHART` 图表解析/颜色｜`E-OVERFLOW` 文字越出画布｜`E-ASSET` 资产（生成图作证据、Schema）｜`E-MOTION-STATE` 终态动效未稳定｜`E-FREEZE-HOOK`｜`E-VIDEO`｜`E-OOXML`｜`E-PAGES`｜`E-IMAGE-PPTX`｜`E-FAKE-EDITABLE`｜`E-WRITE`｜`E-INTERNAL`。`E-BROWSER-CRASH`（退出码 4）。`W-DYNAMIC` / `W-LOOP-FROZEN` / `W-UNSTABLE` / `W-RIGHTS` / `FONT-SUBSTITUTION` / `POWERPOINT-RENDER` 为 UNVERIFIED；`W-ASSET` `W-ASSET-LEGACY` `W-FX` `W-RASTER` 为 NOTE/披露。
 
 ## 八、发行
+**字体随稿**（v34）：中文字体必须随 deck 目录提供并用 `@font-face` 加载（可变字体子集按 `unicode-range` 分片，只带用到的分片），否则无字体的环境渲染为方框，截图与导出都不可信；字体许可（如 OFL）随附。PPTX 里写入的仍是字体栈名，目标机缺字体时的替换 = `UNVERIFIED`。
+
 正式包只含：`SKILL.md`、`references/`、`schemas/`、`web/`、`scripts/`（3 个 .py）、`pyproject.toml`、`LICENSE`、`README.md`。QA 样稿、测试脚本、开发报告不入包；真实案例放仓库 `cases/<案例名>/`（`deck.html`、`assets/`、`export/` 三种交付物与报告、`screenshots/`、README），不入正式包。案例的 `export/` 由 `python scripts/export.py all cases/<案例>/deck.html --root . --out cases/<案例>/export --screenshots` 复现。版本号：`pptx_engine.__version__` = `SKILL.md` = `README.md` = `pyproject.toml` = `web/*` 头注释（发行前 `grep` 核对）。发行前重新统计 `*.py` 数量。

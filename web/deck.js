@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · Web Presentation runtime v33.0.0
+/* PPT Visual Art Director · Web Presentation runtime v34.0.0
    Contract: <section class="slide" data-role data-transition data-notes> … elements with data-m (motion) / data-step (build).
    Content is visible by default (no JS → slides stack as a readable page); motion is layered on by WAAPI, so a JS failure never hides content.
    State separation: EXPORT (?export) is URL-only and static; IMMERSIVE follows the real fullscreenchange. They never read each other. */
@@ -24,7 +24,7 @@ const EXPORT = Q.has('export'), DESIGN = !EXPORT && Q.has('design');
 const MODE = EXPORT ? 'export' : DESIGN ? 'design' : 'presentation';
 const mqRM = matchMedia('(prefers-reduced-motion: reduce)'), STILL = Q.has('still') || EXPORT;
 let RM = mqRM.matches || STILL;
-mqRM.addEventListener?.('change', () => { RM = mqRM.matches || STILL; if (RM && slides[cur]) { trans.forEach(a => { try { a.finish(); } catch (_) {} }); settle(slides[cur]); } });
+mqRM.addEventListener?.('change', () => { RM = mqRM.matches || STILL; if (RM && slides[cur]) { trans.forEach(a => { try { a.finish(); } catch (_) {} }); settle(slides[cur]); } if (slides[cur] && bar) ui(); });
 const E = { out: 'cubic-bezier(.16,1,.3,1)', io: 'cubic-bezier(.76,0,.24,1)', soft: 'cubic-bezier(.33,1,.68,1)', lin: 'linear' };
 const CLIP = { l: 'inset(0 100% 0 0)', r: 'inset(0 0 0 100%)', u: 'inset(100% 0 0 0)', d: 'inset(0 0 100% 0)' };
 const PRESET = {
@@ -39,7 +39,7 @@ const PRESET = {
   growx: () => [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }],
 };
 let busyUntil = 0, slides = [], cur = -1, step = 0, maxStep = [], trans = [], digits = '', digitTimer = 0, errors = 0, startedAt = 0;
-let stage, fit, bar, progress, overview, panel, help, black, live, count, dots;
+let stage, fit, bar, progress, overview, panel, help, black, live, dots, gotoIn, gotoTotal, vp0;
 
 const num = (v, d) => (v === undefined || v === '' || isNaN(+v) ? d : +v);
 
@@ -82,11 +82,12 @@ function count1(el, opt) {
   if (!mm) return null;
   const to = parseFloat(mm[0].replace(/,/g, '')), dec = (mm[0].split('.')[1] || '').length;
   const a = el.animate([{ opacity: 1 }, { opacity: 1 }], opt);  // timing carrier
-  const t0 = performance.now() + opt.delay;
-  const tick = (now) => {
-    const p = Math.min(1, Math.max(0, (now - t0) / opt.duration)), k = 1 - Math.pow(1 - p, 3);
-    el.textContent = final.replace(rx, (to * k).toFixed(dec));
-    if (p < 1 && a.playState !== 'idle') requestAnimationFrame(tick); else el.textContent = final;
+  // 数字由载体动画的 currentTime 驱动：暂停 / 恢复 / 重播与其余动效是同一个控制接口；cancel（settle）→ 终值
+  const tick = () => {
+    if (a.playState === 'idle') { el.textContent = final; return; }
+    const p = Math.min(1, Math.max(0, ((a.currentTime || 0) - opt.delay) / opt.duration)), k = 1 - Math.pow(1 - p, 3);
+    el.textContent = p >= 1 ? final : final.replace(rx, (to * k).toFixed(dec));
+    if (p < 1) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
   a.onfinish = () => { el.textContent = final; };
@@ -121,9 +122,39 @@ function prepSteps(s, upTo) {
   $$('[data-step]', s).forEach(el => el.classList.toggle('dk-pending', +el.dataset.step > upTo));
 }
 
+/* ---------- 动效控制（唯一接口）----------
+   只有“真实可控”才出现按钮：① 本页有运行时 data-m 动画（WAAPI，可暂停/恢复/重播）；② 作者通过 Deck.registerMotion 注册了 {pause, play, replay} 三个函数
+   （GSAP: tl.pause()/tl.play()/tl.restart()；Canvas/Three.js: 自己的循环开关）。两者都没有、或处于 reduced-motion / stillness → 不显示。 */
+const MC = new Map(); let mPaused = false;
+const own = (s) => s.getAnimations({ subtree: true }).filter(a => a.effect && a.effect.target !== s);   // 转场动画挂在 slide 自身，不属于页内动效
+const NATIVE = {
+  pause: (s) => own(s).forEach(a => { try { a.pause(); } catch (_) {} }),
+  play: (s) => own(s).forEach(a => { try { a.play(); } catch (_) {} }),
+  replay: (s) => { settle(s); prepSteps(s, step); enterMotion(s); },
+};
+function ctlOf(s) {
+  if (!s || RM) return null;
+  const reg = MC.get(s), nat = s.dataset.motion !== 'stillness' && !!$('[data-m]', s);
+  if (!reg && !nat) return null;
+  const call = (k) => { if (nat) NATIVE[k](s); if (reg) { try { reg[k](s); } catch (e) { fail(e); } } };
+  return { pause: () => call('pause'), play: () => call('play'), replay: () => call('replay') };
+}
+function motionCmd(k) {
+  const c = ctlOf(slides[cur]); if (!c) return false;
+  if (k === 'toggle') k = mPaused ? 'play' : 'pause';
+  c[k](); mPaused = k === 'pause'; ui(); return true;
+}
+function registerMotion(target, ctl) {
+  const s = typeof target === 'number' ? slides[target] : target && target.closest ? target.closest('.slide') : null;
+  if (!s || !ctl || !['pause', 'play', 'replay'].every(k => typeof ctl[k] === 'function')) throw new TypeError('registerMotion(slide|index, {pause, play, replay})：三个函数缺一不可，否则不显示控制按钮');
+  MC.set(s, ctl); if (slides[cur] === s) ui();
+  return () => { MC.delete(s); if (slides[cur] === s) ui(); };
+}
+
 function transition(from, to, dir, kind, instant) {
-  trans.forEach(a => { try { a.finish(); } catch (_) {} }); trans = []; busyUntil = 0;
-  slides.forEach(s => { if (s !== to && s !== from) s.classList.remove('is-active', 'is-leaving'); });
+  // 中断上一次转场：cancel（不是 finish——finish 会让 fill:both 的终态永久挂在元素上，快速翻页后成为残留，v33 实测）
+  trans.forEach(a => { try { a.cancel(); } catch (_) {} }); trans = []; busyUntil = 0;
+  slides.forEach(s => { if (s !== from) s.classList.remove('is-active', 'is-leaving'); });   // 含“正在离场、又被翻回来”的页
   to.classList.add('is-active');
   if (!from || from === to) return;
   if (instant || RM || kind === 'cut') { from.classList.remove('is-active', 'is-leaving'); return; }
@@ -155,8 +186,12 @@ function go(i, o = {}) {
   transition(first ? null : from, to, dir, to.dataset.transition || document.documentElement.dataset.transition || 'push', o.instant || first && true);
   slides.forEach((s, k) => { s.inert = k !== i; s.setAttribute('aria-hidden', k !== i); });
   if (!o.final && !back) enterMotion(to);
-  ui();
-  if (!EXPORT) try { history.replaceState(null, '', '#' + (i + 1)); localStorage.setItem('dk:' + location.pathname, i); } catch (_) {}
+  mPaused = false; ui();
+  if (!EXPORT) try {   // 历史：用户翻页 = pushState（前进/后退可恢复）；首次/Deck.show = replaceState；来自 popstate 的恢复 = 不写历史（不会循环）
+    const h = '#' + (i + 1), how = o.hist || (first || o.instant ? 'replace' : 'push');
+    if (how === 'push' && location.hash !== h) history.pushState(null, '', h); else if (how === 'replace') history.replaceState(null, '', h);
+    localStorage.setItem('dk:' + location.pathname, i);
+  } catch (_) {}
   document.dispatchEvent(new CustomEvent('deck:slide', { detail: { index: i, step } }));
 }
 function next() {
@@ -171,7 +206,11 @@ function prev() {
 function ui() {
   const n = slides.length;
   progress.firstElementChild.style.width = ((cur + 1) / n * 100) + '%';
-  count.textContent = `${cur + 1} / ${n}`;
+  if (document.activeElement !== gotoIn) gotoIn.value = cur + 1;
+  gotoTotal.textContent = '/ ' + n; progress.setAttribute('aria-valuenow', cur + 1); progress.setAttribute('aria-valuemax', n);
+  const mc = !!ctlOf(slides[cur]), mo = $('[data-a=mo]', bar);
+  $$('[data-a=mo],[data-a=re]', bar).forEach(b => { b.hidden = !mc; });
+  mo.textContent = mPaused ? '▶' : '⏸'; mo.setAttribute('aria-label', mPaused ? '播放动效' : '暂停动效'); mo.setAttribute('aria-pressed', String(mPaused));
   $$('button', dots).forEach((b, k) => b.setAttribute('aria-current', k === cur));
   const s = slides[cur], t = $('h1,h2,[data-title]', s);
   live.textContent = `${cur + 1} / ${n}${t ? ' · ' + t.textContent.trim().replace(/\s+/g, ' ') : ''}`;
@@ -192,28 +231,69 @@ function clock() {
 }
 function togglePanel() { toggle(panel); startedAt = startedAt || Date.now(); panelUpdate(); }
 function toggle(el, force) { el.classList.toggle('is-open', force); return el.classList.contains('is-open'); }
-function openOverview(force) {
-  const open = toggle(overview, force);
-  if (!open) return;
-  overview.textContent = '';
-  slides.forEach((s, k) => {
-    const b = document.createElement('button'); b.className = 'dk-thumb'; b.setAttribute('aria-label', `第 ${k + 1} 页 ${titleOf(s)}`);
-    b.setAttribute('aria-current', k === cur);
-    const w = document.createElement('span'), c = s.cloneNode(true);
-    c.className = 'slide dk-clone'; c.removeAttribute('id'); $$('[id]', c).forEach(e => e.removeAttribute('id'));
-    $$('.dk-pending', c).forEach(e => e.classList.remove('dk-pending'));
-    c.inert = true; w.append(c); b.append(w);
-    const em = document.createElement('em'); em.textContent = `${k + 1}  ${titleOf(s)}`; b.append(em);
-    b.onclick = () => { openOverview(false); go(k, { dir: k >= cur ? 1 : -1 }); };
-    overview.append(b);
+let ovBack = null, ovIO = null;
+function lockBackdrop(on) { [vp0, bar, progress, panel].forEach(e => { if (e) e.inert = on; }); }
+function scaleThumbs() { const f = $('.dk-thumb span', overview); if (!f) return; const k = f.clientWidth / PAGE.width_px; $$('.dk-clone', overview).forEach(c => c.style.transform = `scale(${k})`); }
+/* 缩略图 = 原作品 DOM 的克隆（同样式、同素材）。克隆去 id（避免重复 id；SVG <use>/url(#x) 仍解析到原节点）、去脚本、不重放动画（CSS 见 .dk-clone）；
+   canvas 用冻结帧（toDataURL；WebGL 若未保留绘图缓冲则为空——作者可在 canvas 上写 data-poster 指向静态图）；video 不自动播放。不创建任何第二个运行实例。 */
+function thumbClone(s, w) {
+  const c = s.cloneNode(true);
+  c.className = 'slide dk-clone'; c.removeAttribute('id'); c.setAttribute('aria-hidden', 'true'); c.inert = true;
+  $$('[id]', c).forEach(e => e.removeAttribute('id')); $$('script', c).forEach(e => e.remove());
+  $$('.dk-pending', c).forEach(e => e.classList.remove('dk-pending'));
+  $$('[data-m=count]', c).forEach(e => { if (e.dataset.final) e.textContent = e.dataset.final; });
+  const cs = $$('canvas', s), cc = $$('canvas', c);
+  cc.forEach((t, k) => {
+    const src = cs[k]; if (!src) return;
+    let url = t.dataset.poster || '';
+    if (!url) { try { url = src.toDataURL('image/png'); } catch (_) {} }
+    if (!url) return;
+    const im = document.createElement('img'); im.src = url; im.alt = ''; im.className = t.className; im.dataset.dkFrozen = '1';
+    im.style.cssText = t.style.cssText; im.style.width = src.offsetWidth + 'px'; im.style.height = src.offsetHeight + 'px';
+    t.replaceWith(im);
   });
-  const w = $('.dk-thumb span', overview).clientWidth;
-  $$('.dk-clone', overview).forEach(c => c.style.transform = `scale(${w / PAGE.width_px})`);
-  $('.dk-thumb[aria-current=true]', overview)?.focus();
+  $$('video', c).forEach(v => { v.removeAttribute('autoplay'); v.removeAttribute('loop'); v.preload = 'metadata'; v.muted = true; });
+  w.append(c);
+}
+function openOverview(force) {
+  const was = isOpen(overview), open = force === undefined ? !was : !!force;
+  if (open === was) return;
+  if (!open) {
+    toggle(overview, false); lockBackdrop(false); if (ovIO) ovIO.disconnect(); ovIO = null; overview.textContent = '';
+    const back = ovBack && ovBack.isConnected && ovBack !== document.body ? ovBack : stage; ovBack = null;
+    back.focus({ preventScroll: true }); return;
+  }
+  ovBack = document.activeElement; toggle(overview, true); lockBackdrop(true); overview.textContent = '';
+  const x = document.createElement('button'); x.className = 'dk-ov-x'; x.setAttribute('aria-label', '关闭总览（Esc）'); x.textContent = '×'; x.onclick = () => openOverview(false); overview.append(x);
+  ovIO = new IntersectionObserver((es) => es.forEach((en) => {   // 大量页面：只在进入视口（含 600px 预取）时才克隆
+    if (!en.isIntersecting) return; ovIO.unobserve(en.target); thumbClone(slides[+en.target.dataset.k], en.target.firstElementChild); scaleThumbs();
+  }), { root: overview, rootMargin: '600px' });
+  slides.forEach((s, k) => {
+    const b = document.createElement('button'); b.className = 'dk-thumb'; b.dataset.k = k; b.setAttribute('aria-label', `第 ${k + 1} 页 ${titleOf(s)}`);
+    b.setAttribute('aria-current', k === cur);
+    b.append(document.createElement('span'));
+    const em = document.createElement('em'); em.textContent = `${k + 1}  ${titleOf(s)}`; b.append(em);
+    b.onclick = () => { const d = k >= cur ? 1 : -1; openOverview(false); go(k, { dir: d }); };
+    overview.append(b); ovIO.observe(b);
+  });
+  scaleThumbs();
+  const c = $('.dk-thumb[aria-current=true]', overview); c?.focus({ preventScroll: true }); c?.scrollIntoView({ block: 'center' });
+}
+function ovKey(e) {
+  const k = e.key, ts = $$('.dk-thumb', overview), a = document.activeElement, i = ts.indexOf(a);
+  if (k === 'Escape' || k === 'o' || k === 'O') { e.preventDefault(); return openOverview(false); }
+  if (k === 'Tab') {
+    const f = $$('button', overview);
+    if (e.shiftKey && a === f[0]) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && a === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+    return;
+  }
+  let j = null;   // Enter / Space 交给按钮原生激活（v33 在此处误触发“下一页”）
+  if (k === 'ArrowRight') j = i + 1; else if (k === 'ArrowLeft') j = i - 1; else if (k === 'Home') j = 0; else if (k === 'End') j = ts.length - 1;
+  else if (k === 'ArrowDown' || k === 'ArrowUp') { const cols = ts.filter(t => t.offsetTop === ts[0].offsetTop).length || 1; j = i + (k === 'ArrowDown' ? cols : -cols); }
+  if (j !== null) { e.preventDefault(); ts[Math.max(0, Math.min(ts.length - 1, j))]?.focus(); }
 }
 function resize() {
-  const imm = isImmersive();
-  document.documentElement.style.setProperty('--dk-bar', imm || EXPORT ? '0px' : bar.offsetHeight + 'px');
+  document.documentElement.style.setProperty('--dk-bar', '0px');   // 工具栏是覆盖浮层，从不占用 1280×720 画布所在的空间
   if (EXPORT) { document.documentElement.style.setProperty('--dk-s', 1); return; }
   const vp = $('.dk-viewport'), w = vp.clientWidth || innerWidth, h = vp.clientHeight || innerHeight;
   document.documentElement.style.setProperty('--dk-s', Math.max(.1, Math.min(w / PAGE.width_px, h / PAGE.height_px)));
@@ -244,25 +324,26 @@ function chromeHeld() {   // 任何一项成立都不得隐藏：面板打开、
 }
 function showChrome() { for (const [el, c] of [[bar, 'is-idle'], [progress, 'is-idle'], [root, 'dk-idle']]) if (el.classList.contains(c)) el.classList.remove(c); }
 function hideChrome(force) {
-  if (!isImmersive() || (!force && chromeHeld())) return;
+  if (EXPORT || (!force && chromeHeld())) return;
   if (force && (isOpen(overview) || isOpen(panel) || isOpen(help))) return;
   bar.classList.add('is-idle'); progress.classList.add('is-idle'); root.classList.add('dk-idle');
 }
 function wake() {
   showChrome(); clearTimeout(idleT);
-  if (isImmersive()) idleT = setTimeout(function tick() { if (!isImmersive()) return; if (chromeHeld()) { idleT = setTimeout(tick, 400); return; } hideChrome(); }, IDLE_MS);
+  idleT = setTimeout(function tick() { if (chromeHeld()) { idleT = setTimeout(tick, 400); return; } hideChrome(); }, IDLE_MS);   // 所有模式：空闲淡出，移动/触摸/键盘唤出
 }
 function onFullscreenChange() {
   const imm = isImmersive();
   root.classList.toggle('dk-fs', imm);
   clearTimeout(idleT); hotZone = false; pointerDown = false;
   if (imm) { if (bar.contains(document.activeElement)) document.activeElement.blur(); hideChrome(true); }   // 进入全屏：默认隐藏，不等空闲
-  else showChrome();                                                                                         // Esc / 退出：立即恢复工具栏与指针
+  else { showChrome(); wake(); }                                                                             // Esc / 退出：立即恢复工具栏与指针
+  const fb = $('[data-a=fs]', bar); fb.setAttribute('aria-pressed', String(imm)); fb.setAttribute('aria-label', imm ? '退出全屏（F）' : '全屏（F）');   // 工具栏与浏览器真实全屏状态同步
   resize(); requestAnimationFrame(resize);
   document.dispatchEvent(new CustomEvent('deck:fullscreen', { detail: { immersive: imm } }));
 }
 function onPointerMove(e) {
-  if (EXPORT || !isImmersive()) return;
+  if (EXPORT) return;
   if (Math.hypot(e.clientX - lastX, e.clientY - lastY) < 2 && lastX >= 0) return;   // 合成/抖动事件不唤出
   lastX = e.clientX; lastY = e.clientY;
   hotZone = e.clientY > innerHeight - HOT_PX; wake();
@@ -288,9 +369,16 @@ function scrollable(el, dx, dy) {
 /* 滚轮：一次手势只翻一页。方向取主轴；累计达阈值触发；触发后上锁，直到“静默间隙”或“明显的新手势”（反向，或增速）才解锁；
    鼠标滚轮单格（|Δ|≥100）立即触发；触控板惯性（持续衰减的小 Δ）不会再触发。 */
 const WHEEL = { threshold: 80, gap: 160, cooldown: 520, strong: 40 };
+/* 滚轮所有权（不是全局无条件拦截）：监听器只挂在 .dk-viewport（演示画布区）上——指针进入画布区 = 获得所有权，离开 = 释放；
+   工具栏、演讲者面板、总览、帮助、下载面板在画布区之外，原生滚动不受影响。画布区内仍不拦截：缩放手势、可编辑控件及其焦点、data-wheel=native、内部可滚元素、总览/黑屏期间。 */
+function ownsWheel(e) {
+  if (EXPORT || e.ctrlKey || e.metaKey || e.altKey) return false;           // 缩放（含触控板捏合）不是翻页
+  const t = e.target; if (!t.closest || t.closest('input,textarea,select,[contenteditable],[data-wheel=native]')) return false;
+  const a = document.activeElement; if (a && a.matches && a.matches('input,textarea,select,[contenteditable]')) return false;
+  return !isOpen(overview) && !isOpen(black);
+}
 function onWheel(e) {
-  if (EXPORT || e.ctrlKey || e.metaKey || e.altKey) return;                 // 缩放（含触控板捏合）不是翻页
-  if (e.target.closest?.('input,textarea,select,[contenteditable],[data-wheel=native],.dk-panel,.dk-overview,.dk-help')) return;
+  if (!ownsWheel(e)) return;
   const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1, dx = e.deltaX * k, dy = e.deltaY * k;
   const d = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
   if (!d) return;
@@ -328,21 +416,52 @@ function bindTouch() {
 }
 
 function key(e) {
-  if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
-  const k = e.key;
-  if (overview.classList.contains('is-open') && !['Escape', 'o', 'O', 'Enter', ' '].includes(k)) return;
-  if (black.classList.contains('is-open')) { toggle(black, false); return; }
-  if (/^[0-9]$/.test(k)) { digits += k; clearTimeout(digitTimer); digitTimer = setTimeout(() => { go(+digits - 1); digits = ''; }, 900); return; }
-  const N = () => nav(1, 'key'), P = () => nav(-1, 'key')
-  const NAVKEYS = ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter', 'ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'];
-  if (e.repeat && NAVKEYS.includes(k) && performance.now() < busyUntil) { e.preventDefault(); return; }   // 按住不放：转场期间不重复翻
-  const m = { ArrowRight: N, ArrowDown: N, PageDown: N, ' ': N, Enter: () => { if (digits) { clearTimeout(digitTimer); go(+digits - 1); digits = ''; } else N(); },
-    ArrowLeft: P, ArrowUp: P, PageUp: P, Backspace: P,
+  if (e.metaKey || e.ctrlKey || e.altKey) return;                                        // 浏览器/系统快捷键归浏览器
+  const t = e.target, k = e.key;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable) return;        // 输入控件内不触发演示快捷键
+  if (isOpen(black)) { e.preventDefault(); toggle(black, false); return; }
+  if (isOpen(overview)) return ovKey(e);
+  if ((k === ' ' || k === 'Enter') && t.closest && t.closest('button,a,summary,[role=button]')) return;   // 焦点在控件上：Space/Enter 属于控件（v33 会抢走）
+  if (/^[0-9]$/.test(k)) { digits = (digits + k).slice(0, 4); clearTimeout(digitTimer); digitTimer = setTimeout(() => { digits = ''; }, 3000); toast(`跳转到第 ${digits} 页 · Enter 确认 · Esc 取消`); return; }
+  if (digits) {   // 数字 + Enter 才跳转；不再靠超时自动跳（v33 慢速输入会误跳）
+    if (k === 'Enter') { e.preventDefault(); clearTimeout(digitTimer); const n = +digits; digits = ''; toastEl.classList.remove('is-open'); if (n >= 1 && n <= slides.length) go(n - 1); else toast(`页码范围 1–${slides.length}`); return; }
+    if (k === 'Backspace') { e.preventDefault(); digits = digits.slice(0, -1); digits ? toast(`跳转到第 ${digits} 页 · Enter 确认`) : toastEl.classList.remove('is-open'); return; }
+    if (k === 'Escape') { digits = ''; toastEl.classList.remove('is-open'); return; }
+  }
+  const N = () => nav(1, 'key'), P = () => nav(-1, 'key');
+  const NAVKEYS = ['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'ArrowLeft', 'ArrowUp', 'PageUp'];
+  if (e.repeat && NAVKEYS.includes(k)) { e.preventDefault(); return; }                   // 按住不放不连续翻页
+  const m = { ArrowRight: N, ArrowDown: N, PageDown: N, ' ': e.shiftKey ? P : N, ArrowLeft: P, ArrowUp: P, PageUp: P,
     Home: () => go(0, { dir: -1 }), End: () => go(slides.length - 1, { dir: 1 }),
     f: fullscreen, F: fullscreen, o: () => openOverview(), O: () => openOverview(), p: togglePanel, P: togglePanel,
     t: () => { startedAt = Date.now(); }, b: () => toggle(black), B: () => toggle(black), '?': () => toggle(help), h: () => toggle(help),
-    Escape: () => { toggle(overview, false); toggle(help, false); toggle(black, false); } }[k];
+    Escape: () => { if (isOpen(help)) toggle(help, false); else if (isOpen(panel)) toggle(panel, false); } }[k];   // 全屏的 Esc 由浏览器自己处理，不绕过
   if (m) { e.preventDefault(); m(); }
+}
+
+/* ---------- 点击与双击：只在“安全区域”生效 ----------
+   安全点击翻页：舞台左/右各 10% 宽的边带，且点击目标不是文字承载元素、控件、链接、视频、iframe、图表、可聚焦元素，画布内没有选中文本，本页未声明 data-click="off"（作者的可交互 canvas/img 加 data-interactive）。
+   双击全屏：只在舞台中间 80% 的非交互区域，且不在图片、Canvas、SVG 上；边带双击 = 翻两页，所以边带不参与。 */
+const EDGE = .1, NOCLICK = INTERACTIVE + ',video,audio,iframe,label,[data-chart],[tabindex]:not([tabindex="-1"]),[data-interactive],[data-click=off]';
+const ownText = (el) => [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+function zoneOf(e, dbl) {
+  if (e.button !== 0 || e.defaultPrevented || !e.target.closest || e.target.closest(NOCLICK) || ownText(e.target)) return null;
+  const sl = e.target.closest('.slide'); if (sl && sl.dataset.click === 'off') return null;
+  const sel = getSelection(); if (!dbl && sel && !sel.isCollapsed && stage.contains(sel.anchorNode)) return null;   // 只在画布内有选区时让位（输入框里的选区不算）
+  const r = stage.getBoundingClientRect(), x = (e.clientX - r.left) / r.width;
+  if (x < 0 || x > 1) return null;
+  return x < EDGE ? 'prev' : x > 1 - EDGE ? 'next' : e.target.closest('img,canvas,svg') ? null : 'mid';   // 满版图/Canvas 背景仍可边带翻页；双击全屏则避开图片、Canvas、SVG（可能有自己的双击行为）
+}
+function bindClicks() {
+  stage.addEventListener('click', (e) => {
+    const z = zoneOf(e);
+    if (z === 'prev' || z === 'next') nav(z === 'next' ? 1 : -1, 'click'); else if (!e.target.closest(NOCLICK)) stage.focus({ preventScroll: true });
+  });
+  stage.addEventListener('dblclick', (e) => { if (zoneOf(e, true) === 'mid') { getSelection()?.removeAllRanges(); fullscreen(); } });   // 双击本身会让浏览器选词，所以不以选区为由让位，并在触发后清除
+}
+function fromHash() {   // 浏览器前进/后退/手改 #n：只恢复位置，不写历史
+  const n = parseInt(location.hash.slice(1), 10);
+  if (n >= 1 && n <= slides.length && n - 1 !== cur) go(n - 1, { hist: 'none' });
 }
 
 function reject() {
@@ -372,58 +491,71 @@ function build() {
   if (DESIGN) return designMode();
   document.documentElement.classList.add('dk-js'); if (EXPORT) document.documentElement.classList.add('dk-export');
   const mk = (tag, cls, parent = document.body, html = '') => { const e = document.createElement(tag); e.className = cls; e.innerHTML = html; parent.append(e); return e; };
-  const vp = mk('div', 'dk-viewport'); fit = mk('div', 'dk-fit', vp); stage = mk('div', 'dk-stage', fit);
+  const vp = vp0 = mk('div', 'dk-viewport'); fit = mk('div', 'dk-fit', vp); stage = mk('div', 'dk-stage', fit); stage.tabIndex = -1;   // 画布焦点：点击舞台获得，键盘仍是全局契约
   stage.setAttribute('role', 'region'); stage.setAttribute('aria-roledescription', 'presentation'); stage.setAttribute('aria-label', document.title);
   slides.forEach((s, i) => { stage.append(s); s.setAttribute('role', 'group'); s.setAttribute('aria-roledescription', 'slide'); s.setAttribute('aria-label', `${i + 1} / ${slides.length}`); maxStep[i] = Math.max(0, ...$$('[data-step]', s).map(e => +e.dataset.step || 0)); });
   if (root0 !== document.body) root0.remove();
   progress = mk('div', 'dk-progress', document.body, '<i></i>');
-  bar = mk('div', 'dk-bar', document.body, `<button data-a="prev" aria-label="上一步（←）">◀</button><div class="dk-dots" role="tablist" aria-label="页面导航"></div><span class="dk-count" aria-hidden="true"></span><button data-a="next" aria-label="下一步（→）">▶</button><button data-a="ov" aria-label="总览（O）">▦</button><button data-a="pn" aria-label="演讲者面板（P）">✎</button><button data-a="dl" aria-label="下载 PDF / PPTX" hidden>⇩</button><button data-a="fs" aria-label="全屏（F）">⛶</button><button data-a="help" aria-label="快捷键（?）">?</button>`);
-  dots = $('.dk-dots', bar); count = $('.dk-count', bar);
+  progress.setAttribute('role', 'progressbar'); progress.setAttribute('aria-label', '演示进度（点击定位）'); progress.setAttribute('aria-valuemin', 1);
+  progress.addEventListener('click', (e) => { const r = progress.getBoundingClientRect(); go(Math.min(slides.length - 1, Math.max(0, Math.floor((e.clientX - r.left) / r.width * slides.length)))); });
+  bar = mk('div', 'dk-bar', document.body, `<button data-a="prev" aria-label="上一步（←）">◀</button><div class="dk-dots" role="tablist" aria-label="页面导航"></div><label class="dk-count"><input class="dk-goto" inputmode="numeric" autocomplete="off" aria-label="跳转到页码（输入后 Enter）"><span class="dk-total"></span></label><button data-a="next" aria-label="下一步（→）">▶</button><button data-a="mo" aria-label="暂停动效" aria-pressed="false" hidden>⏸</button><button data-a="re" aria-label="重播动效" hidden>↻</button><button data-a="ov" aria-label="总览（O）">▦</button><button data-a="pn" aria-label="演讲者面板（P）">✎</button><button data-a="dl" aria-label="下载 PDF / PPTX" hidden>⇩</button><button data-a="fs" aria-label="全屏（F）" aria-pressed="false">⛶</button><button data-a="help" aria-label="快捷键（?）">?</button>`);
+  dots = $('.dk-dots', bar); gotoIn = $('.dk-goto', bar); gotoTotal = $('.dk-total', bar);
+  gotoIn.addEventListener('focus', () => gotoIn.select());
+  gotoIn.addEventListener('input', () => { gotoIn.value = gotoIn.value.replace(/\D/g, '').slice(0, 4); });
+  gotoIn.addEventListener('keydown', (e) => {   // 页码输入：Enter 跳转，Esc 放弃；不触发演示快捷键（key() 忽略 INPUT）
+    if (e.key === 'Enter') { e.preventDefault(); const v = parseInt(gotoIn.value, 10); gotoIn.blur(); if (v >= 1 && v <= slides.length) go(v - 1); else toast(`页码范围 1–${slides.length}`); ui(); stage.focus({ preventScroll: true }); }
+    else if (e.key === 'Escape') { e.preventDefault(); gotoIn.blur(); ui(); stage.focus({ preventScroll: true }); }
+  });
   slides.forEach((s, k) => { const b = document.createElement('button'); b.setAttribute('aria-label', `跳到第 ${k + 1} 页：${titleOf(s)}`); b.onclick = () => go(k, { dir: k >= cur ? 1 : -1 }); dots.append(b); });
   overview = mk('div', 'dk-overview'); overview.setAttribute('role', 'dialog'); overview.setAttribute('aria-label', '页面总览');
   panel = mk('aside', 'dk-panel', document.body, '<h2>演讲者面板</h2><div class="dk-timer">00:00</div><h2>备注</h2><div class="dk-notes"></div><h2>下一页</h2><div class="dk-next"></div><div class="dk-step" style="opacity:.7"></div>');
-  help = mk('div', 'dk-help', document.body, '<kbd>→</kbd> <kbd>空格</kbd> 下一步 · <kbd>←</kbd> 上一步 · 滚轮 / 滑动同样翻页<br><kbd>数字+Enter</kbd> 跳页 · <kbd>Home</kbd>/<kbd>End</kbd><br><kbd>O</kbd> 总览 · <kbd>P</kbd> 演讲者 · <kbd>T</kbd> 计时清零<br><kbd>F</kbd> 全屏（鼠标移动或移到底部唤出工具栏）· <kbd>B</kbd> 黑屏 · <kbd>Esc</kbd> 关闭');
+  help = mk('div', 'dk-help', document.body, '<kbd>→</kbd> <kbd>空格</kbd> 下一步 · <kbd>←</kbd> 上一步 · 滚轮 / 触控板 / 滑动同样翻页<br><kbd>数字+Enter</kbd> 跳页 · <kbd>Home</kbd>/<kbd>End</kbd> · 双击空白处全屏<br><kbd>O</kbd> 总览 · <kbd>P</kbd> 演讲者 · <kbd>T</kbd> 计时清零<br><kbd>F</kbd> 全屏（鼠标移动或移到底部唤出工具栏）· <kbd>B</kbd> 黑屏 · <kbd>Esc</kbd> 关闭');
   toastEl = mk('div', 'dk-toast'); toastEl.setAttribute('role', 'status');
   black = mk('div', 'dk-black'); live = mk('div', 'dk-live'); live.setAttribute('aria-live', 'polite');
-  bar.onclick = (e) => { const a = e.target.closest('button')?.dataset.a; ({ prev: () => nav(-1, 'button'), next: () => nav(1, 'button'), ov: () => openOverview(), pn: togglePanel, fs: fullscreen, help: () => toggle(help) })[a]?.(); };
+  bar.onclick = (e) => { const a = e.target.closest('button')?.dataset.a; ({ prev: () => nav(-1, 'button'), next: () => nav(1, 'button'), mo: () => motionCmd('toggle'), re: () => motionCmd('replay'), ov: () => openOverview(), pn: togglePanel, fs: fullscreen, help: () => toggle(help) })[a]?.(); };
   document.addEventListener('keydown', key);
   if (!EXPORT) {
     new ResizeObserver(resize).observe(vp);                    // 视口真实尺寸变化（含进入/退出全屏、旋转、地址栏）→ 缩放，不依赖事件先后
     addEventListener('resize', resize); addEventListener('orientationchange', () => { resize(); setTimeout(resize, 250); });
     document.addEventListener('fullscreenchange', onFullscreenChange); document.addEventListener('webkitfullscreenchange', onFullscreenChange);
     document.addEventListener('fullscreenerror', () => toast('全屏被浏览器拒绝'));
-    addEventListener('wheel', onWheel, { passive: false });
-    bindTouch();
+    vp.addEventListener('wheel', onWheel, { passive: false });
+    bindTouch(); bindClicks();
+    addEventListener('popstate', fromHash); addEventListener('hashchange', fromHash);
     addEventListener('pointermove', onPointerMove, { passive: true });
-    addEventListener('pointerdown', (e) => { pointerDown = true; if (isImmersive()) { hotZone = e.clientY > innerHeight - HOT_PX; wake(); } }, { passive: true });
-    ['pointerup', 'pointercancel'].forEach((ev) => addEventListener(ev, () => { pointerDown = false; if (isImmersive()) wake(); }, { passive: true }));
+    addEventListener('pointerdown', (e) => { pointerDown = true; hotZone = e.clientY > innerHeight - HOT_PX; wake(); }, { passive: true });
+    ['pointerup', 'pointercancel'].forEach((ev) => addEventListener(ev, () => { pointerDown = false; wake(); }, { passive: true }));
     document.addEventListener('pointerleave', () => { hotZone = false; });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Tab' && isImmersive()) wake(); });          // 键盘进入工具栏：显示
-    document.addEventListener('focusin', (e) => { if (isImmersive() && bar.contains(e.target) && e.target.matches(':focus-visible')) wake(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Tab') wake(); });          // 键盘进入工具栏：显示
+    document.addEventListener('focusin', (e) => { if (bar.contains(e.target) && e.target.matches(':focus-visible')) wake(); });
     addEventListener('blur', () => { clearTimeout(idleT); pointerDown = false; hotZone = false; });             // 失焦：不计时、不卡住按下状态
-    addEventListener('focus', () => { resize(); if (isImmersive()) wake(); });
-    const mo = new MutationObserver(() => { if (isImmersive() && (isOpen(overview) || isOpen(panel) || isOpen(help))) wake(); });   // 只观察面板自身：wake() 改的是工具栏/根节点，不会自触发
+    addEventListener('focus', () => { resize(); wake(); });
+    const mo = new MutationObserver(() => { if (isOpen(overview) || isOpen(panel) || isOpen(help)) wake(); });   // 只观察面板自身：wake() 改的是工具栏/根节点，不会自触发
     [overview, panel, help].forEach((el) => mo.observe(el, { attributes: true, attributeFilter: ['class'] }));
   }
   addEventListener('error', fail);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { clearTimeout(idleT); wheel.acc = 0; return; }
-    resize(); trans.forEach(a => { try { a.finish(); } catch (_) {} }); if (isImmersive()) wake();              // 标签页切回：恢复布局，转场收尾，工具栏短暂出现后再淡出
+    resize(); trans.forEach(a => { try { a.finish(); } catch (_) {} }); wake();              // 标签页切回：恢复布局，转场收尾，工具栏短暂出现后再淡出
   });
   setInterval(clock, 1000);
   resize();
   const h = parseInt(location.hash.slice(1), 10), saved = +((() => { try { return EXPORT ? 0 : localStorage.getItem('dk:' + location.pathname); } catch (_) { return 0; } })() || 0);
   const start = EXPORT ? 0 : (h ? h - 1 : saved);
-  (document.fonts?.ready || Promise.resolve()).then(() => { resize(); go(start, { instant: true, force: true }); document.documentElement.dataset.dkReady = '1'; });
+  (document.fonts?.ready || Promise.resolve()).then(() => { resize(); go(start, { instant: true, force: true, hist: 'replace' }); document.documentElement.dataset.dkReady = '1'; if (!EXPORT) wake(); });
   window.Deck = {
     get count() { return slides.length; }, get page() { return { ...PAGE }; }, get index() { return cur; }, get errors() { return errors; }, get maxStep() { return maxStep.slice(); }, get immersive() { return isImmersive(); },
     get chromeHidden() { return bar.classList.contains('is-idle'); }, get busy() { return performance.now() < busyUntil; }, get step() { return step; },
     /* 当前页动效状态计数（审计与无障碍读取）：hidden 不计，pending = 等待下一次点击揭示 */
     get motionStates() { const o = {}; $$('[data-m]', slides[cur] || document).forEach(e => { const k = e.dataset.mstate || 'visible'; o[k] = (o[k] || 0) + 1; }); return o; },
+    get overviewOpen() { return isOpen(overview); }, get paused() { return mPaused; },
+    /* 动效控制：available 仅在本页确有可控动效时为 true；registerMotion 为作者自写 GSAP/Canvas/Three.js 的真实控制接口 */
+    motion: { get available() { return !!ctlOf(slides[cur]); }, pause: () => motionCmd('pause'), play: () => motionCmd('play'), replay: () => motionCmd('replay') }, registerMotion,
     go, next: () => nav(1, 'api'), prev: () => nav(-1, 'api'), nav, fullscreen,
     /* export/QA: show slide i instantly in its final state (all builds visible, no motion) */
-    show(i) { go(i, { instant: true, final: true, force: true }); slides.forEach((s, k) => { if (k !== i) s.classList.remove('is-active', 'is-leaving'); }); settle(slides[i]); return i; },
+    show(i) { go(i, { instant: true, final: true, force: true, hist: 'replace' }); slides.forEach((s, k) => { if (k !== i) s.classList.remove('is-active', 'is-leaving'); }); settle(slides[i]); return i; },
   };
+  document.dispatchEvent(new CustomEvent('deck:ready'));   // 作者脚本早于 build 运行时：在此事件里调用 Deck.registerMotion
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', build); else build();
 })();

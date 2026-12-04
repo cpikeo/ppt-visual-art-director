@@ -13,6 +13,22 @@
 
 高级 CSS、GSAP、Three.js/WebGL、Canvas、视频、摄影、动态图表都**可以自由使用**；导出能力不约束创作。库与素材必须放在 deck 目录内（导出期不联网，外部请求被拦截并 BLOCK）。
 
+## 一′、演示运行时契约（`deck.js`，v34）
+**统一入口**：键盘、按钮、滚轮、触屏、点击、页码输入、进度条、总览、`popstate` 都落到 `go()` / `nav()`；当前页只有一个状态源（`cur`/`step`），`Deck.index` 读取。
+| 输入 | 行为（边界） |
+| --- | --- |
+| 滚轮 / 触控板 | 一次手势只翻一页；方向锁定 + 阈值 80 + 冷却 520 ms + 静默间隙 160 ms，惯性不重复触发；首页向上、末页向下停止，不循环。**所有权**：监听器只挂在 `.dk-viewport`（画布区）上，指针进入=获得、离开=释放；工具栏/面板/总览/帮助在画布区外保持原生滚动。画布区内仍不拦截：Ctrl/⌘/Alt+滚轮（缩放）、输入控件及其焦点、`[data-wheel=native]`、内部可滚元素、总览/黑屏期间 |
+| 键盘 | `←→` 上/下一步，`Space`（`Shift+Space` 上一步），`Home/End`，数字 + `Enter` 跳页（`Esc`/`Backspace` 取消/修改缓冲，不超时自动跳），`O` 总览，`P` 面板，`F` 全屏，`B` 黑屏，`T` 计时清零，`?` 帮助，`Esc` 关闭最上层浮层（全屏的 Esc 归浏览器，不绕过）。输入控件内、带 Ctrl/⌘/Alt 时、焦点在按钮/链接上的 `Space/Enter` 不触发；按住不放不连续翻页 |
+| 点击 | 舞台左右各 10% 边带的**非文字、非控件**处 = 上/下一页；目标是文字承载元素、链接、按钮、表单、视频、iframe、`[data-chart]`、可聚焦元素、`[data-interactive]`、`[data-click=off]`（页或元素级）或画布内有选区时不翻页。**满版图/Canvas 背景不挡边带翻页；可交互的 canvas/img 请加 `data-interactive`** |
+| 双击 | 仅中间 80% 的非交互区域，且不在图片/Canvas/SVG 上 → 全屏（边带不参与，避免翻两页） |
+| 触屏 | 单指、水平为主、< 900 ms 的滑动翻页；起点在控件上、多指、纵向滑动放弃 |
+| 页码 / 进度条 / 页点 | 工具栏中的页码输入（`Enter` 跳转，越界提示并复位，`Esc` 放弃）；点击进度条按段定位；页点 |
+| URL 与历史 | `#n`：用户翻页 `pushState`，首次与 `Deck.show` 为 `replaceState`；`popstate`/`hashchange` 只恢复位置、不写历史（无循环）；刷新恢复 |
+| 总览 `O` | 缩略图是**原 DOM 克隆**（去 id、去脚本、不重放动画）；`canvas` 用冻结帧（`toDataURL`；WebGL 若无绘图缓冲，在 canvas 上写 `data-poster` 指向静态图）；`video` 不自动播放；进入视口才克隆；方向键移动、`Enter` 选中、`Tab` 循环、关闭回到画布焦点；总览期间画布与工具栏 `inert` |
+| 工具栏 | 覆盖浮层，**从不占用画布空间**；所有模式下空闲约 2 s 淡出，移动/触摸/键盘唤出；全屏按钮 `aria-pressed` 与 `fullscreenchange` 同步 |
+| 动效控制 | 见 `motion.md` 六′；`Deck.motion`、`Deck.registerMotion`；事件 `deck:ready`、`deck:slide`、`deck:fullscreen` |
+`Deck.show(i)` 给出第 i 页的最终静态状态（所有构建步可见、无动画、数字终值）。`Deck.errors`、`Deck.motionStates` 供审计读取。
+
 ## 二、结构
 ```html
 <script type="application/json" id="deck-meta">{"title","audience","goal","core_claim","palette":[],"brief":{"system":{"color_system":{"data":{"series_map":{},"category_map":{}}}}},"space_fusion":{…}}</script>
@@ -43,4 +59,4 @@
 整页单图冒充可编辑页 = `E-FAKE-EDITABLE`（BLOCK）。栈序按 z-index/定位近似，复杂叠放请用截图复看。
 
 ## 五、图表（`chart.js`，唯一颜色实现）
-`data-chart='{"kind":"bar|line|area|pie|donut|table","unit","legend","data_labels","value_axis":{"min","max"},"palette","color_map","data":{"categories","category_ids","series":[{"id","name","values","unit"}]}}'`。取色优先级：`color_map` ＞ `color_system.data`（按 id，缺 id = `E-CHART`）＞ palette 位置色。系列色与底面对比 < 1.5:1 → `E-CHART`。scatter 等不支持的图表请作者绘制为 SVG（导出为披露的局部图像）。内部画布 640×360（16:9）；**容器不是 16:9 时图表按 contain 等比缩小居中**（V33 案例实测：700×150 的容器只得到约 270×150 的图），请直接把容器设为 16:9。
+`data-chart='{"kind":"bar|line|area|pie|donut|table","unit","legend","data_labels","value_axis":{"min","max"},"palette","color_map","data":{"categories","category_ids","series":[{"id","name","values","unit"}]}}'`。取色优先级：`color_map` ＞ `color_system.data`（按 id，缺 id = `E-CHART`）＞ palette 位置色。系列色与底面对比 < 1.5:1 → `E-CHART`。scatter 等不支持的图表请作者绘制为 SVG（导出为披露的局部图像）。内部画布 640×360（16:9）；标签字号 20（v34；按容器 ≈0.96 缩放后约 19 px，达到 `craft.md` 的注释下限）；**容器不是 16:9 时图表按 contain 等比缩小居中**（V33 案例实测：700×150 的容器只得到约 270×150 的图），请直接把容器设为 16:9。

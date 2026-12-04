@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # ───────────────────────────── 1. 契约与数据模型 ─────────────────────────────
 
-__version__ = "33.0.0"
+__version__ = "34.0.0"
 
 CANVAS_W, CANVAS_H = 1280, 720          # 唯一画布（px）
 EMU_PER_PX = 9525                        # 1px = 0.75pt = 9525 EMU

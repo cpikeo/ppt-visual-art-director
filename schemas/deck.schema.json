@@ -1,4 +1,5 @@
 {
+  "$comment": "PPT Visual Art Director 34.0.0 — 数据结构自 v33 起未变（deck-meta 字段不变）；本 schema 没有独立版本字段，版本以 pptx_engine.__version__ 为准。",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cpikeo/ppt-visual-art-director/schemas/deck.schema.json",
   "title": "PPT Visual Art Director · deck contract v31",
