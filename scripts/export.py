@@ -31,6 +31,7 @@ import pptx_engine as pe                   # noqa: E402
 from pptx_engine import EXIT_BLOCK, EXIT_INPUT, EXIT_PASS, EXIT_UNVERIFIED, Finding, InputError  # noqa: E402
 
 TASKS = ("editable-pptx", "image-pptx", "pdf")
+PROTECTED_DIRS = ("scripts", "web", "references", "schemas", ".git")
 SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 PDF_DIFF_MAX = 12.0          # HTML 截图 vs PDFium 渲染的平均绝对差上限（0–255）；超出 = UNVERIFIED，不是 PASS
 
@@ -65,8 +66,11 @@ def resolve_inputs(deck: str, root: Optional[str], out: str, name: Optional[str]
     if o.is_symlink():
         raise InputError("--out 不得是符号链接")
     o = o.resolve()
-    if o == Path(o.anchor) or o in d.parents or o == pe.ROOT or pe.ROOT in o.parents:
-        raise InputError(f"--out 位置不安全（不得是文件系统根、deck 的上级目录或 skill 目录自身）：{o}")
+    # v33：只保护 skill 的受控目录。v32 把整个 skill 目录树都禁掉，导致文档规定的 cases/<案例>/export 无法由本工具产出。
+    protected = [pe.ROOT / n for n in PROTECTED_DIRS]
+    if o == Path(o.anchor) or o in d.parents or o == pe.ROOT or o in pe.ROOT.parents \
+            or any(o == q or q in o.parents for q in protected):
+        raise InputError(f"--out 位置不安全（不得是文件系统根、deck 的上级目录、skill 目录自身及其上级，或 {'/'.join(PROTECTED_DIRS)} 目录内）：{o}")
     stem = name or d.stem
     if not SAFE_NAME.match(stem):
         raise InputError(f"--name 只允许字母数字及 ._-（得到 {stem!r}）")
@@ -150,7 +154,7 @@ def run(args: argparse.Namespace) -> int:
                 png, stable = dp.stable_screenshot(i)
                 F["html"] += pe.verify_png(png, f"slide {i + 1}")
                 if not stable:
-                    F["html"].append(Finding("W-UNSTABLE", "UNVERIFIED", "同一定格状态连续两次截图哈希不同：画面不具确定性", f"slide {i + 1}"))
+                    F["html"].append(Finding("W-UNSTABLE", "UNVERIFIED", f"同一定格状态在 {dp.last_attempts} 次截图内未能连续 3 张一致：画面不具确定性", f"slide {i + 1}"))
                 for r in doc["resources"]:
                     try:
                         u = urllib.parse.urlparse(r)
@@ -162,7 +166,7 @@ def run(args: argparse.Namespace) -> int:
                         pass
                 docs.append(doc); pngs.append(png)
                 pages.append({"slide": i + 1, "title": doc["title"], "role": doc["role"], "state": {k: st[k] for k in ("fonts", "hook", "gsap", "animations", "videos", "motion")},
-                              "stable": stable, "screenshot_sha256": sha256_bytes(png), "native": doc["counters"]["native"], "raster": doc["counters"]["raster"]})
+                              "stable": stable, "stable_attempts": dp.last_attempts, "screenshot_sha256": sha256_bytes(png), "native": doc["counters"]["native"], "raster": doc["counters"]["raster"]})
             pdf_bytes = dp.pdf() if "pdf" in tasks else None
             F["html"] += dp.runtime_findings()
         finally:
@@ -191,6 +195,7 @@ def run(args: argparse.Namespace) -> int:
         fi.append(Finding("IMAGE-PPTX-MATCHES-HTML", "PASS" if same else "BLOCK", "每页嵌入图的 SHA-256 与 HTML 定格截图一致" if same else "嵌入图与 HTML 截图不一致", "pptx"))
         F["image-pptx"] += fi; outputs[f"{stem}.image.pptx"] = data
     if "pdf" in tasks:
+        pdf_bytes = pe.pin_pdf_dates(pdf_bytes)
         fp = pe.verify_pdf(pdf_bytes, len(docs), titles)
         try:
             scores = [pe.diff_score(a, b) for a, b in zip(pngs, pe.render_pdf_pages(pdf_bytes))]
@@ -216,6 +221,24 @@ def run(args: argparse.Namespace) -> int:
             write_errors.append(f"{name}: {e}")
             F[t].append(Finding("E-WRITE", "BLOCK", f"写入失败：{e}", t))
 
+    # v33：被 BLOCK 的产物不发布，同时必须清除上一次导出遗留的同名旧文件，否则目录里会留着“看起来是本次结果”的过期产物
+    stale_removed: List[str] = []
+    for t in tasks:
+        name = task_file[t]
+        if name not in published and (out / name).is_file() and not (out / name).is_symlink():
+            try:
+                (out / name).unlink(); stale_removed.append(name)
+            except OSError as e:
+                F[t].append(Finding("E-WRITE", "BLOCK", f"无法清除过期产物 {name}：{e}", t))
+
+    if args.screenshots and pngs:
+        shots_dir = out / "screenshots"
+        try:
+            for k, png in enumerate(pngs, 1):
+                write_atomic(shots_dir / f"{stem}-p{k:02d}.png", png)
+        except (OSError, InputError) as e:
+            F["html"].append(Finding("E-WRITE", "BLOCK", f"截图写入失败：{e}", "html"))
+
     overall = {t: status_of(F[t] + F["html"]) for t in tasks}
     report = {
         "tool": {"name": "ppt-visual-art-director", "version": pe.__version__},
@@ -230,13 +253,17 @@ def run(args: argparse.Namespace) -> int:
         "details": extra,
         "files": files,
         "not_published": [task_file[t] for t in tasks if task_file[t] not in published],
+        "stale_removed": stale_removed,
+        "screenshots": bool(args.screenshots),
         "powerpoint": "UNVERIFIED — 未在 Microsoft PowerPoint 实机验证；LibreOffice/WPS/Keynote 的结果不能替代",
         "elapsed_s": round(time.time() - t0, 2),
     }
     rb = json.dumps(report, ensure_ascii=False, indent=1).encode("utf-8")
     try:
         write_atomic(out / f"{stem}.export-report.json", rb)
-        sums = "".join(f"{f['sha256']}  {f['name']}\n" for f in files) + f"{sha256_bytes(rb)}  {stem}.export-report.json\n"
+        # v33：SHA256SUMS 以磁盘实况为准，覆盖该 stem 下全部现存交付物（v32 只列本次任务，单任务重导会丢掉其他产物的哈希）
+        present = [n for n in (f"{stem}.editable.pptx", f"{stem}.image.pptx", f"{stem}.pdf") if (out / n).is_file()]
+        sums = "".join(f"{sha256_file(out / n)}  {n}\n" for n in present) + f"{sha256_bytes(rb)}  {stem}.export-report.json\n"
         write_atomic(out / "SHA256SUMS", sums.encode("utf-8"))
     except (OSError, InputError) as e:
         print(f"报告写入失败：{e}", file=sys.stderr); return EXIT_BLOCK
@@ -262,6 +289,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--name", help="输出文件名前缀（缺省 = deck 文件名）")
     ap.add_argument("--scale", type=int, choices=(1, 2, 3), default=2, help="截图倍率（1280×720 的整数倍；图像型 PPTX 要求 ≥2）")
     ap.add_argument("--ea-font", help="覆盖 PPTX 中文字体（缺省按字体栈映射：黑体系 → Microsoft YaHei，宋体系 → SimSun）")
+    ap.add_argument("--screenshots", action="store_true", help="把每页定格截图（与图像型 PPTX 嵌入图字节一致）写入 <out>/screenshots/，供人工视觉评审")
     ap.add_argument("--doctor", action="store_true", help="环境诊断")
     ap.add_argument("--version", action="version", version=f"ppt-visual-art-director {pe.__version__}")
     a = ap.parse_args(argv)
@@ -280,7 +308,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         print("已中断", file=sys.stderr); return EXIT_BLOCK
     except br.BrowserUnavailable as e:
         print(f"UNVERIFIED 浏览器不可用：{e.reason} — {e.detail}\n  提示：{e.hint}", file=sys.stderr); return EXIT_UNVERIFIED
-    except Exception as e:      # noqa: BLE001 —— 未预期的工程错误：明确报告并以 1 退出，不留半成品（write_atomic 已清理临时文件）
+    except Exception as e:      # noqa: BLE001 —— 浏览器中途崩溃/被关闭属于环境问题：UNVERIFIED（4），不是作品缺陷
+        if type(e).__module__.startswith("playwright") and re.search(r"crash|closed|disconnected|Target page", str(e), re.I):
+            print(f"UNVERIFIED E-BROWSER-CRASH 浏览器在导出中途退出：{type(e).__name__}: {str(e)[:200]}（未发布任何产物；可重试）", file=sys.stderr); return EXIT_UNVERIFIED
         print(f"E-INTERNAL 导出失败：{type(e).__name__}: {e}", file=sys.stderr); return EXIT_BLOCK
 
 

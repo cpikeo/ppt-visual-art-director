@@ -36,7 +36,7 @@ Narrative Arc → Scene → Sequence → Beat → Action → Hold → Transition
 `data-mstate`：pending → revealing → settled（无动画对象 = visible）。一个对象的一个动态通道只由运行时的 WAAPI 写入；作者 CSS 不得再写同一通道（`@keyframes` / `transition` 属性必须在白名单内：`transform opacity clip-path stroke-dashoffset`）。每个新动画给元素换令牌，旧动画的完成回调不得覆盖新状态；`settle()`（快速翻页、返回、`Deck.show`、减少动态）一律取消动画并落到 settled 终态。内容默认可见，不用 CSS 预先隐藏内容；JS 失败回落终态。
 
 ## 六、无障碍与降级 [机]
-`prefers-reduced-motion`：不创建任何动画，且逐步揭示由演讲者控制、静态终态含全部信息（不是只关 transition）。`?still` 与 `?export`：全部终态 + 即时切换；`?design`：Design Mode，整稿纵向铺开并随滚动触发动效。无 JavaScript：每页标题与内容可读。动画不承载唯一信息；不自动循环、不闪烁（drift 为单向慢位移）。导出器实测：终态无 revealing/pending、无运行时错误、4 个窗口尺寸下画布恒为 1280×720（`export.py` 的 RESPONSIVE-16x9）。
+`prefers-reduced-motion`：运行时不创建任何 `data-m` 动画（**作者自写的 GSAP / Canvas / Three.js 不受运行时管辖，须自己判断 `matchMedia('(prefers-reduced-motion: reduce)')` 并直接落到终态**——V33 案例初版漏了这一条），且逐步揭示由演讲者控制、静态终态含全部信息（不是只关 transition）。`?still` 与 `?export`：全部终态 + 即时切换；`?design`：Design Mode，整稿纵向铺开并随滚动触发动效。无 JavaScript：每页标题与内容可读。动画不承载唯一信息；不自动循环、不闪烁（drift 为单向慢位移）。导出器实测：终态无 revealing/pending、无运行时错误、4 个窗口尺寸下画布恒为 1280×720（`export.py` 的 RESPONSIVE-16x9）。
 
 ## 七、阈值治理
 并发 ≤ 8、构建步 ≤ 5、入场 ≤ 3.2 s、帧间隔 p95 < 50 ms 是**未校准的经验值**，仅供作者参考，运行时与导出器不校验。机器只在终态未稳定时 BLOCK（`E-MOTION-STATE`）；属性白名单与预设枚举是 `deck.js` 的写入约定。

@@ -238,9 +238,19 @@ class DeckPage:
         """第 i 页（须已 freeze）整页截图：精确 1280×720 CSS px × scale。"""
         return self.page.screenshot(clip=self._slide_clip(i), animations="disabled", caret="hide", omit_background=False)
 
-    def stable_screenshot(self, i: int):
-        a = self.screenshot(i); b = self.screenshot(i)
-        return a, hashlib.sha256(a).digest() == hashlib.sha256(b).digest()
+    def stable_screenshot(self, i: int, need: int = 3, max_tries: int = 8):
+        """连续 need 张截图字节一致才算稳定（返回那张图）；max_tries 内达不到 = 不稳定（调用方报 UNVERIFIED）。
+        v32 只比较 2 张：实测（V33 案例）图表区域会出现偶发的单帧闪烁，以及 extract 后首张截图与后续相差 ±1 级，
+        二连比较既会误报（首张差异），也会漏报（闪烁连续 2 帧）。"""
+        run, last, self.last_attempts = 0, None, 0
+        for n in range(max_tries):
+            cur = self.screenshot(i); self.last_attempts = n + 1
+            h = hashlib.sha256(cur).digest()
+            run = run + 1 if h == last else 1
+            last = h
+            if run >= need:
+                return cur, True
+        return cur, False
 
     def raster_layers(self, i: int, doc: Dict[str, Any]) -> Dict[int, bytes]:
         """逐个栅格层隔离截图（own / deep / shadow）。透明背景 PNG。"""

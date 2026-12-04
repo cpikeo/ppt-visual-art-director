@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # ───────────────────────────── 1. 契约与数据模型 ─────────────────────────────
 
-__version__ = "32.0.0"
+__version__ = "33.0.0"
 
 CANVAS_W, CANVAS_H = 1280, 720          # 唯一画布（px）
 EMU_PER_PX = 9525                        # 1px = 0.75pt = 9525 EMU
@@ -640,6 +640,17 @@ def verify_pptx(data: bytes, mode: str, expected_slides: int, stats: Optional[Li
         f.append(Finding("OOXML-STRUCTURE", "PASS", f"{len(slides)} 页，zip/XML/关系完整", "pptx"))
     f.append(Finding("POWERPOINT-RENDER", "UNVERIFIED", "未在 Microsoft PowerPoint 实机打开验证（其他软件的结果不能替代）", "pptx"))
     return f
+
+
+def pin_pdf_dates(data: bytes) -> bytes:
+    """设置了 SOURCE_DATE_EPOCH 时，把 Chromium 写入 Info 字典的 CreationDate/ModDate 改成该时间（等长替换，xref 偏移不变）。
+    不设置则原样返回。v32 的“重复导出一致性”对 PDF 不成立：每次导出 PDF 都带当前时间。"""
+    e = os.environ.get("SOURCE_DATE_EPOCH")
+    if not e:
+        return data
+    import datetime as dt
+    stamp = dt.datetime.fromtimestamp(int(e), dt.timezone.utc).strftime("%Y%m%d%H%M%S").encode()
+    return re.sub(rb"(/(?:CreationDate|ModDate) \(D:)\d{14}", rb"\g<1>" + stamp, data)
 
 
 def verify_pdf(data: bytes, expected_pages: int, titles: List[str]) -> List[Finding]:

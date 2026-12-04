@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · DOM extractor v32.0.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
+/* PPT Visual Art Director · DOM extractor v33.0.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
    把「当前已定格的那一页」读成与 schemas/deck.schema.json $defs.extract 同构的节点表，坐标统一在 1280×720 画布内。
    原则：能原生就原生（文字 / 形状 / 线性渐变 / 图片 / 表格 / 图表）；不能原生的才局部栅格，并写明 reason（导出报告披露）。
    栅格层不由本脚本截图：这里只给元素打 data-dkx 标记，由 browser.py 按 layer_id 隔离截图（own / deep / shadow 三种模式）。 */
@@ -43,6 +43,8 @@
     if (c.width < 1 || c.height < 1) return;
     nodes.push({ kind: 'raster', layer_id: id, mode, reason, ...rel(c) });
     counters.raster++;
+    // v33：每个局部图像层都必须披露（v32 只有 ::before/::after 与 box-shadow 披露，其余 raster 原因在报告里缺失）
+    disclose('W-RASTER', `${reason}：<${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}> 以局部图像进入可编辑 PPTX（${mode}）`);
   }
   function shadowPad(cs) {
     if (cs.boxShadow === 'none') return 0;
@@ -255,7 +257,7 @@
     }
     if (el.tagName === 'IMG') { imageFor(el, cs, op); return; }
     if (el.tagName === 'TABLE') { shapeFor(el, cs, rect); tableFor(el, op); return; }
-    if (hasPseudo(el)) { layer(el, 'own', 'pseudo-element', clipOf(el, rect)); disclose('W-RASTER', `${el.tagName.toLowerCase()}：::before/::after 装饰以局部图像披露`); }
+    if (hasPseudo(el)) { layer(el, 'own', 'pseudo-element', clipOf(el, rect)) }
     else if (tk === 'rotate') {          // 叶子元素的纯旋转：用未旋转的版面尺寸 + 旋转角，原生输出（文字与形状都带 rot）
       const w = el.offsetWidth * SC, h = el.offsetHeight * SC, cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2, ang = angleOf(cs);
       const un = { left: cx - w / 2, top: cy - h / 2, width: w, height: h, right: cx + w / 2, bottom: cy + h / 2 };

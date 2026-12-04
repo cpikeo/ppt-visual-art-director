@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
 description: 做/评审演示（汇报、路演、发布、融资、品牌、产品、学术、展览）：先定受众、洞察、叙事与原创视觉概念，再做艺术指导（空间关系、构图、色彩推导、光影、材质、图片叙事、数据图表、动态），以 HTML 为唯一创作源，导出可编辑 PPTX、图像型 PPTX 与 PDF。唯一画幅 16:9（1280×720）。不做纯文案、Word，也不改既有 PPTX（可读其内容当素材重做）。
-version: 32.0.0
+version: 33.0.0
 ---
 
 # PPT 视觉艺术指导
@@ -58,9 +58,9 @@ Design Mode `?design`｜Presentation Mode（完整动态演示）｜Export Mode 
 ```bash
 pip install -e . && python -m playwright install chromium     # 依赖只在 pyproject.toml
 python scripts/export.py --doctor
-python scripts/export.py editable-pptx|image-pptx|pdf|all deck.html --out dist
+python scripts/export.py editable-pptx|image-pptx|pdf|all deck.html --out dist [--screenshots]   # --screenshots：保存逐页定格截图供人工评审
 ```
-三个任务各自独立验证，互不推断：**可编辑 PPTX**（原生文字/形状/图片/表格/图表；无法原生的以披露的局部图像进入，不整页栅格化；不为提高原生数量破坏视觉）｜**图像型 PPTX**（逐页 ≥2560×1440 全幅图）｜**PDF**（Chromium 打印渲染，文字可搜索，960×540 pt）。退出码：0 无 BLOCK｜1 工程阻断｜2 参数/配置/输入错误（含非 16:9）｜4 环境不可验证。被 BLOCK 的产物不发布。
+三个任务各自独立验证，互不推断：**可编辑 PPTX**（原生文字/形状/图片/表格/图表；无法原生的以披露的局部图像进入，不整页栅格化；不为提高原生数量破坏视觉）｜**图像型 PPTX**（逐页 ≥2560×1440 全幅图）｜**PDF**（Chromium 打印渲染，文字可搜索，960×540 pt）。退出码：0 无 BLOCK｜1 工程阻断｜2 参数/配置/输入错误（含非 16:9）｜4 环境不可验证。被 BLOCK 的产物不发布，并清除上次遗留的同名旧产物。
 
 ## 七、验收
 检查项 **PASS｜BLOCK｜UNVERIFIED**（另有只提示的 NOTE）。UNVERIFIED 永远不是 PASS；**Microsoft PowerPoint 实机未验证 = UNVERIFIED**；无法静态化的动态内容、字体在目标机器上的可用性、真实投影效果均如实标 UNVERIFIED。交付回复五段：做了什么（概念一句话 + 页数）｜导出报告结论｜局部图像与降级清单（`disclosures`）｜UNVERIFIED 与风险｜须人看的页与签收状态。

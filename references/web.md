@@ -43,4 +43,4 @@
 整页单图冒充可编辑页 = `E-FAKE-EDITABLE`（BLOCK）。栈序按 z-index/定位近似，复杂叠放请用截图复看。
 
 ## 五、图表（`chart.js`，唯一颜色实现）
-`data-chart='{"kind":"bar|line|area|pie|donut|table","unit","legend","data_labels","value_axis":{"min","max"},"palette","color_map","data":{"categories","category_ids","series":[{"id","name","values","unit"}]}}'`。取色优先级：`color_map` ＞ `color_system.data`（按 id，缺 id = `E-CHART`）＞ palette 位置色。系列色与底面对比 < 1.5:1 → `E-CHART`。scatter 等不支持的图表请作者绘制为 SVG（导出为披露的局部图像）。内部画布 640×360（16:9）。
+`data-chart='{"kind":"bar|line|area|pie|donut|table","unit","legend","data_labels","value_axis":{"min","max"},"palette","color_map","data":{"categories","category_ids","series":[{"id","name","values","unit"}]}}'`。取色优先级：`color_map` ＞ `color_system.data`（按 id，缺 id = `E-CHART`）＞ palette 位置色。系列色与底面对比 < 1.5:1 → `E-CHART`。scatter 等不支持的图表请作者绘制为 SVG（导出为披露的局部图像）。内部画布 640×360（16:9）；**容器不是 16:9 时图表按 contain 等比缩小居中**（V33 案例实测：700×150 的容器只得到约 270×150 的图），请直接把容器设为 16:9。
