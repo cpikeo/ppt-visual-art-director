@@ -22,7 +22,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # ───────────────────────────── 1. 契约与数据模型 ─────────────────────────────
 
-__version__ = "34.0.0"
+__version__ = "35.0.0"
+CONTRACT_VERSION = "35"                 # = schemas/deck.schema.json 的 x-contract-version；v33/v34 的 deck 无需修改即可通过（新增字段全部可选）
+ROLES = ("open", "build", "turn", "breathe", "hold", "close")   # Story Spine 页面角色（开放字符串：非标准值只提示）
 
 CANVAS_W, CANVAS_H = 1280, 720          # 唯一画布（px）
 EMU_PER_PX = 9525                        # 1px = 0.75pt = 9525 EMU
@@ -87,6 +89,9 @@ def validate_meta(meta: dict) -> None:
         ratio = f"{w / h:.4f}" if isinstance(w, (int, float)) and isinstance(h, (int, float)) and h else "未知"
         raise InputError(f"E-CANVAS 画幅被拒绝：deck-meta.page = {page}（宽高比 {ratio}）。本工具只接受 16:9 · {CANVAS_W}×{CANVAS_H}；"
                          "请按 16:9 重新设计该稿，不提供 4:3 或其他比例的转换、拉伸、裁切或留白兼容。")
+    sv = meta.get("schema_version")
+    if sv is not None and not re.fullmatch(r"3[3-5](\.\d+){0,2}", str(sv)):
+        raise InputError(f"E-SCHEMA deck-meta.schema_version = {sv!r} 不在本工具支持的 33–35 内（本工具契约版本 {CONTRACT_VERSION}）。迁移见 references/ops.md「契约版本与迁移」。")
     errs = _validate(meta, "meta")
     if errs:
         raise InputError("E-SCHEMA deck-meta 不符合 schemas/deck.schema.json: " + "; ".join(errs))
@@ -150,6 +155,80 @@ def check_assets(doc: dict) -> List[Finding]:
                 want, got = float(m[1]) / float(m[2]), n["natural"][0] / n["natural"][1]
                 if abs(want - got) / want > _ASSET_TYPES["measure"]["aspect_tolerance"]:
                     out.append(Finding("W-ASSET", "NOTE", f"素材画框声明 {ar}，实际像素比 {got:.3f}", sc))
+    return out
+
+
+# ───────────────────────────── 叙事与三维契约检查（跨页、跨模块的数据一致性）─────────────────────────────
+
+def check_story(meta: dict, docs: List[dict]) -> List[Finding]:
+    """叙事契约的**可测量部分**：引用是否落在实际页数内、角色是否在 Spine 内、证据是否被分类、缺口是否登记、节奏是否单调。
+    不评价叙事好坏——那是 [人] 判断；这里只拦截数据自相矛盾（BLOCK：E-STORY-REF）并把缺失写成 NOTE，不制造“叙事分数”。"""
+    out: List[Finding] = []
+    n = len(docs)
+    nar = meta.get("narrative") or {}
+    for k, label in (("audience", "受众"), ("goal", "目标"), ("core_claim", "核心主张")):
+        if not str(meta.get(k) or "").strip():
+            out.append(Finding("W-STORY", "NOTE", f"deck-meta.{k}（{label}）为空：全稿没有可回扣的叙事锚点", "meta"))
+    ev = nar.get("evidence") or []
+    for i, e in enumerate(ev):
+        sl = e.get("slide")
+        if sl is not None and not (1 <= sl <= n):
+            out.append(Finding("E-STORY-REF", "BLOCK", f"narrative.evidence[{i}].slide = {sl} 超出实际页数 1–{n}（证据指向不存在的页面）", "meta"))
+        if e.get("kind") == "fact" and not str(e.get("source") or "").strip():
+            out.append(Finding("W-STORY", "NOTE", f"narrative.evidence[{i}] 声称是事实却没有 source：无法复核，应降级为推断或补来源", "meta"))
+    if any(e.get("kind") == "unknown" for e in ev) and not nar.get("gaps"):
+        out.append(Finding("W-STORY", "NOTE", "存在 kind=unknown 的证据，但 narrative.gaps 为空：信息缺口没有登记", "meta"))
+    roles = [d.get("role") for d in docs]
+    for i, r in enumerate(roles):
+        if r is not None and r not in ROLES:
+            out.append(Finding("W-STORY", "NOTE", f"role={r!r} 不在 Story Spine（{'/'.join(ROLES)}）内：允许扩展，但需确认不是笔误", f"slide {i + 1}"))
+    if n > 2:
+        if "open" not in roles[:1] and roles[0] is not None:
+            out.append(Finding("W-STORY", "NOTE", "首页角色不是 open：确认开场是否建立了视觉世界与核心悬念", "slide 1"))
+        if "close" not in roles[-1:] and roles[-1] is not None:
+            out.append(Finding("W-STORY", "NOTE", "末页角色不是 close：确认结尾是否回扣核心主张并形成行动落点", f"slide {n}"))
+        if not any(r in ("turn", "hold", "breathe") for r in roles):
+            out.append(Finding("W-STORY", "NOTE", "全稿没有 turn / hold / breathe：节奏可能只有 build 的连续堆叠", "meta"))
+    missing = [i + 1 for i, d in enumerate(docs) if not (d.get("claim") or "").strip()]
+    if missing and n > 1:
+        out.append(Finding("W-STORY", "NOTE", f"{len(missing)}/{n} 页没有 data-claim（本页唯一核心信息）：{missing[:8]}{'…' if len(missing) > 8 else ''}", "meta"))
+    run = 1
+    for i in range(1, n):
+        a, b = docs[i - 1], docs[i]
+        same = a.get("role") and a.get("role") == b.get("role") and a.get("density") and a.get("density") == b.get("density") and a.get("weight") == b.get("weight")
+        run = run + 1 if same else 1
+        if run == 4:
+            out.append(Finding("W-RHYTHM", "NOTE", f"第 {i - 2}–{i + 1} 页连续 4 页角色、信息密度、视觉重量都相同：节奏没有变化", f"slide {i + 1}"))
+    return out
+
+
+def story_summary(meta: dict, docs: List[dict]) -> dict:
+    """写入导出报告的叙事快照：页面角色序列、节奏维度与证据分类计数（事实｜推断｜观点｜未知）。"""
+    ev = (meta.get("narrative") or {}).get("evidence") or []
+    return {"roles": [d.get("role") for d in docs], "density": [d.get("density") for d in docs], "weight": [d.get("weight") for d in docs],
+            "motion": [d.get("motion") for d in docs], "claims": [d.get("claim") for d in docs],
+            "evidence": {k: sum(1 for e in ev if e.get("kind") == k) for k in ("fact", "inference", "opinion", "unknown")},
+            "gaps": len((meta.get("narrative") or {}).get("gaps") or [])}
+
+
+def check_scenes(doc: dict) -> List[Finding]:
+    """三维场景契约：Schema 之外只检查跨模块一致性——freeze 策略是否一致、poster 文件是否真实存在。"""
+    import urllib.parse
+    out: List[Finding] = []
+    sc_label = f"slide {doc['index'] + 1}"
+    for k, rec in enumerate(doc.get("scenes") or []):
+        sc = rec["scene"]; sid = sc.get("id", k)
+        errs = _validate(sc, "scene")
+        out += [Finding("E-SCENE", "BLOCK", f"data-scene[{sid}] 不符合 Schema：{e}", sc_label) for e in errs]
+        fs = (sc.get("freeze") or {}).get("strategy")
+        if rec.get("freeze_attr") and fs and rec["freeze_attr"] != fs:
+            out.append(Finding("E-SCENE", "BLOCK", f"scene[{sid}] freeze.strategy={fs!r} 与元素 data-freeze={rec['freeze_attr']!r} 含义不一致：同一字段只能有一个解释", sc_label))
+        u = urllib.parse.urlparse(rec.get("poster_url") or "")
+        if u.scheme == "file":
+            if not Path(urllib.parse.unquote(u.path)).is_file():
+                out.append(Finding("W-SCENE-POSTER", "UNVERIFIED", f"scene[{sid}] 的 poster 文件不存在：总览缩略图与 WebGL 缓冲不可读时没有静态后备", sc_label))
+        elif not rec.get("poster_url"):
+            out.append(Finding("W-SCENE-POSTER", "UNVERIFIED", f"scene[{sid}] 没有可解析的 poster", sc_label))
     return out
 
 

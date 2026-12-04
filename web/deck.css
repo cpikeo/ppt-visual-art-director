@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · Web Presentation runtime v34.0.0 (engine only; deck look lives in the deck's own <style>)
+/* PPT Visual Art Director · Web Presentation runtime v35.0.0 (engine only; deck look lives in the deck's own <style>)
    Contract: stage = canvas (fixed 16:9 · 1280×720, set by deck.js as --dk-w/--dk-h/--dk-ar), scaled by --dk-s. Motion tokens are CSS variables so a deck can retune rhythm in one place. */
 :root{--dk-ease-out:cubic-bezier(.16,1,.3,1);--dk-ease-io:cubic-bezier(.76,0,.24,1);--dk-ease-soft:cubic-bezier(.33,1,.68,1);
   --dk-micro:160ms;--dk-base:520ms;--dk-scene:760ms;--dk-ui:#f3f0e8;--dk-ui-bg:rgba(12,14,16,.78);--dk-accent:#e0592a}
@@ -25,9 +25,22 @@ html.dk-fs .dk-viewport{inset:0}
 html.dk-fs.dk-idle,html.dk-fs.dk-idle *{cursor:none!important}
 .dk-toast{position:fixed;left:50%;top:18px;transform:translate(-50%,-8px);z-index:80;background:var(--dk-ui-bg);color:var(--dk-ui);padding:8px 14px;border-radius:8px;font:500 13px system-ui,sans-serif;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s}
 .dk-toast.is-open{opacity:1;transform:translate(-50%,0)}
-.dk-dl{position:fixed;right:14px;bottom:calc(60px + env(safe-area-inset-bottom,0px));z-index:58;display:none;flex-direction:column;gap:6px;min-width:260px;max-width:calc(100vw - 28px);background:var(--dk-ui-bg);color:var(--dk-ui);backdrop-filter:blur(10px);padding:12px;border-radius:10px;font:13px/1.4 system-ui,sans-serif}
-.dk-dl.is-open{display:flex}.dk-dl h2{margin:0 0 4px;font:600 12px system-ui;opacity:.65}
-.dk-dl a{color:inherit;text-decoration:none;display:grid;gap:2px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.08)}.dk-dl a:hover,.dk-dl a:focus-visible{background:rgba(255,255,255,.16);outline:2px solid var(--dk-accent)}.dk-dl span,.dk-dl code{opacity:.7;font-size:12px}
+/* v35 下载面板：覆盖浮层（不占画布）；三张交付卡各自显示状态；移动端贴底全宽 */
+.dk-dl{position:fixed;right:14px;bottom:calc(60px + env(safe-area-inset-bottom,0px));z-index:58;display:none;flex-direction:column;gap:8px;width:min(400px,calc(100vw - 28px));max-height:calc(100dvh - 90px - env(safe-area-inset-bottom,0px));overflow:auto;overscroll-behavior:contain;background:rgba(12,14,16,.94);color:var(--dk-ui);padding:14px;border-radius:12px;font:13px/1.5 system-ui,"Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.45)}
+.dk-dl.is-open{display:flex}.dk-dl h2{margin:0;font:600 12px system-ui;letter-spacing:.08em;opacity:.65}
+.dk-dl p{margin:0}.dk-dl code{display:block;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.08);font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;word-break:break-all;user-select:all}
+.dk-dl-card{display:grid;gap:5px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.08)}
+.dk-dl-card[data-status=failed]{border-color:rgba(255,110,90,.55)}.dk-dl-card[data-status=running]{border-color:var(--dk-accent)}
+.dk-dl-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.dk-dl-badge{font:700 11px/1 system-ui;padding:4px 8px;border-radius:99px;background:rgba(255,255,255,.14);letter-spacing:.04em}
+.dk-dl-badge[data-v=PASS]{background:#1f7a4d}.dk-dl-badge[data-v=UNVERIFIED]{background:#9a6b00}.dk-dl-badge[data-v=BLOCK]{background:#a8322a}.dk-dl-badge[data-v=running]{background:var(--dk-accent)}
+.dk-dl-hint,.dk-dl-meta{font-size:12px;opacity:.72;word-break:break-all}.dk-dl-risk{margin:0;padding-left:18px;font-size:12px;color:#ffd48a}.dk-dl-err,.dk-dl-warn{color:#ffb4a8;font-size:12.5px;word-break:break-word}
+.dk-dl-foot{font-size:11.5px;opacity:.6}
+.dk-dl-row{display:flex;gap:8px;margin-top:2px}
+.dk-dl-act{all:unset;box-sizing:border-box;cursor:pointer;flex:1;text-align:center;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.12);font:600 13px/1.2 system-ui,"Noto Sans CJK SC","Microsoft YaHei",sans-serif;color:inherit;min-height:36px;display:grid;place-items:center}
+.dk-dl-act:hover,.dk-dl-act:focus-visible{background:rgba(255,255,255,.22);outline:2px solid var(--dk-accent)}
+.dk-dl-act[data-act=download]{background:var(--dk-accent);color:#fff}.dk-dl-act[disabled]{opacity:.45;cursor:progress}
+@media (max-width:600px){.dk-dl{right:8px;left:8px;width:auto;bottom:calc(52px + env(safe-area-inset-bottom,0px))}}
 .dk-bar button{all:unset;cursor:pointer;min-width:34px;height:34px;display:grid;place-items:center;border-radius:6px;color:inherit}
 .dk-bar button:hover,.dk-bar button:focus-visible{background:rgba(255,255,255,.14);outline:2px solid var(--dk-accent);outline-offset:-2px}
 .dk-dots{flex:1;display:flex;gap:6px;align-items:center;justify-content:center;flex-wrap:wrap}

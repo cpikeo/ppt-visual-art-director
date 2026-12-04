@@ -1,8 +1,9 @@
 {
-  "$comment": "PPT Visual Art Director 34.0.0 — 数据结构自 v33 起未变（deck-meta 字段不变）；本 schema 没有独立版本字段，版本以 pptx_engine.__version__ 为准。",
+  "$comment": "PPT Visual Art Director 35.0.0 · contract 35。兼容策略：v33/v34 的 deck 无需修改即可通过（v35 新增字段全部可选，meta 与 slide 保持 additionalProperties 开放）；deck-meta.schema_version 可省略，写了必须在 33–35 内。向后不兼容的改动只能提升主契约号并在 references/ops.md 的迁移表登记。版本以 pptx_engine.__version__ 为唯一来源（x-contract-version 与之对应）。",
+  "x-contract-version": "35",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cpikeo/ppt-visual-art-director/schemas/deck.schema.json",
-  "title": "PPT Visual Art Director · deck contract v31",
+  "title": "PPT Visual Art Director · deck contract v35",
   "description": "唯一数据契约：画幅（只允许 16:9 · 1280×720）、deck-meta、DOM 提取表、图片资产简报。Python（pptx_engine.validate_*）与浏览器脚本（web/extract.js）按同一结构读写。",
   "$defs": {
     "canvas": {
@@ -22,6 +23,8 @@
         "audience": { "type": "string" },
         "goal": { "type": "string" },
         "core_claim": { "type": "string" },
+        "schema_version": { "type": "string", "pattern": "^3[3-5](\\.\\d+){0,2}$", "description": "可省略（= 35）；写了必须是 33–35 之内，否则拒绝并要求按 ops.md 迁移表升级" },
+        "narrative": { "$ref": "#/$defs/narrative" },
         "page": { "$ref": "#/$defs/canvas", "description": "可省略；写了就必须恰好是 1280×720，否则拒绝（退出码 2）" },
         "palette": { "type": "array", "items": { "type": "string" } },
         "brief": { "type": "object" },
@@ -81,13 +84,108 @@
         { "properties": { "kind": { "const": "chart" }, "chart": { "type": "object" }, "resolved": { "type": "object" } }, "required": ["kind", "chart", "resolved"] }
       ]
     },
+    "narrative": {
+      "description": "内容理解模型：Audience → Goal → Core Claim → Insight → Evidence → Gap → Decision。只记录跨模块要检查的事实；叙事判断本身是 [人]。audience/goal/core_claim 仍在 meta 顶层（v33 起），这里不重复。",
+      "type": "object",
+      "properties": {
+        "insight": { "type": "string", "description": "内容中真正值得表达的洞察（不是话题）" },
+        "decision": { "type": "string", "description": "希望观众最终做出的判断或行动" },
+        "structure": { "type": "string", "description": "故事结构（如 problem-solution / argument / chronology / decision / case），由目标决定，不强制统一" },
+        "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence" } },
+        "gaps": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "尚未验证的信息缺口；kind=unknown 的证据必须能在这里找到对应" }
+      },
+      "additionalProperties": true
+    },
+    "evidence": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "claim": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["fact", "inference", "opinion", "unknown"], "description": "事实 / 推断 / 观点 / 未知；不得把推断写成事实" },
+        "source": { "type": "string", "description": "kind=fact 时应给出可复核来源（命令、文件、链接）" },
+        "slide": { "type": "integer", "minimum": 1, "description": "1 起的页码；必须落在实际页数内（E-STORY-REF）" }
+      },
+      "required": ["claim", "kind"],
+      "additionalProperties": true
+    },
+    "vec3": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+    "scene": {
+      "description": "三维/空间场景的跨模块契约（canvas/WebGL/Three.js/CSS3D 容器上的 data-scene JSON）。只表达需要交换与验证的信息，不是通用 3D 场景引擎。",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "role": { "type": "string", "description": "本场景的叙事/空间职责" },
+        "concept": { "type": "string", "description": "空间概念（剖面、纪念碑、环形、分层、纵深…）" },
+        "renderer": { "enum": ["webgl", "three", "canvas", "css3d", "svg", "video"] },
+        "layers": { "type": "array", "items": { "enum": ["foreground", "subject", "midground", "background", "light"] }, "uniqueItems": true },
+        "camera": {
+          "type": "object",
+          "properties": {
+            "position": { "$ref": "#/$defs/vec3" }, "target": { "$ref": "#/$defs/vec3" }, "fov": { "type": "number", "exclusiveMinimum": 0, "maximum": 120 },
+            "motion": { "enum": ["static", "dolly", "orbit", "pan", "rack"] },
+            "range_deg": { "type": "number", "minimum": 0, "maximum": 45, "description": "镜头运动幅度上限 45°：禁止无意义的大角度旋转" }
+          }
+        },
+        "lighting": {
+          "type": "object",
+          "properties": { "key": { "$ref": "#/$defs/light" }, "fill": { "$ref": "#/$defs/light" }, "rim": { "$ref": "#/$defs/light" }, "ambient": { "type": "object", "properties": { "color": { "type": "string" }, "intensity": { "type": "number", "minimum": 0 } } }, "contact_shadow": { "type": "boolean" } }
+        },
+        "material": { "type": "array", "items": { "type": "object", "properties": { "target": { "type": "string" }, "surface": { "type": "string", "minLength": 1 }, "roughness": { "type": "number", "minimum": 0, "maximum": 1 } }, "required": ["surface"] } },
+        "motion": {
+          "type": "object",
+          "properties": {
+            "intent": { "enum": ["focus", "reveal", "compare", "quantify", "connect", "transform", "orient", "atmosphere"] },
+            "from": { "type": "string" }, "to": { "type": "string", "minLength": 1, "description": "完整可读的终态" },
+            "duration_s": { "type": "number", "exclusiveMinimum": 0, "maximum": 60 }, "loop": { "type": "boolean" }
+          },
+          "required": ["intent", "to"]
+        },
+        "freeze": {
+          "type": "object",
+          "properties": { "strategy": { "type": "string", "minLength": 1, "description": "与 data-freeze 同一语义（如 webgl:settle-hook）" }, "t": { "type": "number", "minimum": 0, "description": "定格时刻（秒）：同一 t 必须得到同一帧" } },
+          "required": ["strategy"]
+        },
+        "poster": { "type": "string", "minLength": 1, "description": "静态后备图（总览缩略图与 WebGL 缓冲不可读时使用；相对 deck 的路径）" }
+      },
+      "required": ["id", "freeze", "poster"],
+      "additionalProperties": true
+    },
+    "light": { "type": "object", "properties": { "dir": { "$ref": "#/$defs/vec3" }, "color": { "type": "string" }, "intensity": { "type": "number", "minimum": 0 }, "note": { "type": "string" } } },
+    "scene_record": {
+      "description": "extract.js 对一个 data-scene 的输出：scene 本体 + 解析后的定位信息",
+      "type": "object",
+      "properties": { "scene": { "$ref": "#/$defs/scene" }, "element": { "type": "string" }, "poster_url": { "type": ["string", "null"] }, "freeze_attr": { "type": ["string", "null"] } },
+      "required": ["scene", "element"]
+    },
+    "status": { "enum": ["PASS", "BLOCK", "UNVERIFIED"] },
+    "report": {
+      "description": "export.py 写出的 <name>.export-report.json；serve 的 /api/session 与页面下载面板读取同一份结果。",
+      "type": "object",
+      "properties": {
+        "tool": { "type": "object", "properties": { "name": { "const": "ppt-visual-art-director" }, "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" } }, "required": ["name", "version"] },
+        "contract": { "type": "string" },
+        "canvas": { "type": "object", "properties": { "aspect": { "const": "16:9" }, "px": { "const": [1280, 720] }, "pptx_emu": { "const": [12192000, 6858000] }, "pdf_pt": { "const": [960, 540] } }, "required": ["aspect", "px", "pptx_emu", "pdf_pt"] },
+        "status": { "type": "object", "propertyNames": { "enum": ["editable-pptx", "image-pptx", "pdf"] }, "additionalProperties": { "$ref": "#/$defs/status" }, "minProperties": 1 },
+        "files": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "task": { "enum": ["editable-pptx", "image-pptx", "pdf"] }, "bytes": { "type": "integer", "minimum": 1 }, "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }, "required": ["name", "task", "bytes", "sha256"] } },
+        "disclosures": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+        "not_published": { "type": "array", "items": { "type": "string" } },
+        "story": { "type": "object" },
+        "powerpoint": { "type": "string", "pattern": "^UNVERIFIED" }
+      },
+      "required": ["tool", "canvas", "status", "files", "disclosures", "not_published", "powerpoint"]
+    },
     "extract": {
       "description": "web/extract.js 对一页的输出",
       "type": "object",
       "properties": {
         "index": { "type": "integer", "minimum": 0 },
         "size": { "type": "object", "properties": { "w": { "type": "number" }, "h": { "type": "number" } }, "required": ["w", "h"] },
-        "title": { "type": "string" }, "notes": { "type": "string" }, "role": { "type": ["string", "null"] },
+        "title": { "type": "string" }, "notes": { "type": "string" },
+        "role": { "type": ["string", "null"], "description": "叙事角色 open|build|turn|breathe|hold|close；开放字符串（允许扩展），非标准值只产生 W-STORY 提示" },
+        "claim": { "type": ["string", "null"], "description": "本页唯一核心信息（data-claim）" },
+        "density": { "enum": ["low", "medium", "high", null] }, "weight": { "enum": ["light", "medium", "heavy", null] },
+        "motion": { "enum": ["stillness", "hybrid", "motion", null] },
+        "scenes": { "type": "array", "items": { "$ref": "#/$defs/scene_record" } },
         "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
         "problems": { "type": "array", "items": { "type": "object", "required": ["code", "status", "detail"] } },
         "disclosures": { "type": "array", "items": { "type": "object", "required": ["code", "detail"] } }

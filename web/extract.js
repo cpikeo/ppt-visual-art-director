@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · DOM extractor v34.0.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
+/* PPT Visual Art Director · DOM extractor v35.0.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
    把「当前已定格的那一页」读成与 schemas/deck.schema.json $defs.extract 同构的节点表，坐标统一在 1280×720 画布内。
    原则：能原生就原生（文字 / 形状 / 线性渐变 / 图片 / 表格 / 图表）；不能原生的才局部栅格，并写明 reason（导出报告披露）。
    栅格层不由本脚本截图：这里只给元素打 data-dkx 标记，由 browser.py 按 layer_id 隔离截图（own / deep / shadow 三种模式）。 */
@@ -252,7 +252,7 @@
     }
     if (RASTER_TAGS.has(el.tagName) || el.tagName === 'svg' || el instanceof SVGElement) {
       const kind = el.tagName.toLowerCase(); layer(el, 'deep', kind, clipOf(el, rect));
-      if (['canvas', 'video', 'iframe'].includes(kind)) counters.dynamic.push({ kind, freeze: el.dataset.freeze || null, id: el.id || null });
+      if (['canvas', 'video', 'iframe'].includes(kind)) counters.dynamic.push({ kind, freeze: el.dataset.freeze || sceneOf(el)?.freeze?.strategy || null, id: el.id || null });
       return;
     }
     if (el.tagName === 'IMG') { imageFor(el, cs, op); return; }
@@ -273,6 +273,16 @@
   const angleOf = (cs) => { const m = /^matrix\(([^)]+)\)$/.exec(cs.transform); const [a, b] = m[1].split(',').map(Number); return r2(Math.atan2(b, a) * 180 / Math.PI); };
   function hasPseudo(el) { return ['::before', '::after'].some((p) => { const c = getComputedStyle(el, p); if (!c.content || c.content === 'none' || c.content === 'normal') return false; return c.display !== 'none' && (c.content !== '""' || color(c.backgroundColor).a > 0 || c.backgroundImage !== 'none' || borders(c).some(Boolean)); }); }
 
+  /* 三维/空间场景契约（schemas/deck.schema.json#/$defs/scene）：作者把 data-scene='{json}' 写在 canvas 或其容器上；这里只解析与定位，校验在 Python 侧（同一份 Schema）。 */
+  function sceneOf(el) { const h = el.closest('[data-scene]'); if (!h) return null; try { return JSON.parse(h.getAttribute('data-scene')); } catch (_) { return null; } }
+  function scenes() {
+    return [...S.querySelectorAll('[data-scene]')].map((el) => {
+      let sc; try { sc = JSON.parse(el.getAttribute('data-scene')); } catch (e) { problems.push({ code: 'E-SCENE', status: 'BLOCK', detail: 'data-scene 不是合法 JSON：' + e.message }); return null; }
+      const po = sc && typeof sc.poster === 'string' && sc.poster ? new URL(sc.poster, document.baseURI).href : null;
+      return { scene: sc, element: el.tagName.toLowerCase() + (el.id ? '#' + el.id : ''), poster_url: po, freeze_attr: el.dataset.freeze || null };
+    }).filter(Boolean);
+  }
+
   function resources() {
     return [...S.querySelectorAll('img,video,source,[style*="url("]')].map((e) => e.currentSrc || e.src || (/url\(["']?([^"')]+)/.exec(e.getAttribute('style') || '') || [])[1]).filter(Boolean);
   }
@@ -290,7 +300,7 @@
       const t = S.querySelector('h1,h2,[data-title]');
       const note = S.querySelector('aside.notes');
       return {
-        index, size, role: S.dataset.role || null, title: t ? t.textContent.trim().replace(/\s+/g, ' ') : '', notes: (note ? note.textContent : S.dataset.notes || '').trim(),
+        index, size, role: S.dataset.role || null, claim: S.dataset.claim || null, density: S.dataset.density || null, weight: S.dataset.weight || null, motion: S.dataset.motion || null, scenes: scenes(), title: t ? t.textContent.trim().replace(/\s+/g, ' ') : '', notes: (note ? note.textContent : S.dataset.notes || '').trim(),
         nodes, problems, disclosures, counters, resources: resources(),
         fonts: [...new Set(nodes.flatMap((n) => (n.kind === 'text' ? n.paragraphs.flatMap((p) => p.runs.filter((r) => r.fonts).map((r) => r.fonts[0])) : [])))],
       };

@@ -44,3 +44,22 @@ PPTX 每个槽位一个字体：中文取 CSS 栈里第一个 CJK 字体并映�
 **字体随稿**（v34）：中文字体必须随 deck 目录提供并用 `@font-face` 加载（可变字体子集按 `unicode-range` 分片，只带用到的分片），否则无字体的环境渲染为方框，截图与导出都不可信；字体许可（如 OFL）随附。PPTX 里写入的仍是字体栈名，目标机缺字体时的替换 = `UNVERIFIED`。
 
 正式包只含：`SKILL.md`、`references/`、`schemas/`、`web/`、`scripts/`（3 个 .py）、`pyproject.toml`、`LICENSE`、`README.md`。QA 样稿、测试脚本、开发报告不入包；真实案例放仓库 `cases/<案例名>/`（`deck.html`、`assets/`、`export/` 三种交付物与报告、`screenshots/`、README），不入正式包。案例的 `export/` 由 `python scripts/export.py all cases/<案例>/deck.html --root . --out cases/<案例>/export --screenshots` 复现。版本号：`pptx_engine.__version__` = `SKILL.md` = `README.md` = `pyproject.toml` = `web/*` 头注释（发行前 `grep` 核对）。发行前重新统计 `*.py` 数量。
+
+## 本地预览与导出服务（`serve`，v35）
+`python scripts/export.py serve deck.html --out dist [--host 127.0.0.1 --port 8765 --name NAME --root DIR --scale 2]`：浏览器里的静态 HTML 不能调用本机 Python，所以由 `export.py` 内置一个只绑回环地址的 HTTP 服务（标准库，**不新增 Python 文件，不引入服务框架**），页面下载面板（`web/deck.js`）通过它调用**同一个 `run()`**。
+| 接口 | 作用与约束 |
+| --- | --- |
+| `GET /`、`/<deck>.html`、`/web/*`、deck 目录内白名单扩展名资源 | 只服务启动时固定的 deck 与根目录；不列目录、不碰点文件/`.py`、不碰输出目录；路径穿越一律 4xx |
+| `GET /api/session` | 令牌 + 三种格式的当前状态（仅同源；伪造 Host/跨站 → 403） |
+| `POST /api/export/<editable-pptx｜image-pptx｜pdf>` | 格式只取自路径白名单，请求体被忽略（不接受任何路径/文件参数）；需 `Origin` = 本服务、`X-DK-Token`；同时只跑一个导出，另一个得 409 |
+| `GET /download/<格式>?t=令牌` | 仅当本会话该格式 `done` 且非 BLOCK，且磁盘文件 SHA-256 与报告一致；`Content-Disposition: attachment`，正确 MIME，`X-DK-Verdict`、`X-DK-SHA256` |
+安全：只允许 `127.0.0.1/localhost/::1`（其他地址拒绝启动）；Host 白名单防 DNS rebinding；Origin + 令牌防跨站；响应 `no-store`、`nosniff`、`same-origin`。**输出布局**：每种格式一个子目录 `dist/<格式>/`（各自独立的 `*.export-report.json` 与 `SHA256SUMS`，互不覆盖）。**失败语义**：开始导出前先删除该格式的旧文件；BLOCK/InputError/浏览器不可用 → 422/422/503，无文件可下载；状态只在内存里，服务停止即失效（磁盘产物与报告保留，不再可下载）。UNVERIFIED 照常下载但页面显示风险。PPTX 永远带 `POWERPOINT-RENDER` UNVERIFIED。
+
+## 契约版本与迁移（v35）
+版本只有一个来源：`pptx_engine.__version__`（= SKILL.md = README = pyproject = `web/*` 头注释）；契约号 `CONTRACT_VERSION = "35"` = `deck.schema.json` 的 `x-contract-version`。`deck-meta.schema_version` 可省略，写了必须是 33–35。
+| 从 | 到 v35 需要做什么 |
+| --- | --- |
+| v33 / v34 的 deck | **无需修改**：新增字段（`narrative`、`data-claim/density/weight`、`data-scene`）全部可选，`meta` 与页面节点保持开放；未写 `data-claim` 只产生 `W-STORY` NOTE。建议补 `narrative` 与每页 `data-claim`，三维页补 `data-scene` |
+| 导出产物 | 报告新增 `contract`、`story`；报告本身受 `#/$defs/report` 约束，不合规 = 退出码 1（`E-REPORT`） |
+| 不兼容改动 | 只能提升主契约号，并在此表登记迁移步骤；v35 没有不兼容改动 |
+新增诊断码：`W-STORY`/`W-RHYTHM`（NOTE）、`E-STORY-REF`（BLOCK）、`E-SCENE`（BLOCK）、`W-SCENE-POSTER`（UNVERIFIED）、`E-REPORT`（BLOCK）。

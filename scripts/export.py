@@ -3,6 +3,7 @@
 """export —— 唯一 CLI 入口：参数解析、任务编排、路径安全、原子写入、报告与 SHA-256。
 
     python scripts/export.py editable-pptx|image-pptx|pdf|all  deck.html  --out DIR
+    python scripts/export.py serve deck.html --out dist [--host 127.0.0.1 --port 8765]   # 本地预览 + 页面内三种下载（复用 run()，只绑回环地址）
     python scripts/export.py --doctor
 
 退出码：0 = 无 BLOCK（可能含 UNVERIFIED，见报告）｜1 = 工程阻断（BLOCK，被阻断的产物不发布）｜
@@ -142,6 +143,7 @@ def run(args: argparse.Namespace) -> int:
                 doc = dp.extract(i)
                 F["html"] += pe.validate_extract(doc)
                 F["html"] += pe.check_assets(doc)
+                F["html"] += pe.check_scenes(doc)
                 for p in doc["problems"]:
                     F["html"].append(Finding(p["code"], "BLOCK" if p["status"] == "BLOCK" else "NOTE", p["detail"], f"slide {i + 1}"))
                 for d in doc["counters"]["dynamic"]:
@@ -167,6 +169,7 @@ def run(args: argparse.Namespace) -> int:
                 docs.append(doc); pngs.append(png)
                 pages.append({"slide": i + 1, "title": doc["title"], "role": doc["role"], "state": {k: st[k] for k in ("fonts", "hook", "gsap", "animations", "videos", "motion")},
                               "stable": stable, "stable_attempts": dp.last_attempts, "screenshot_sha256": sha256_bytes(png), "native": doc["counters"]["native"], "raster": doc["counters"]["raster"]})
+            F["html"] += pe.check_story(meta, docs)
             pdf_bytes = dp.pdf() if "pdf" in tasks else None
             F["html"] += dp.runtime_findings()
         finally:
@@ -246,6 +249,8 @@ def run(args: argparse.Namespace) -> int:
         "env": {"python": platform.python_version(), "platform": platform.platform(), "browser": browser_version, "viewport": [pe.CANVAS_W, pe.CANVAS_H], "device_scale_factor": args.scale},
         "params": {"task": args.task, "scale": args.scale, "ea_font": args.ea_font, "math_random": "seeded (export mode)", "motion": "reduced; Deck.show(i) final state"},
         "deck": {"path": str(P["deck"]), "sha256": sha256_file(P["deck"]), "slides": len(docs), "title": meta.get("title"), "resources": resources},
+        "contract": pe.CONTRACT_VERSION,
+        "story": pe.story_summary(meta, docs),
         "pages": pages,
         "status": overall,
         "findings": {k: [f.to_json() for f in v] for k, v in F.items()},
@@ -258,6 +263,9 @@ def run(args: argparse.Namespace) -> int:
         "powerpoint": "UNVERIFIED — 未在 Microsoft PowerPoint 实机验证；LibreOffice/WPS/Keynote 的结果不能替代",
         "elapsed_s": round(time.time() - t0, 2),
     }
+    rerr = pe._validate(report, "report")          # 报告本身也受同一份 Schema 约束（serve 与下载面板读取的就是它）
+    if rerr:
+        print("E-REPORT 导出报告不符合 schemas/deck.schema.json#/$defs/report：" + "; ".join(rerr), file=sys.stderr); return EXIT_BLOCK
     rb = json.dumps(report, ensure_ascii=False, indent=1).encode("utf-8")
     try:
         write_atomic(out / f"{stem}.export-report.json", rb)
@@ -280,9 +288,270 @@ def run(args: argparse.Namespace) -> int:
     return EXIT_BLOCK if any(v == "BLOCK" for v in overall.values()) else EXIT_PASS
 
 
+# ───────────────────────────── 本地预览与导出服务（serve）─────────────────────────────
+# 浏览器里的静态 HTML 不能调用本机 Python。serve 只做一件事：把「启动时指定的那一份 deck」与「三种白名单导出」
+# 暴露在 127.0.0.1 上，并且**完全复用 run()**（同样的 Schema、资源锁、定格、报告、哈希、验证与 BLOCK 清理）。
+# 没有第二套导出逻辑，没有第二个服务框架，没有新增 Python 文件。
+
+PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+FORMATS: Dict[str, Dict[str, str]] = {
+    "editable-pptx": {"suffix": ".editable.pptx", "mime": PPTX_MIME, "label": "可编辑 PPTX", "hint": "原生文字、形状、表格、图表；复杂场景以披露的局部图像进入"},
+    "image-pptx": {"suffix": ".image.pptx", "mime": PPTX_MIME, "label": "不可编辑 PPTX", "hint": "每页一张 ≥2560×1440 全幅图，不含可编辑对象"},
+    "pdf": {"suffix": ".pdf", "mime": "application/pdf", "label": "PDF", "hint": "960×540 pt，文字可搜索"},
+}
+STATIC_MIME = {".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+               ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
+               ".jpeg": "image/jpeg", ".webp": "image/webp", ".avif": "image/avif", ".gif": "image/gif", ".ico": "image/x-icon", ".woff": "font/woff",
+               ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf", ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".bin": "application/octet-stream",
+               ".mp4": "video/mp4", ".webm": "video/webm"}
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+class ExportService:
+    """一次 serve 会话的全部状态：固定的 deck / 输出目录 / 令牌 / 每种格式的最近一次结果（只在内存里，进程结束即失效）。"""
+
+    def __init__(self, deck: str, root: Optional[str], out: str, name: Optional[str], host: str, port: int, scale: int, ea_font: Optional[str]) -> None:
+        import secrets
+        import threading
+        if host not in LOOPBACK:
+            raise InputError(f"serve 只允许绑定本机回环地址（127.0.0.1 / localhost / ::1），得到 {host!r}；不提供远程访问")
+        if not (1 <= port <= 65535):
+            raise InputError(f"端口必须在 1–65535：{port}")
+        # 复用 run() 的同一套入口校验（deck 必须是 .html、out 不得在受保护目录、name 白名单）；对每种格式的子目录再校验一次
+        self.P = resolve_inputs(deck, root, out, name)
+        for f in FORMATS:
+            resolve_inputs(deck, root, str(self.P["out"] / f), name)
+        self.host, self.port, self.scale, self.ea_font = host, port, scale, ea_font
+        self.token = secrets.token_urlsafe(24)
+        self.lock = threading.Lock()
+        self.state: Dict[str, Dict[str, Any]] = {f: {"status": "idle"} for f in FORMATS}
+        self.allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+        self.closed = False
+        for f in FORMATS:                                   # 上次被强制结束的会话可能遗留原子写入的临时文件
+            if self.outdir(f).is_dir():
+                for t in self.outdir(f).glob(".*.tmp"):
+                    t.unlink(missing_ok=True)
+
+    def filename(self, fmt: str) -> str:
+        return f"{self.P['name']}{FORMATS[fmt]['suffix']}"
+
+    def outdir(self, fmt: str) -> Path:
+        return self.P["out"] / fmt           # 每种格式一个子目录 = 各自独立的报告 / SHA256SUMS / 过期清理，互不覆盖
+
+    def session(self) -> Dict[str, Any]:
+        return {"ok": True, "tool": "ppt-visual-art-director", "version": pe.__version__, "deck": self.P["deck"].name, "token": self.token,
+                "out": str(self.P["out"]), "formats": [{"id": f, "label": s["label"], "hint": s["hint"], "filename": self.filename(f), "mime": s["mime"], **self.state[f]} for f, s in FORMATS.items()]}
+
+    @staticmethod
+    def _brief(findings: List[Dict[str, Any]], status: str, limit: int = 8) -> List[Dict[str, str]]:
+        return [{"code": x["code"], "scope": x.get("scope", ""), "detail": x["detail"][:260]} for x in findings if x["status"] == status][:limit]
+
+    def export(self, fmt: str) -> Any:
+        """返回 (http_status, json)。同一时刻只跑一个导出（浏览器实例与输出目录互斥）；BLOCK 的产物不进入可下载状态。"""
+        if fmt not in FORMATS:
+            return 404, {"ok": False, "code": "E-FORMAT", "error": f"不支持的格式：{fmt!r}（只有 {', '.join(FORMATS)}）"}
+        if self.closed:
+            return 503, {"ok": False, "code": "E-STOPPED", "error": "服务正在停止"}
+        if not self.lock.acquire(blocking=False):
+            return 409, {"ok": False, "code": "E-BUSY", "error": "另一个导出正在进行，请等它结束后再试", **self.session()}
+        t0 = time.time()
+        try:
+            import contextlib
+            import io as _io
+            self.state[fmt] = {"status": "running"}
+            d, fname = self.outdir(fmt), self.filename(fmt)
+            if (d / fname).is_file() and not (d / fname).is_symlink():
+                (d / fname).unlink()                      # 开始前先删旧文件：失败时磁盘上不会留着看起来像本次结果的旧产物
+            ns = argparse.Namespace(task=fmt, deck=str(self.P["deck"]), root=str(self.P["root"]), out=str(d), name=self.P["name"], scale=self.scale, ea_font=self.ea_font, screenshots=False)
+            code, err, errcode, status = None, None, None, 500
+            buf = _io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    code = run(ns)
+            except InputError as e:
+                err, errcode, status = str(e), "E-INPUT", 422
+            except br.BrowserUnavailable as e:
+                err, errcode, status = f"浏览器不可用：{e.reason} — {e.detail}（{e.hint}）", "E-ENV", 503
+            except Exception as e:      # noqa: BLE001
+                err, errcode, status = f"{type(e).__name__}: {e}", "E-INTERNAL", 500
+            rep: Dict[str, Any] = {}
+            rp = d / f"{self.P['name']}.export-report.json"
+            if err is None and rp.is_file():
+                try:
+                    rep = json.loads(rp.read_text("utf-8"))
+                except ValueError:
+                    err, errcode, status = "导出报告不是合法 JSON", "E-REPORT", 500
+            finfo = next((x for x in rep.get("files", []) if x.get("task") == fmt), None)
+            verdict = (rep.get("status") or {}).get(fmt)
+            if err is None and (verdict is None or verdict == "BLOCK" or not finfo or not (d / finfo["name"]).is_file()):
+                err = "导出被 BLOCK，产物未发布（没有可下载的文件）"; errcode = "E-BLOCK"; status = 422
+            if err is None and sha256_file(d / finfo["name"]) != finfo["sha256"]:
+                err = "磁盘文件的 SHA-256 与导出报告不一致，拒绝提供下载"; errcode = "E-HASH"; status = 500
+            allf = [*(rep.get("findings") or {}).get("html", []), *(rep.get("findings") or {}).get(fmt, [])]
+            blocks, risks = self._brief(allf, "BLOCK"), self._brief(allf, "UNVERIFIED")
+            if err is not None:
+                self.state[fmt] = {"status": "failed", "error": err, "code": errcode, "verdict": verdict or ("BLOCK" if errcode == "E-BLOCK" else "UNVERIFIED"),
+                                   "blocks": blocks, "exit_code": code, "elapsed_s": round(time.time() - t0, 1)}
+                return status, {"ok": False, "code": errcode, "error": err, "blocks": blocks, "format": self.state[fmt]}
+            self.state[fmt] = {"status": "done", "verdict": verdict, "file": {"name": finfo["name"], "bytes": finfo["bytes"], "sha256": finfo["sha256"], "mime": FORMATS[fmt]["mime"]},
+                               "risks": risks, "slides": (rep.get("deck") or {}).get("slides"), "disclosures": rep.get("disclosures", {}) if fmt == "editable-pptx" else {},
+                               "report": rp.name, "powerpoint": rep.get("powerpoint") if "pptx" in fmt else None, "exit_code": code, "elapsed_s": round(time.time() - t0, 1)}
+            return 200, {"ok": True, "format": self.state[fmt]}
+        finally:
+            self.lock.release()
+
+
+def make_handler(svc: ExportService):
+    import hmac
+    import http.server
+    import urllib.parse as up
+
+    out_dir = svc.P["out"]
+    web_dir = pe.ROOT / "web"
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        server_version = "dk-export"
+        protocol_version = "HTTP/1.0"      # 每个响应后关闭连接：服务停止后不会有 keep-alive 连接继续应答（v35 实测：HTTP/1.1 下已停止的服务仍在应答旧连接）
+
+        def log_message(self, fmt: str, *a: Any) -> None:
+            sys.stderr.write(f"[serve] {self.address_string()} {fmt % a}\n")
+
+        # ── 响应工具 ──
+        def _send(self, code: int, body: bytes, ctype: str, extra: Optional[Dict[str, str]] = None) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store"); self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer"); self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers(); self.wfile.write(body)
+
+        def _json(self, code: int, obj: Any) -> None:
+            self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+        def _deny(self, code: int, why: str) -> None:
+            self._json(code, {"ok": False, "code": "E-FORBIDDEN" if code == 403 else "E-REQUEST", "error": why})
+
+        # ── 校验：Host（防 DNS rebinding）→ Origin / Sec-Fetch-Site（防跨站）→ 令牌（防盲发）──
+        def _host_ok(self) -> bool:
+            return (self.headers.get("Host") or "").lower() in svc.allowed_hosts
+
+        def _origin_ok(self, required: bool) -> bool:
+            o = self.headers.get("Origin")
+            if o is None:
+                return not required
+            return o.lower() in {f"http://{h}" for h in svc.allowed_hosts}
+
+        def _token_ok(self, supplied: Optional[str]) -> bool:
+            return bool(supplied) and hmac.compare_digest(supplied, svc.token)
+
+        def _same_site_ok(self) -> bool:
+            return self.headers.get("Sec-Fetch-Site", "same-origin") in ("same-origin", "none")
+
+        def do_POST(self) -> None:
+            if not self._host_ok():
+                return self._deny(403, "Host 不在允许范围")
+            if not self._origin_ok(True) or not self._same_site_ok():
+                return self._deny(403, "跨站请求被拒绝（Origin 必须是本服务地址）")
+            if not self._token_ok(self.headers.get("X-DK-Token")):
+                return self._deny(403, "缺少或错误的会话令牌（请从本服务地址打开页面）")
+            path = up.urlsplit(self.path).path
+            m = re.fullmatch(r"/api/export/([a-z-]+)", path)
+            if not m:
+                return self._deny(404, "未知接口")
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n:
+                    self.rfile.read(min(n, 1 << 16))      # 请求体被忽略：格式只取自路径白名单，不接受任何路径/文件参数
+            except (ValueError, OSError):
+                pass
+            code, obj = svc.export(m.group(1))
+            self._json(code, obj)
+
+        def do_GET(self) -> None:
+            if not self._host_ok():
+                return self._deny(403, "Host 不在允许范围")
+            u = up.urlsplit(self.path); path = up.unquote(u.path); q = up.parse_qs(u.query)
+            if path == "/api/health":
+                return self._json(200, {"ok": True, "version": pe.__version__})
+            if path == "/api/session":
+                if not self._origin_ok(False) or not self._same_site_ok():
+                    return self._deny(403, "跨站请求被拒绝")
+                return self._json(200, svc.session())
+            m = re.fullmatch(r"/download/([a-z-]+)", path)
+            if m:
+                return self._download(m.group(1), (q.get("t") or [None])[0])
+            self._static(path)
+
+        def _download(self, fmt: str, tok: Optional[str]) -> None:
+            if not self._token_ok(tok) or not self._same_site_ok():
+                return self._deny(403, "下载需要本次会话令牌")
+            if fmt not in FORMATS:
+                return self._deny(404, "不支持的格式")
+            st = svc.state[fmt]
+            if st.get("status") != "done" or st.get("verdict") == "BLOCK" or not st.get("file"):
+                return self._deny(409, "该格式本次会话尚无成功导出的文件（先导出；BLOCK 的产物不提供下载）")
+            f = svc.outdir(fmt) / st["file"]["name"]
+            if not f.is_file() or f.is_symlink() or sha256_file(f) != st["file"]["sha256"]:
+                return self._deny(409, "磁盘文件已变化或消失，拒绝提供（请重新导出）")
+            data = f.read_bytes(); name = st["file"]["name"]
+            self._send(200, data, FORMATS[fmt]["mime"], {"Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{up.quote(name)}",
+                                                         "X-DK-Verdict": st["verdict"], "X-DK-SHA256": st["file"]["sha256"]})
+
+        def _static(self, path: str) -> None:
+            """只服务 deck 所在根目录与 skill 的 web/ 目录里、扩展名在白名单内的文件；不列目录、不碰点文件、不碰输出目录。"""
+            if "\x00" in path or "\\" in path or not path.startswith("/"):
+                return self._deny(400, "非法路径")
+            if path in ("/", "/index.html", "/" + svc.P["deck"].name):
+                f: Optional[Path] = svc.P["deck"]
+            else:
+                rel = path.lstrip("/")
+                if any(part.startswith(".") or part == ".." for part in rel.split("/")):
+                    return self._deny(404, "不存在")
+                f = None
+                for base, sub in ((svc.P["root"], rel), (web_dir, rel[4:] if rel.startswith("web/") else None)):
+                    if sub is None:
+                        continue
+                    c = (base / sub).resolve()
+                    if (c == base or base in c.parents) and c.is_file():
+                        f = c; break
+            if f is None or f.suffix.lower() not in STATIC_MIME or f == out_dir or out_dir in f.parents or f.is_symlink():
+                return self._deny(404, "不存在")
+            self._send(200, f.read_bytes(), STATIC_MIME[f.suffix.lower()])
+
+    return Handler
+
+
+def serve(args: argparse.Namespace) -> int:
+    import http.server
+    import signal
+    svc = ExportService(args.deck, args.root, args.out, args.name, args.host, args.port, args.scale, args.ea_font)
+    import socket
+    if ":" in args.host:
+        http.server.ThreadingHTTPServer.address_family = socket.AF_INET6
+    http.server.ThreadingHTTPServer.daemon_threads = True
+    http.server.ThreadingHTTPServer.allow_reuse_address = True
+    srv = http.server.ThreadingHTTPServer((args.host, args.port), make_handler(svc))
+    svc.port = srv.server_address[1]                           # --port 0 = 系统分配
+    svc.allowed_hosts = {f"127.0.0.1:{svc.port}", f"localhost:{svc.port}", f"[::1]:{svc.port}"}
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+    print(f"ppt-visual-art-director {pe.__version__} · 本地预览与导出服务\n  deck : {svc.P['deck']}\n  out  : {svc.P['out']}/<格式>/\n  打开 : http://127.0.0.1:{svc.port}/   （Ctrl+C 停止；服务停止后页面的下载入口会明确提示）", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("服务已停止；会话令牌与下载状态随进程失效（磁盘上的产物与报告保留，须重新启动服务才能再次下载）。", file=sys.stderr)
+    finally:
+        svc.closed = True
+        srv.server_close()
+        if svc.lock.locked():                               # 导出进行中被停止：浏览器线程无法优雅退出，直接结束进程；该格式的旧文件在导出开始时已删除，不会有旧产物冒充
+            print("停止时有导出正在进行：已放弃（该格式没有可下载文件）。", file=sys.stderr, flush=True)
+            os._exit(EXIT_BLOCK)
+    return EXIT_PASS
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="export.py", description="HTML → 可编辑 PPTX / 图像型 PPTX / PDF（唯一画幅 16:9 · 1280×720）")
-    ap.add_argument("task", nargs="?", choices=(*TASKS, "all"), help="导出任务")
+    ap.add_argument("task", nargs="?", choices=(*TASKS, "all", "serve"), help="导出任务；serve = 本地预览与导出服务")
     ap.add_argument("deck", nargs="?", help="deck.html 路径（唯一创作源）")
     ap.add_argument("--out", help="输出目录")
     ap.add_argument("--root", help="允许加载本地资源的根目录（缺省 = deck 所在目录）")
@@ -290,6 +559,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--scale", type=int, choices=(1, 2, 3), default=2, help="截图倍率（1280×720 的整数倍；图像型 PPTX 要求 ≥2）")
     ap.add_argument("--ea-font", help="覆盖 PPTX 中文字体（缺省按字体栈映射：黑体系 → Microsoft YaHei，宋体系 → SimSun）")
     ap.add_argument("--screenshots", action="store_true", help="把每页定格截图（与图像型 PPTX 嵌入图字节一致）写入 <out>/screenshots/，供人工视觉评审")
+    ap.add_argument("--host", default="127.0.0.1", help="serve 绑定地址（只允许回环：127.0.0.1 / localhost / ::1）")
+    ap.add_argument("--port", type=int, default=8765, help="serve 端口（0 = 系统分配）")
     ap.add_argument("--doctor", action="store_true", help="环境诊断")
     ap.add_argument("--version", action="version", version=f"ppt-visual-art-director {pe.__version__}")
     a = ap.parse_args(argv)
@@ -298,10 +569,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         return EXIT_UNVERIFIED if "error" in info else EXIT_PASS
     if not (a.task and a.deck and a.out):
         ap.error("需要 task、deck 与 --out（或使用 --doctor）")
-    if a.task in ("image-pptx", "all") and a.scale < 2:
+    if a.task in ("image-pptx", "all", "serve") and a.scale < 2:
         ap.error("图像型 PPTX 要求 --scale ≥ 2（≥2560×1440）")
     try:
-        return run(a)
+        return serve(a) if a.task == "serve" else run(a)
     except InputError as e:
         print(f"输入/配置错误：{e}", file=sys.stderr); return EXIT_INPUT
     except KeyboardInterrupt:

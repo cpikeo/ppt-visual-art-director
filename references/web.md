@@ -13,7 +13,7 @@
 
 高级 CSS、GSAP、Three.js/WebGL、Canvas、视频、摄影、动态图表都**可以自由使用**；导出能力不约束创作。库与素材必须放在 deck 目录内（导出期不联网，外部请求被拦截并 BLOCK）。
 
-## 一′、演示运行时契约（`deck.js`，v34）
+## 一′、演示运行时契约（`deck.js`，v35）
 **统一入口**：键盘、按钮、滚轮、触屏、点击、页码输入、进度条、总览、`popstate` 都落到 `go()` / `nav()`；当前页只有一个状态源（`cur`/`step`），`Deck.index` 读取。
 | 输入 | 行为（边界） |
 | --- | --- |
@@ -25,6 +25,8 @@
 | 页码 / 进度条 / 页点 | 工具栏中的页码输入（`Enter` 跳转，越界提示并复位，`Esc` 放弃）；点击进度条按段定位；页点 |
 | URL 与历史 | `#n`：用户翻页 `pushState`，首次与 `Deck.show` 为 `replaceState`；`popstate`/`hashchange` 只恢复位置、不写历史（无循环）；刷新恢复 |
 | 总览 `O` | 缩略图是**原 DOM 克隆**（去 id、去脚本、不重放动画）；`canvas` 用冻结帧（`toDataURL`；WebGL 若无绘图缓冲，在 canvas 上写 `data-poster` 指向静态图）；`video` 不自动播放；进入视口才克隆；方向键移动、`Enter` 选中、`Tab` 循环、关闭回到画布焦点；总览期间画布与工具栏 `inert` |
+| 下载面板（v35） | 工具栏 ⇩ / 键 `D` 打开，`Esc` 关闭；**三个入口**：可编辑 PPTX｜不可编辑 PPTX｜PDF，各自独立显示 未导出｜导出中｜PASS｜UNVERIFIED（列出风险）｜BLOCK（列出原因，**没有下载入口**）。真实来源只有 `python scripts/export.py serve`：页面启动时 `GET /api/session`，点击 → `POST /api/export/<格式>`（头 `X-DK-Token`）→ 成功后才出现 `/download/<格式>?t=令牌` 链接并自动触发标准下载。`file://` 或普通静态服务器打开时**只显示启动命令**，不显示导出按钮；服务停止后下一次操作显示“已停止或不可达”。面板是 body 子节点、在画布之外：点击、双击、滚轮、触摸都不翻页、不全屏。导出期间所有导出按钮禁用 |
+| 滚轮设备策略（v35） | 鼠标滚轮 = 孤立整格事件（`deltaMode≠0`，或单个 \|Δ\|≥50 且距上一事件 >40 ms）→ 一格一页、冷却 380 ms；触控板 = 高频小 Δ 连续流 → 累计阈值 80、方向锁、惯性静默 160 ms、冷却 520 ms。Design Mode（`?design`）**不绑定**滚轮翻页，保持原生纵向滚动审稿，这是刻意的模式边界；嵌入 iframe 时指针进入画布即 `window.focus()`，键盘与滚轮由 iframe 内文档处理，到边界仍 `preventDefault`（不把滚动传给父页） |
 | 工具栏 | 覆盖浮层，**从不占用画布空间**；所有模式下空闲约 2 s 淡出，移动/触摸/键盘唤出；全屏按钮 `aria-pressed` 与 `fullscreenchange` 同步 |
 | 动效控制 | 见 `motion.md` 六′；`Deck.motion`、`Deck.registerMotion`；事件 `deck:ready`、`deck:slide`、`deck:fullscreen` |
 `Deck.show(i)` 给出第 i 页的最终静态状态（所有构建步可见、无动画、数字终值）。`Deck.errors`、`Deck.motionStates` 供审计读取。
@@ -60,3 +62,7 @@
 
 ## 五、图表（`chart.js`，唯一颜色实现）
 `data-chart='{"kind":"bar|line|area|pie|donut|table","unit","legend","data_labels","value_axis":{"min","max"},"palette","color_map","data":{"categories","category_ids","series":[{"id","name","values","unit"}]}}'`。取色优先级：`color_map` ＞ `color_system.data`（按 id，缺 id = `E-CHART`）＞ palette 位置色。系列色与底面对比 < 1.5:1 → `E-CHART`。scatter 等不支持的图表请作者绘制为 SVG（导出为披露的局部图像）。内部画布 640×360（16:9）；标签字号 20（v34；按容器 ≈0.96 缩放后约 19 px，达到 `craft.md` 的注释下限）；**容器不是 16:9 时图表按 contain 等比缩小居中**（V33 案例实测：700×150 的容器只得到约 270×150 的图），请直接把容器设为 16:9。
+
+## 三′、三维场景契约（`data-scene`，v35；Schema：`deck.schema.json#/$defs/scene`）
+`canvas`（或其容器）上写 `data-scene='{json}'`，**脚本从同一份 JSON 读取光向、颜色、镜头、时长、定格时刻**，Python 用同一份 Schema 校验——同一字段只有一个解释。必填 `id`、`freeze`、`poster`；其余按需：`role`（叙事职责）｜`concept`（剖面/纪念碑/环形/分层/纵深）｜`renderer`｜`layers`（foreground/subject/midground/background/light）｜`camera`（`position` `target` `fov` `motion` `range_deg`≤45）｜`lighting`（`key` `fill` `rim` `ambient` `contact_shadow`）｜`material[]`（`target` `surface` `roughness`）｜`motion`（`intent` `from` `to` `duration_s` `loop`）｜`freeze`（`strategy` `t`）｜`poster`（相对 deck 的静态后备图）。
+规则：`freeze.strategy` 必须等于元素的 `data-freeze`（否则 `E-SCENE` BLOCK）；`poster` 必须是真实存在的文件（否则 `W-SCENE-POSTER` UNVERIFIED）；`motion.to` 是完整可读终态；离开页面必须停止 rAF；导出与 reduced-motion 只渲染 `freeze.t` 那一帧，并实现 `DKExport.settle`。参考实现：`cases/V35_01_STRATA/deck.html`（原生 WebGL，无外部库）。
