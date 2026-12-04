@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · Web Presentation runtime v35.0.0 (engine only; deck look lives in the deck's own <style>)
+/* PPT Visual Art Director · Web Presentation runtime v36.0.0 (engine only; deck look lives in the deck's own <style>)
    Contract: stage = canvas (fixed 16:9 · 1280×720, set by deck.js as --dk-w/--dk-h/--dk-ar), scaled by --dk-s. Motion tokens are CSS variables so a deck can retune rhythm in one place. */
 :root{--dk-ease-out:cubic-bezier(.16,1,.3,1);--dk-ease-io:cubic-bezier(.76,0,.24,1);--dk-ease-soft:cubic-bezier(.33,1,.68,1);
   --dk-micro:160ms;--dk-base:520ms;--dk-scene:760ms;--dk-ui:#f3f0e8;--dk-ui-bg:rgba(12,14,16,.78);--dk-accent:#e0592a}

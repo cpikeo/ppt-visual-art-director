@@ -11,7 +11,7 @@
 | Presentation Mode | 默认 | 完整动态演示：转场、build 步骤、演讲者面板（`P`）、总览（`O`）、全屏（`F`） | 全部，不受导出技术限制 |
 | Export Mode | `?export` | 确定性静态终态（仅导出器使用） | 动效被定格，见下 |
 
-高级 CSS、GSAP、Three.js/WebGL、Canvas、视频、摄影、动态图表都**可以自由使用**；导出能力不约束创作。库与素材必须放在 deck 目录内（导出期不联网，外部请求被拦截并 BLOCK）。
+高级 CSS、GSAP、Three.js/WebGL、Canvas、视频、摄影、动态图表都**可以自由使用**；导出能力不约束创作。库与素材必须放在 deck 目录内（导出期不联网，外部请求被拦截并 BLOCK）。例外（v36）：`web/*` 若 deck 旁没有副本，`export.py` 的所有任务与 `serve` 一致地回落到 skill 自带的 `web/`；单独双击打开 `deck.html` 仍需要把 `web/` 放在它旁边。
 
 ## 一′、演示运行时契约（`deck.js`，v35）
 **统一入口**：键盘、按钮、滚轮、触屏、点击、页码输入、进度条、总览、`popstate` 都落到 `go()` / `nav()`；当前页只有一个状态源（`cur`/`step`），`Deck.index` 读取。
@@ -29,6 +29,9 @@
 | 滚轮设备策略（v35） | 鼠标滚轮 = 孤立整格事件（`deltaMode≠0`，或单个 \|Δ\|≥50 且距上一事件 >40 ms）→ 一格一页、冷却 380 ms；触控板 = 高频小 Δ 连续流 → 累计阈值 80、方向锁、惯性静默 160 ms、冷却 520 ms。Design Mode（`?design`）**不绑定**滚轮翻页，保持原生纵向滚动审稿，这是刻意的模式边界；嵌入 iframe 时指针进入画布即 `window.focus()`，键盘与滚轮由 iframe 内文档处理，到边界仍 `preventDefault`（不把滚动传给父页） |
 | 工具栏 | 覆盖浮层，**从不占用画布空间**；所有模式下空闲约 2 s 淡出，移动/触摸/键盘唤出；全屏按钮 `aria-pressed` 与 `fullscreenchange` 同步 |
 | 动效控制 | 见 `motion.md` 六′；`Deck.motion`、`Deck.registerMotion`；事件 `deck:ready`、`deck:slide`、`deck:fullscreen` |
+| 场景生命周期（v36） | `Deck.registerMotion(slide, {pause, play, replay[, freeze]})` 后：离开该页 → `pause`；进入 → `replay`；reduced-motion、回翻、`Deck.show` → `freeze`（缺省退回 `pause`，应同步渲染 `freeze.t` 帧）；标签页隐藏 → `pause`，恢复 → `play`（用户手动暂停与 reduced-motion 除外）；reduced-motion 在运行中切换也会被重新驱动，并派发 `deck:motion`。作者**不要**再自行监听 `deck:slide` 启停同一场景。`Deck.reducedMotion`、`Deck.mode` 可读 |
+| Design Mode 的 `Deck`（v36） | 只有最小公共面：`mode`、`count`、`index`（视口内当前页）、`errors`、`reducedMotion`、`registerMotion`、`show`，并派发 `deck:ready`；进入视口 → `replay`，离开 → `pause`。v35 的 Design Mode 没有 `window.Deck`，作者脚本在 `?design` 下失败（v36 实测发现并修复） |
+
 `Deck.show(i)` 给出第 i 页的最终静态状态（所有构建步可见、无动画、数字终值）。`Deck.errors`、`Deck.motionStates` 供审计读取。
 
 ## 二、结构
@@ -65,4 +68,4 @@
 
 ## 三′、三维场景契约（`data-scene`，v35；Schema：`deck.schema.json#/$defs/scene`）
 `canvas`（或其容器）上写 `data-scene='{json}'`，**脚本从同一份 JSON 读取光向、颜色、镜头、时长、定格时刻**，Python 用同一份 Schema 校验——同一字段只有一个解释。必填 `id`、`freeze`、`poster`；其余按需：`role`（叙事职责）｜`concept`（剖面/纪念碑/环形/分层/纵深）｜`renderer`｜`layers`（foreground/subject/midground/background/light）｜`camera`（`position` `target` `fov` `motion` `range_deg`≤45）｜`lighting`（`key` `fill` `rim` `ambient` `contact_shadow`）｜`material[]`（`target` `surface` `roughness`）｜`motion`（`intent` `from` `to` `duration_s` `loop`）｜`freeze`（`strategy` `t`）｜`poster`（相对 deck 的静态后备图）。
-规则：`freeze.strategy` 必须等于元素的 `data-freeze`（否则 `E-SCENE` BLOCK）；`poster` 必须是真实存在的文件（否则 `W-SCENE-POSTER` UNVERIFIED）；`motion.to` 是完整可读终态；离开页面必须停止 rAF；导出与 reduced-motion 只渲染 `freeze.t` 那一帧，并实现 `DKExport.settle`。参考实现：`cases/V35_01_STRATA/deck.html`（原生 WebGL，无外部库）。
+规则：`freeze.strategy` 必须等于元素的 `data-freeze`（否则 `E-SCENE` BLOCK）；`poster` 必须是真实存在的文件（否则 `W-SCENE-POSTER` UNVERIFIED）；`motion.to` 是完整可读终态；离开页面必须停止 rAF；导出与 reduced-motion 只渲染 `freeze.t` 那一帧，并实现 `DKExport.settle`。参考实现：`cases/V36_01_STRATA/deck.html`（原生 WebGL，无外部库；`registerMotion` 接管生命周期；静态 poster 由 `qa/poster.mjs` 从真实终态帧生成；WebGL 不可用时 canvas 被真实 poster 图替换）。光向写 `lighting.key.dir`（与 `$defs/light` 同名，不用 `position`）。

@@ -55,11 +55,15 @@ PPTX 每个槽位一个字体：中文取 CSS 栈里第一个 CJK 字体并映�
 | `GET /download/<格式>?t=令牌` | 仅当本会话该格式 `done` 且非 BLOCK，且磁盘文件 SHA-256 与报告一致；`Content-Disposition: attachment`，正确 MIME，`X-DK-Verdict`、`X-DK-SHA256` |
 安全：只允许 `127.0.0.1/localhost/::1`（其他地址拒绝启动）；Host 白名单防 DNS rebinding；Origin + 令牌防跨站；响应 `no-store`、`nosniff`、`same-origin`。**输出布局**：每种格式一个子目录 `dist/<格式>/`（各自独立的 `*.export-report.json` 与 `SHA256SUMS`，互不覆盖）。**失败语义**：开始导出前先删除该格式的旧文件；BLOCK/InputError/浏览器不可用 → 422/422/503，无文件可下载；状态只在内存里，服务停止即失效（磁盘产物与报告保留，不再可下载）。UNVERIFIED 照常下载但页面显示风险。PPTX 永远带 `POWERPOINT-RENDER` UNVERIFIED。
 
-## 契约版本与迁移（v35）
-版本只有一个来源：`pptx_engine.__version__`（= SKILL.md = README = pyproject = `web/*` 头注释）；契约号 `CONTRACT_VERSION = "35"` = `deck.schema.json` 的 `x-contract-version`。`deck-meta.schema_version` 可省略，写了必须是 33–35。
-| 从 | 到 v35 需要做什么 |
+## 契约版本与迁移（v36）
+版本只有一个来源：`pptx_engine.__version__`（= SKILL.md = README = pyproject = `web/*` 头注释）；契约号 `CONTRACT_VERSION = "36"` = `deck.schema.json` 的 `x-contract-version`；兼容下限 `CONTRACT_MIN = 33`。`deck-meta.schema_version` 可省略，写了必须在 `CONTRACT_MIN…CONTRACT_VERSION` 内（Python 判定；Schema 的 pattern 与之一致由 `qa/check-contract.mjs` 核对）。
+| 从 | 到 v36 需要做什么 |
 | --- | --- |
 | v33 / v34 的 deck | **无需修改**：新增字段（`narrative`、`data-claim/density/weight`、`data-scene`）全部可选，`meta` 与页面节点保持开放；未写 `data-claim` 只产生 `W-STORY` NOTE。建议补 `narrative` 与每页 `data-claim`，三维页补 `data-scene` |
 | 导出产物 | 报告新增 `contract`、`story`；报告本身受 `#/$defs/report` 约束，不合规 = 退出码 1（`E-REPORT`） |
-| 不兼容改动 | 只能提升主契约号，并在此表登记迁移步骤；v35 没有不兼容改动 |
+| v35 的 deck | **无需修改**：`narrative.gaps[]` 的字符串写法依旧合法；v36 新增结构化缺口 `{topic, assumption, impact, evidence_id}`（缺 assumption/impact 只产生 `W-STORY` NOTE）。已用 `registerMotion` 且自行监听 `deck:slide` 启停场景的 deck：删掉自己的启停，改为实现 `freeze` |
+| 不兼容改动 | 只能提升主契约号，并在此表登记迁移步骤；v36 没有不兼容改动 |
 新增诊断码：`W-STORY`/`W-RHYTHM`（NOTE）、`E-STORY-REF`（BLOCK）、`E-SCENE`（BLOCK）、`W-SCENE-POSTER`（UNVERIFIED）、`E-REPORT`（BLOCK）。
+
+## 回归验证（v36；开发材料，不进入 Skill 分发包）
+`qa/` 只在仓库里：`check-contract.mjs`（版本、Python 文件数、references 数、Schema 兼容下限一致）｜`poster.mjs`（从 Export Mode 终态帧生成 `data-scene.poster`）｜`verify.mjs`（对 `serve` 起的页面做真实 Chromium 回归：键盘/历史、鼠标滚轮、CDP 合成触控板、快速翻页、场景离页即停与标签页隐藏即停、Reduced Motion 终态逐像素一致、WebGL 失效降级、总览、三种模式、下载面板隔离、三种格式真实下载与哈希、服务拒绝无令牌/伪造 Host、失败清理、非 16:9 拒绝、PPTX 原生对象、PDF 文字提取）｜`package.sh`（生成正式 Skill 包，排除 `cases/` `qa/` `.git`）。每项结果 PASS｜BLOCK｜UNVERIFIED，写入 `cases/<案例>/evidence/verify-results.json`；没有执行的外部环境（PowerPoint、真实触控板、投影、Safari/Firefox）以 `external:*` 记 UNVERIFIED。状态口径：PASS=完成检查且证据成立｜BLOCK=明确工程错误｜UNVERIFIED=证据不足，不得宣称通过｜NOTE=只提示，不参与门禁（Schema：`finding_status`）。

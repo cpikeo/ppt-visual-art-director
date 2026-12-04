@@ -162,6 +162,11 @@ class DeckPage:
             return route.continue_()
         if u.scheme == "file":
             p = Path(urllib.parse.unquote(u.path)).resolve()
+            web_root = self.html.parent / "web"
+            if not p.exists() and web_root in p.parents:       # v36：deck 旁没有 web/ 副本时，运行时回落到 skill 自带的 web/（与 serve 的解析一致）
+                fallback = (WEB_DIR / p.relative_to(web_root)).resolve()
+                if fallback.is_file() and WEB_DIR.resolve() in fallback.parents:
+                    return route.fulfill(path=str(fallback))
             if any(p == r or r in p.parents for r in self.roots):
                 return route.continue_()
         self.blocked.append(request.url[:160])

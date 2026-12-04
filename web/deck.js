@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · Web Presentation runtime v35.0.0
+/* PPT Visual Art Director · Web Presentation runtime v36.0.0
    Contract: <section class="slide" data-role data-transition data-notes> … elements with data-m (motion) / data-step (build).
    Content is visible by default (no JS → slides stack as a readable page); motion is layered on by WAAPI, so a JS failure never hides content.
    State separation: EXPORT (?export) is URL-only and static; IMMERSIVE follows the real fullscreenchange. They never read each other. */
@@ -24,7 +24,13 @@ const EXPORT = Q.has('export'), DESIGN = !EXPORT && Q.has('design');
 const MODE = EXPORT ? 'export' : DESIGN ? 'design' : 'presentation';
 const mqRM = matchMedia('(prefers-reduced-motion: reduce)'), STILL = Q.has('still') || EXPORT;
 let RM = mqRM.matches || STILL;
-mqRM.addEventListener?.('change', () => { RM = mqRM.matches || STILL; if (RM && slides[cur]) { trans.forEach(a => { try { a.finish(); } catch (_) {} }); settle(slides[cur]); } if (slides[cur] && bar) ui(); });
+mqRM.addEventListener?.('change', () => {
+  RM = mqRM.matches || STILL;
+  if (RM && slides[cur]) { trans.forEach(a => { try { a.finish(); } catch (_) {} }); settle(slides[cur]); }
+  if (slides[cur]) lifeEnter(slides[cur], false);                      // v36：已注册的 Canvas/WebGL/GSAP 控制器真正进入静态终态（RM→freeze）或恢复播放（!RM→replay）
+  if (slides[cur] && bar) ui();
+  document.dispatchEvent(new CustomEvent('deck:motion', { detail: { reduced: RM, paused: mPaused, index: cur } }));
+});
 const E = { out: 'cubic-bezier(.16,1,.3,1)', io: 'cubic-bezier(.76,0,.24,1)', soft: 'cubic-bezier(.33,1,.68,1)', lin: 'linear' };
 const CLIP = { l: 'inset(0 100% 0 0)', r: 'inset(0 0 0 100%)', u: 'inset(100% 0 0 0)', d: 'inset(0 0 100% 0)' };
 const PRESET = {
@@ -139,6 +145,9 @@ function ctlOf(s) {
   const call = (k) => { if (nat) NATIVE[k](s); if (reg) { try { reg[k](s); } catch (e) { fail(e); } } };
   return { pause: () => call('pause'), play: () => call('play'), replay: () => call('replay') };
 }
+/* v36 场景生命周期：registerMotion 注册后由运行时统一接管——离开页 → pause（停止 rAF/时间轴）｜进入页 → reduced-motion 或最终态走 freeze（缺省退回 pause），否则 replay｜标签页隐藏 → pause，恢复 → play（用户手动暂停与 reduced-motion 除外）。作者不要再自行监听 deck:slide 启停同一场景。 */
+function lifeLeave(s) { const r = s && MC.get(s); if (r) try { r.pause(s); } catch (e) { fail(e); } }
+function lifeEnter(s, final) { const r = s && MC.get(s); if (!r) return; try { if (RM || final) (r.freeze || r.pause)(s); else r.replay(s); } catch (e) { fail(e); } }
 function motionCmd(k) {
   const c = ctlOf(slides[cur]); if (!c) return false;
   if (k === 'toggle') k = mPaused ? 'play' : 'pause';
@@ -146,8 +155,8 @@ function motionCmd(k) {
 }
 function registerMotion(target, ctl) {
   const s = typeof target === 'number' ? slides[target] : target && target.closest ? target.closest('.slide') : null;
-  if (!s || !ctl || !['pause', 'play', 'replay'].every(k => typeof ctl[k] === 'function')) throw new TypeError('registerMotion(slide|index, {pause, play, replay})：三个函数缺一不可，否则不显示控制按钮');
-  MC.set(s, ctl); if (slides[cur] === s) ui();
+  if (!s || !ctl || !['pause', 'play', 'replay'].every(k => typeof ctl[k] === 'function') || (ctl.freeze != null && typeof ctl.freeze !== 'function')) throw new TypeError('registerMotion(slide|index, {pause, play, replay[, freeze]})：pause/play/replay 缺一不可，freeze 可选（reduced-motion / 终态时调用，应同步渲染 freeze.t 帧）');
+  MC.set(s, ctl); if (slides[cur] === s) { lifeEnter(s, false); ui(); }
   return () => { MC.delete(s); if (slides[cur] === s) ui(); };
 }
 
@@ -176,6 +185,7 @@ function go(i, o = {}) {
   i = Math.max(0, Math.min(slides.length - 1, i | 0));
   if (i === cur && !o.force) return;
   const from = slides[cur], to = slides[i], dir = o.dir ?? (i >= cur ? 1 : -1);
+  if (from && from !== to) lifeLeave(from);
   if (from) settle(from);
   settle(to);
   const back = dir < 0 && !o.instant && cur >= 0;
@@ -186,6 +196,7 @@ function go(i, o = {}) {
   transition(first ? null : from, to, dir, to.dataset.transition || document.documentElement.dataset.transition || 'push', o.instant || first && true);
   slides.forEach((s, k) => { s.inert = k !== i; s.setAttribute('aria-hidden', k !== i); });
   if (!o.final && !back) enterMotion(to);
+  lifeEnter(to, !!(o.final || back));   // 回翻 / Deck.show 给终态 = freeze
   mPaused = false; ui();
   if (!EXPORT) try {   // 历史：用户翻页 = pushState（前进/后退可恢复）；首次/Deck.show = replaceState；来自 popstate 的恢复 = 不写历史（不会循环）
     const h = '#' + (i + 1), how = o.hist || (first || o.instant ? 'replace' : 'push');
@@ -558,12 +569,22 @@ function reject() {
 }
 /* Design Mode：整稿纵向铺开，每页 1280×720 等比缩放到窗口宽度；G 切换网格与 96px 安全边距参考线；动效随滚动进入视口触发（不改变版式）。 */
 function designMode() {
-  const r = document.documentElement; r.classList.add('dk-design'); r.dataset.dkReady = '1';
+  const r = document.documentElement; r.classList.add('dk-design');
   const mkGuides = (s) => { const g = document.createElement('div'); g.className = 'dk-guides'; g.setAttribute('aria-hidden', 'true'); s.append(g); };
   slides.forEach((s, i) => { s.dataset.dkIndex = i + 1; mkGuides(s); });
   document.addEventListener('keydown', (e) => { if (e.key === 'g' || e.key === 'G') r.classList.toggle('dk-show-guides'); });
-  const io = new IntersectionObserver((ents) => ents.forEach((en) => { if (en.isIntersecting) { settle(en.target); enterMotion(en.target); } }), { threshold: .55 });
+  let vis = -1;
+  /* v36：Design Mode 也提供 window.Deck 的最小公共面（mode / count / index / errors / reducedMotion / registerMotion / show）并派发 deck:ready，
+     作者脚本（Deck.registerMotion 的 Canvas/WebGL/GSAP 场景）因此在三种模式下行为一致：进入视口 → replay（reduced-motion 则 freeze），离开视口 → pause。 */
+  const io = new IntersectionObserver((ents) => ents.forEach((en) => {
+    const s = en.target;
+    if (en.isIntersecting) { settle(s); enterMotion(s); vis = slides.indexOf(s); lifeEnter(s, false); } else lifeLeave(s);
+  }), { threshold: .55 });
   slides.forEach((s) => io.observe(s));
+  window.Deck = { get count() { return slides.length; }, get page() { return { ...PAGE }; }, get index() { return vis; }, get errors() { return errors; }, get reducedMotion() { return RM; }, get mode() { return MODE; },
+    motion: { available: false }, registerMotion, show(i) { slides[i]?.scrollIntoView({ block: 'center' }); } };
+  r.dataset.dkReady = '1';
+  document.dispatchEvent(new CustomEvent('deck:ready'));
 }
 function build() {
   const root0 = $('.deck') || document.body;
@@ -622,7 +643,8 @@ function build() {
   }
   addEventListener('error', fail);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { clearTimeout(idleT); wheel.acc = 0; return; }
+    if (document.hidden) { clearTimeout(idleT); wheel.acc = 0; lifeLeave(slides[cur]); return; }                      // 隐藏标签页：停止渲染循环
+    const rg = MC.get(slides[cur]); if (rg && !RM && !mPaused) try { rg.play(slides[cur]); } catch (e) { fail(e); }
     resize(); trans.forEach(a => { try { a.finish(); } catch (_) {} }); wake();              // 标签页切回：恢复布局，转场收尾，工具栏短暂出现后再淡出
   });
   setInterval(clock, 1000);
@@ -635,7 +657,7 @@ function build() {
     get chromeHidden() { return bar.classList.contains('is-idle'); }, get busy() { return performance.now() < busyUntil; }, get step() { return step; },
     /* 当前页动效状态计数（审计与无障碍读取）：hidden 不计，pending = 等待下一次点击揭示 */
     get motionStates() { const o = {}; $$('[data-m]', slides[cur] || document).forEach(e => { const k = e.dataset.mstate || 'visible'; o[k] = (o[k] || 0) + 1; }); return o; },
-    get overviewOpen() { return isOpen(overview); }, get paused() { return mPaused; },
+    get overviewOpen() { return isOpen(overview); }, get paused() { return mPaused; }, get reducedMotion() { return RM; }, get mode() { return MODE; },
     /* 动效控制：available 仅在本页确有可控动效时为 true；registerMotion 为作者自写 GSAP/Canvas/Three.js 的真实控制接口 */
     motion: { get available() { return !!ctlOf(slides[cur]); }, pause: () => motionCmd('pause'), play: () => motionCmd('play'), replay: () => motionCmd('replay') }, registerMotion,
     download: { open: () => toggleDl(true), close: () => toggleDl(false), export: (id) => dlExport(id), get state() { return DL.sess ? DL.sess.formats.map((f) => ({ id: f.id, status: f.status, verdict: f.verdict || null })) : null; } },

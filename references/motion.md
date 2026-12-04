@@ -56,3 +56,6 @@ Narrative Arc → Scene → Sequence → Beat → Action → Hold → Transition
 一页里的运动分六类，**统一编排而不是各演各的**：对象运动（主体自身）｜结构运动（层与层的关系）｜镜头运动｜光线运动｜信息运动（文字、数字、图表的揭示）｜空间运动（场景转换）。每个动作必须能答出：动因、目标、起止状态、路径、节奏、最终状态（写进 `data-scene.motion` 或 `data-mi`）。避免：所有元素同时出现、同步运动、机械转场、无意义的镜头旋转——镜头幅度 `range_deg` 上限 45°（Schema 约束），常规推近/环绕在 15° 内；不做高频闪烁。
 **三维负责空间、主体与环境；二维负责文字、图表与精准数据**；文字进入三维场景必须保证观看角度、阅读稳定性与对比度，中文不为立体字牺牲可读性。三维不要求每页都有：由页面角色决定 stillness｜hybrid｜motion。
 **性能与降级**：模型/纹理按需加载；渲染分辨率 ≤ 2× DPR；页面离开即停止循环；canvas 写 `data-poster`（总览缩略图与 WebGL 缓冲不可读时使用）；`prefers-reduced-motion` 与导出只渲染 `freeze.t` 的一帧；暂停/继续/重播必须通过 `Deck.registerMotion` 对应真实可控的循环。
+
+## 九′、Reduced Motion 与生命周期（v36）
+Reduced Motion 不是关掉 CSS transition：**整个动态系统进入静态终态**——已注册的场景调用 `freeze`（同步绘制 `freeze.t` 帧），之后不再有渲染循环。三个终态必须是同一帧：动态播完 = Reduced Motion = Export Mode（`qa/verify.mjs` 逐像素比较，容忍 ±2 的 GPU 舍入）。一次性的 reveal 在终态停止 `requestAnimationFrame`；需要持续的环境运动（`loop:true`）必须有叙事理由，并提供暂停。离页、标签页隐藏、回翻都由 `Deck` 的生命周期调用，作者只实现 `pause / play / replay / freeze` 四个函数。

@@ -22,8 +22,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # ───────────────────────────── 1. 契约与数据模型 ─────────────────────────────
 
-__version__ = "35.0.0"
-CONTRACT_VERSION = "35"                 # = schemas/deck.schema.json 的 x-contract-version；v33/v34 的 deck 无需修改即可通过（新增字段全部可选）
+__version__ = "36.0.0"
+CONTRACT_VERSION = "36"                 # = schemas/deck.schema.json 的 x-contract-version；v33–v35 的 deck 无需修改即可通过（新增字段全部可选）
+CONTRACT_MIN = 33                       # 兼容下限：deck-meta.schema_version 只允许 CONTRACT_MIN … CONTRACT_VERSION（唯一来源；Schema 的 pattern 由 qa/check-contract.mjs 核对）
 ROLES = ("open", "build", "turn", "breathe", "hold", "close")   # Story Spine 页面角色（开放字符串：非标准值只提示）
 
 CANVAS_W, CANVAS_H = 1280, 720          # 唯一画布（px）
@@ -90,8 +91,9 @@ def validate_meta(meta: dict) -> None:
         raise InputError(f"E-CANVAS 画幅被拒绝：deck-meta.page = {page}（宽高比 {ratio}）。本工具只接受 16:9 · {CANVAS_W}×{CANVAS_H}；"
                          "请按 16:9 重新设计该稿，不提供 4:3 或其他比例的转换、拉伸、裁切或留白兼容。")
     sv = meta.get("schema_version")
-    if sv is not None and not re.fullmatch(r"3[3-5](\.\d+){0,2}", str(sv)):
-        raise InputError(f"E-SCHEMA deck-meta.schema_version = {sv!r} 不在本工具支持的 33–35 内（本工具契约版本 {CONTRACT_VERSION}）。迁移见 references/ops.md「契约版本与迁移」。")
+    m = re.fullmatch(r"(\d+)(\.\d+){0,2}", str(sv)) if sv is not None else None
+    if sv is not None and not (m and CONTRACT_MIN <= int(m.group(1)) <= int(CONTRACT_VERSION)):
+        raise InputError(f"E-SCHEMA deck-meta.schema_version = {sv!r} 不在本工具支持的 {CONTRACT_MIN}–{CONTRACT_VERSION} 内（本工具契约版本 {CONTRACT_VERSION}）。迁移见 references/ops.md「契约版本与迁移」。")
     errs = _validate(meta, "meta")
     if errs:
         raise InputError("E-SCHEMA deck-meta 不符合 schemas/deck.schema.json: " + "; ".join(errs))
@@ -176,6 +178,9 @@ def check_story(meta: dict, docs: List[dict]) -> List[Finding]:
             out.append(Finding("E-STORY-REF", "BLOCK", f"narrative.evidence[{i}].slide = {sl} 超出实际页数 1–{n}（证据指向不存在的页面）", "meta"))
         if e.get("kind") == "fact" and not str(e.get("source") or "").strip():
             out.append(Finding("W-STORY", "NOTE", f"narrative.evidence[{i}] 声称是事实却没有 source：无法复核，应降级为推断或补来源", "meta"))
+    for gi, g in enumerate(nar.get("gaps") or []):     # v36：结构化缺口必须披露最小假设与影响，否则缺口只是“声明了不知道”
+        if isinstance(g, dict) and not (g.get("assumption") and g.get("impact")):
+            out.append(Finding("W-STORY", "NOTE", f"narrative.gaps[{gi}]（{g.get('topic', '?')}）缺少 assumption 或 impact：未披露采用了什么最小假设、影响什么结论", "meta"))
     if any(e.get("kind") == "unknown" for e in ev) and not nar.get("gaps"):
         out.append(Finding("W-STORY", "NOTE", "存在 kind=unknown 的证据，但 narrative.gaps 为空：信息缺口没有登记", "meta"))
     roles = [d.get("role") for d in docs]

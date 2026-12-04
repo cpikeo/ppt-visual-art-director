@@ -1,49 +1,57 @@
-# PPT Visual Art Director · v35.0.0
+# PPT Visual Art Director · v36.0.0
 
-以 `deck.html` 为唯一创作源：同一份 HTML 是可独立演示的完整作品，也是**可编辑 PPTX**、**不可编辑 PPTX（图像型）**与 **PDF** 的唯一来源。全项目唯一画幅 **16:9 · 1280×720**。设计方法论见 [SKILL.md](SKILL.md)，深度知识见 `references/`。
+以 `deck.html` 为唯一创作源：同一份 HTML 是可独立演示的完整作品，也是**可编辑 PPTX**、**不可编辑 PPTX（图像型）**与 **PDF** 的唯一来源。全项目唯一画幅 **16:9 · 1280×720**。设计方法论见 [SKILL.md](SKILL.md)，专项知识见 `references/`（8 份，未新增）。
 
 ```bash
 pip install -e .
 python -m playwright install chromium
 python scripts/export.py --doctor
 python scripts/export.py all deck.html --out dist [--screenshots]          # 命令行导出三种交付
-python scripts/export.py serve deck.html --out dist --port 8765            # 本地预览 + 页面内三种真实下载
-# 浏览器打开 http://127.0.0.1:8765/ → 工具栏 ⇩（或键 D）→ 下载可编辑 PPTX / 不可编辑 PPTX / PDF
+python scripts/export.py serve deck.html --out dist --port 8765            # 本地预览 + 页面内三种真实下载（工具栏 ⇩ 或键 D）
 ```
 
 ```
 SKILL.md     主入口        references/  按需阅读（8 个）
-schemas/     deck.schema.json · asset_types.json          （契约号 35）
+schemas/     deck.schema.json · asset_types.json          （契约号 36，兼容下限 33）
 web/         deck.js · deck.css · chart.js · extract.js · template.html   （运行时唯一来源）
 scripts/     export.py · browser.py · pptx_engine.py       （Python 源文件仅此 3 个）
-cases/       V35_01_STRATA：deck.html · 三种交付物 · 报告 · 哈希 · 逐页截图 · 浏览器验证脚本与证据（不在正式 Skill 包内）
+cases/       V36_01_STRATA：deck.html · 素材 · 三种交付物 · 报告 · SHA256SUMS · 逐页截图 · 回归证据   （开发材料，不在正式 Skill 包内）
+qa/          check-contract.mjs · poster.mjs · verify.mjs · package.sh                                  （开发材料，不在正式 Skill 包内）
 ```
-状态口径：`PASS | BLOCK | UNVERIFIED`；未经真实 Microsoft PowerPoint 渲染证据的项一律 `UNVERIFIED`。
+状态口径：`PASS | BLOCK | UNVERIFIED | NOTE`。PASS=完成检查且证据成立；BLOCK=明确工程错误；UNVERIFIED=证据不足，不得宣称通过；NOTE=只提示，不参与门禁。
 
-## v35 相对 v34 的改动（均在既有文件内，没有新增 Python 文件或 references）
-| 位置 | v34 | v35 |
-|---|---|---|
-| `export.py` | 仅命令行任务 | 新增 `serve`：标准库 HTTP 服务，复用同一个 `run()`；只绑回环地址；Host/Origin/令牌校验；格式与静态资源白名单；每格式独立子目录与报告；BLOCK 不可下载；响应后关闭连接（停止即停止） |
-| `deck.js` / `deck.css` | `data-a="dl"` 按钮 hidden 且无处理；`.dk-dl` 只有样式 | 下载面板（⇩ / `D`）：三交付各自状态、导出中禁用、成功后才出现下载链接、UNVERIFIED 显示风险、BLOCK 无入口、`file://` 只显示启动命令、服务停止后明确提示；鼠标滚轮与触控板分策略；iframe 内指针进入即获得焦点 |
-| `extract.js` | 页面角色 | 另提取 `data-claim/density/weight/motion` 与 `data-scene` |
-| `pptx_engine.py` | — | `check_story`（叙事契约可测量部分）、`check_scenes`（freeze 一致性与 poster 存在）、`story_summary`、`CONTRACT_VERSION`、`schema_version` 校验 |
-| `deck.schema.json` | 标题 v31；无叙事/三维/报告定义 | 契约 35：`narrative`、`evidence`、`scene`、`scene_record`、`report`；`extract` 增字段；v33/v34 deck 无需修改 |
-| `asset_types.json` | v31 说明 | 契约 35；新增 `scene_poster` |
-| `SKILL.md` / `references/*` | — | 内容理解模型、Story Spine、页面信息组织、整稿节奏；三维场景契约、六种运动、`serve` 与迁移表、叙事与下载验收 |
+## v35 的案例是否存在？
+**不存在。** v35 的 README 声称 `cases/V35_01_STRATA`（HTML 源、三种交付物、报告、哈希、逐页截图、浏览器验证记录），但提交 `fa0cc60` 的 `git ls-tree -r` 中没有 `cases/` 路径。v36 没有沿用旧结论：重新建了案例 `V36_01_STRATA`，并真实运行了全部验证。v33 的旧案例同样没有源码，不恢复。
 
-## 真实案例与验证（`cases/V35_01_STRATA`）
-8 页、真实 WebGL 三维场景 ×2（`data-scene` 驱动）、图表、表格、SVG。`export/cli/`：`all --screenshots` 的三种交付物、报告、`SHA256SUMS`、逐页截图（2560×1440）；`export/<格式>/`：由页面按钮真实点击生成并下载的产物与各自报告；`evidence/`：浏览器验证结果 `verify-results.json`、下载文件、截图。复现：
+## v36 相对 v35 的改动（均在既有文件内；没有新增 Python 文件或 references）
+| 领域 | 文件 | 改动 | 动因（实测发现） |
+|---|---|---|---|
+| 内容与叙事 | `deck.schema.json` `pptx_engine.py` `SKILL.md` | `narrative.gaps[]` 既可写字符串（v35 写法仍合法），也可写 `{topic, assumption, impact, evidence_id}`；结构化缺口缺最小假设/影响 → `W-STORY` NOTE | “资料不足时必须披露最小假设”此前只能写成一句话，无法核对 |
+| HTML 动态 | `web/deck.js` | **场景生命周期**：`registerMotion` 增可选 `freeze`；离页 `pause`、进入 `replay`、回翻/`Deck.show`/reduced-motion `freeze`、标签页隐藏 `pause`、恢复 `play`；reduced-motion 运行中切换会重新驱动；`deck:motion` 事件、`Deck.reducedMotion`、`Deck.mode` | v35 注册的 Canvas/WebGL 场景无人替它们停止渲染循环；reduced-motion 只改了页面转场 |
+| HTML 动态 | `web/deck.js` | **Design Mode 现在也有 `window.Deck` 并派发 `deck:ready`** | 实测：v35 的 `?design` 下 `Deck` 未定义，作者的 `registerMotion` 脚本整体失效 |
+| Schema | `deck.schema.json` `pptx_engine.py` | 契约 36；新增 `gap`、`finding_status`（统一四态）；`schema_version` 兼容范围只由 `CONTRACT_MIN…CONTRACT_VERSION` 判定，Schema pattern 由 `qa/check-contract.mjs` 核对 | v35 的 33–35 范围在 Schema、Python、文档三处各写一遍 |
+| 导出工程 | `scripts/browser.py` | deck 旁没有 `web/` 副本时，所有导出任务回落到 skill 自带 `web/`（与 `serve` 一致） | 实测：`export.py all` 对没有 `web/` 副本的 deck 报 E-RUNTIME，而 `serve` 可用 |
+| 验证 | `qa/*` `cases/V36_01_STRATA` | 真实案例、回归脚本、证据 | 文档描述的能力与仓库证据必须一致 |
 
+## 真实案例与验证（`cases/V36_01_STRATA`）
+7 页、论证式叙事（岩芯“地层”母题：事实/推断/观点/未知）、真实 WebGL 场景 ×2（原生，无外部库；一次性 3.2 s reveal 后停止渲染；静态 poster 由真实终态帧生成）、原生图表 ×1、原生表格 ×1。内容全部是可复核事实（来源写在 `deck-meta.narrative.evidence`）：审计的是本仓库自身。
+```
+export/cli/    all --screenshots：deck.editable.pptx · deck.image.pptx · deck.pdf · deck.export-report.json · SHA256SUMS · screenshots/（2560×1440）
+export/serve/  由页面按钮真实点击生成并下载的三种产物，每格式独立子目录与独立报告
+evidence/      verify-results.json（29 项）· downloads/
+```
+复现：
 ```bash
-python scripts/export.py serve cases/V35_01_STRATA/deck.html --out cases/V35_01_STRATA/export --port 8765
-node cases/V35_01_STRATA/verify/verify.mjs http://127.0.0.1:8765 cases/V35_01_STRATA/evidence all cases/V35_01_STRATA/deck.html   # 需要 playwright-core 与 Chromium
+python scripts/export.py all cases/V36_01_STRATA/deck.html --out cases/V36_01_STRATA/export/cli --screenshots
+(cd qa && npm i playwright-core)                       # 开发材料依赖，不在 Skill 包内
+node qa/verify.mjs cases/V36_01_STRATA/evidence cases/V36_01_STRATA/deck.html
+node qa/check-contract.mjs && qa/package.sh dist
 ```
-测试覆盖与结果以 `evidence/verify-results.json` 为准（触控板为 CDP 合成滚轮序列，**不是**真实触控板硬件）。
+最近一次运行（Chromium 159，软件 WebGL）：`verify.mjs` 29 项 **BLOCK 0 / UNVERIFIED 7**；导出：PDF = PASS，可编辑 PPTX 与图像型 PPTX = UNVERIFIED（原因永远包含 `POWERPOINT-RENDER`，可编辑 PPTX 另含字体替换）。详见 `evidence/verify-results.json` 与各 `*.export-report.json`。验证中先后发现并修复了 4 个真实问题（Design Mode 无 `Deck`、`web/` 回落、`export` 与 `serve` 解析不一致、验证脚本自身对工具栏浮层的误判）。
 
 ## 未解决 / UNVERIFIED
-- **Microsoft PowerPoint 实机：UNVERIFIED**；两种 PPTX 因此永远带 `POWERPOINT-RENDER`；字体名在目标机的替换未验证。
-- **真实触控板硬件惯性、真实投影、Safari/Firefox、真实多显示器全屏：未验证**（Windows/Edge 实机未测，仅 Chromium 159 无头）。
-- **人工视觉签收：未完成**；本案例的视觉复看为 AI 复看，不是人工签收。
-- 案例使用系统中文字体（Noto Sans CJK SC），未随稿内嵌字体。
+- **Microsoft PowerPoint 实机、Windows/Edge、Safari、Firefox：未验证。** 字体名在目标机的替换未验证；案例使用沙箱里的 WenQuanYi Micro Hei 渲染（非 Noto/微软雅黑）。
+- **真实触控板硬件惯性、真实投影、真实多显示器全屏：未验证。** 触控板用 CDP 合成滚轮序列；沙箱软件渲染下主线程停顿 >160 ms 时，残余惯性尾巴可能被识别为新手势——测试因此取较快衰减的序列，**这不是对真实硬件的证明**。
+- **人工视觉签收：未完成。** 本案例的视觉复看是 AI 复看：全稿缩略图身份清晰、第 1/7 页以镜像体块首尾回扣；第 3 页图表类别名较短（已改短，口径在页脚注明）；第 4、5 页较平，是有意的信息页。是否“高级”由人判断。
 - 不支持 PowerPoint 原生动画导出（按约定，HTML 是动态演示，三种文件是静态终态）。
-- v33 的三个旧案例无源码，仍未恢复。
+- 可编辑 PPTX 中的两个 WebGL 画布以披露的局部图像进入（`W-RASTER`）；其余为原生文本、形状、表格、图表。
