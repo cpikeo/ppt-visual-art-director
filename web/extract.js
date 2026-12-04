@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · DOM extractor v31.0.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
+/* PPT Visual Art Director · DOM extractor v32.0.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
    把「当前已定格的那一页」读成与 schemas/deck.schema.json $defs.extract 同构的节点表，坐标统一在 1280×720 画布内。
    原则：能原生就原生（文字 / 形状 / 线性渐变 / 图片 / 表格 / 图表）；不能原生的才局部栅格，并写明 reason（导出报告披露）。
    栅格层不由本脚本截图：这里只给元素打 data-dkx 标记，由 browser.py 按 layer_id 隔离截图（own / deep / shadow 三种模式）。 */

@@ -41,4 +41,4 @@ PPTX 每个槽位一个字体：中文取 CSS 栈里第一个 CJK 字体并映�
 `E-CANVAS` 画幅｜`E-SCHEMA` 契约｜`E-RUNTIME` 页面未就绪｜`E-RESOURCE` 外部/越界资源｜`E-IMAGE` 图片未加载｜`E-FONT` 字体超时｜`E-CHART` 图表解析/颜色｜`E-OVERFLOW` 文字越出画布｜`E-ASSET` 资产（生成图作证据、Schema）｜`E-MOTION-STATE` 终态动效未稳定｜`E-FREEZE-HOOK`｜`E-VIDEO`｜`E-OOXML`｜`E-PAGES`｜`E-IMAGE-PPTX`｜`E-FAKE-EDITABLE`｜`E-WRITE`｜`E-INTERNAL`。`W-DYNAMIC` / `W-LOOP-FROZEN` / `W-UNSTABLE` / `W-RIGHTS` / `FONT-SUBSTITUTION` / `POWERPOINT-RENDER` 为 UNVERIFIED；`W-ASSET` `W-ASSET-LEGACY` `W-FX` `W-RASTER` 为 NOTE/披露。
 
 ## 八、发行
-正式包只含：`SKILL.md`、`references/`、`schemas/`、`web/`、`scripts/`（3 个 .py）、`pyproject.toml`、`LICENSE`、`README.md`。QA 样稿、测试脚本、开发报告不入包。版本号：`pptx_engine.__version__` = `SKILL.md` = `README.md` = `pyproject.toml` = `web/*` 头注释（发行前 `grep` 核对）。发行前重新统计 `*.py` 数量。
+正式包只含：`SKILL.md`、`references/`、`schemas/`、`web/`、`scripts/`（3 个 .py）、`pyproject.toml`、`LICENSE`、`README.md`。QA 样稿、测试脚本、开发报告不入包；真实案例放仓库 `cases/<案例名>/`（HTML、三种交付物、截图、README），不入正式包。版本号：`pptx_engine.__version__` = `SKILL.md` = `README.md` = `pyproject.toml` = `web/*` 头注释（发行前 `grep` 核对）。发行前重新统计 `*.py` 数量。

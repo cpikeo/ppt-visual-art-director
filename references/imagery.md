@@ -2,7 +2,7 @@
 
 # 图片与视觉资产
 
-图不是同一种东西。先判**用途**，再按用途定创作策略；整稿的光色世界见 `design.md`，导出降级见 `web.md` 四。
+图不是同一种东西，也不是配图。**先定整组图片的叙事关系，再选单张**：整组共享主体语言、色温、光影、材质与尺度（定一次，换页最多变一个），每张承担下列职责之一：**解释**（帮助理解概念与机制）｜**证明**（真实证据）｜**展示**（呈现对象、产品、成果）｜**营造**（情绪与品牌气质）｜**叙事**（推动内容发展）。图不能提升理解、表达或叙事时，**优先删除**，不用装饰强行保留。**统一不得以牺牲真实为代价**：证明类图像的信息、比例、色彩不得为统一而修改（不 duotone、不调色、不裁掉关键信息）。整稿光色世界见 `design.md`，导出降级见 `web.md` 四。
 
 ## 一、四类资产，四种策略（`asset_type`）
 
@@ -33,9 +33,9 @@
 | --- | --- | --- |
 | 来源 | 从哪来、权利归谁 | `data-asset='{"source","reference","generation":{tool,prompt,brief},"notes"}'` `data-rights` |
 | 角色 | 在版面里是什么 | `data-x-role`：`background texture hero subject illustration icon detail` |
-| 职责 | 删掉它损失什么 | `data-duty`：`evidence structure identity atmosphere mood material none` |
+| 职责 | 删掉它损失什么 | `data-duty`：`explain evidence show mood narrate none`（旧值 `structure identity atmosphere material` 仍可写，不校验） |
 
-`data-duty=evidence` **只能**指向真实素材，生成图作证据 `E-ASSET`；`none` 即纯装饰（`W-ASSET`）。路线：真实素材（产品、人物、现场；核实来源、权利、肖像）｜原生图形（数值、结构、流程本身是内容）｜生成图（氛围、概念、静物）。文字落在图的安静区，不靠浓遮罩；文字压图的对比度是 [机] 实测像素（`I-CONTRAST` `W-CONTRAST`），纹理过强 `W-BUSY`。
+`data-duty=evidence` **只能**指向真实素材，生成图作证据 `E-ASSET`；`none` 即纯装饰，按“承担不了职责就删”处理。路线：真实素材（产品、人物、现场；核实来源、权利、肖像）｜原生图形（数值、结构、流程本身是内容）｜生成图（氛围、概念、静物）。文字落在图的安静区，不靠浓遮罩；文字压图的对比度要看实测像素 [人]，纹理过强就换图或换文字落区（没有对应的机器检查）。
 
 ## 五、与 PowerPoint 的边界
 

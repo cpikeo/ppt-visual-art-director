@@ -11,7 +11,7 @@
 
 ## 一、意图（一个动作一个主导意图）
 目的类型：Functional（状态）｜Explanatory（结构因果）｜Expressive（情绪重量）｜Narrative（时间叙事）。
-动作意图 `data-mi`：`focus` 建立焦点｜`reveal` 揭示｜`compare` 对照｜`quantify` 数量｜`connect` 关系｜`transform` 结构变化｜`orient` 方位｜`atmosphere` 环境。没写 `data-mi` = 没想清楚（`audit` NOTE），写错值 BLOCK。
+动作意图 `data-mi`：`focus` 建立焦点｜`reveal` 揭示｜`compare` 对照｜`quantify` 数量｜`connect` 关系｜`transform` 结构变化｜`orient` 方位｜`atmosphere` 环境。`data-mi` 是作者标注，运行时不校验；没写 = 没想清楚，由评审者追问。
 
 ## 二、Motion Grammar（缺项即未设计）[人]
 Purpose 为什么｜Target 谁｜From/To 起止（To = 完整可读终态）｜Trigger（进入页 `data-m`｜点击 `data-step`）｜Timing（`data-at` `data-dur` `data-stagger`，单位秒）｜Easing（进入 ease-out，转场 in-out，匀速只给 drift）｜Path｜Continuity（跨页同对象同动）｜Interruption｜Reverse｜Reduced Motion｜Fallback。
@@ -30,7 +30,7 @@ Purpose 为什么｜Target 谁｜From/To 起止（To = 完整可读终态）｜T
 | `drift` | atmosphere | 慢位移 | 背景层 ≤ 5%，不计入入场 |
 
 ## 四、时间叙事
-Narrative Arc → Scene → Sequence → Beat → Action → Hold → Transition：开场建立（静）→ 信息积累 → 证据揭示（动）→ 视角转折 → 高潮释放 → 停顿消化（hold，静）→ 结尾回扣。进入动画、点击揭示、页面转场是三个时间层，各有节拍：整稿一个主节拍（时长/缓动/方向固定），最重页允许一次例外。时间要看信息量、读完所需时间、动作重量、页面职责、前后页节奏与演讲者的真实操作，不由程序平均分配。默认转场 `push`；例外在 `data-transition-why` 写理由。
+Narrative Arc → Scene → Sequence → Beat → Action → Hold → Transition：开场建立（静）→ 信息积累 → 证据揭示（动）→ 视角转折 → 高潮释放 → 停顿消化（hold，静）→ 结尾回扣。进入动画、点击揭示、页面转场是三个时间层，各有节拍：整稿一个主节拍（时长/缓动/方向固定），最重页允许一次例外。时间要看信息量、读完所需时间、动作重量、页面职责、前后页节奏与演讲者的真实操作，不由程序平均分配。默认转场 `push`；例外在页内注释写理由。
 
 ## 五、状态与单一写入者（`deck.js` 已实现）
 `data-mstate`：pending → revealing → settled（无动画对象 = visible）。一个对象的一个动态通道只由运行时的 WAAPI 写入；作者 CSS 不得再写同一通道（`@keyframes` / `transition` 属性必须在白名单内：`transform opacity clip-path stroke-dashoffset`）。每个新动画给元素换令牌，旧动画的完成回调不得覆盖新状态；`settle()`（快速翻页、返回、`Deck.show`、减少动态）一律取消动画并落到 settled 终态。内容默认可见，不用 CSS 预先隐藏内容；JS 失败回落终态。
@@ -39,7 +39,8 @@ Narrative Arc → Scene → Sequence → Beat → Action → Hold → Transition
 `prefers-reduced-motion`：不创建任何动画，且逐步揭示由演讲者控制、静态终态含全部信息（不是只关 transition）。`?still` 与 `?export`：全部终态 + 即时切换；`?design`：Design Mode，整稿纵向铺开并随滚动触发动效。无 JavaScript：每页标题与内容可读。动画不承载唯一信息；不自动循环、不闪烁（drift 为单向慢位移）。导出器实测：终态无 revealing/pending、无运行时错误、4 个窗口尺寸下画布恒为 1280×720（`export.py` 的 RESPONSIVE-16x9）。
 
 ## 七、阈值治理
-并发 ≤ 8、构建步 ≤ 5、入场 ≤ 3.2 s、帧间隔 p95 < 50 ms 是**未校准的经验值**：超出只写 NOTE（未校准阈值），**不 BLOCK**。BLOCK 只用于定义性约束：属性白名单、枚举（mode/intent/preset）、稳定终态、减少动态、无 JS 可读。
+并发 ≤ 8、构建步 ≤ 5、入场 ≤ 3.2 s、帧间隔 p95 < 50 ms 是**未校准的经验值**，仅供作者参考，运行时与导出器不校验。机器只在终态未稳定时 BLOCK（`E-MOTION-STATE`）；属性白名单与预设枚举是 `deck.js` 的写入约定。
 
-## 八、HTML 与 PPTX 的边界
+## 八、静态与动态共享同一概念；HTML 与 PPTX 的边界
+动态不是另一套设计：同一个母题、光向、主导对比在静态终态与动态过程里必须一致（例如静态里是“从暗到亮的一条线”，动态就是这条线被点亮）。每页要对照检查**动态终态 = 静态导出图**：揭示结束后画面完整、无遗留遮挡；PPTX/PDF 是这个终态，**不等于 HTML 原生动画**，不得暗示已导出动画。
 动画与转场只存在于 HTML 运行时；PDF / PPTX 导出的是终态。**未实现 PowerPoint 原生动画导出，状态为 UNVERIFIED**：将来要做，须先有动效中间表示、OOXML 时间线映射、对象绑定、播放顺序、触发与重复，并经 PowerPoint 实机验证；在此之前不得在交付说明里暗示“已导出动画”。
