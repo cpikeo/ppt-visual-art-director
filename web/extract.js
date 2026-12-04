@@ -1,10 +1,12 @@
-/* PPT Visual Art Director · DOM extractor v36.0.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
+/* PPT Visual Art Director · DOM extractor v37.0.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
    把「当前已定格的那一页」读成与 schemas/deck.schema.json $defs.extract 同构的节点表，坐标统一在 1280×720 画布内。
    原则：能原生就原生（文字 / 形状 / 线性渐变 / 图片 / 表格 / 图表）；不能原生的才局部栅格，并写明 reason（导出报告披露）。
    栅格层不由本脚本截图：这里只给元素打 data-dkx 标记，由 browser.py 按 layer_id 隔离截图（own / deep / shadow 三种模式）。 */
 (() => {
   'use strict';
-  const CW = 1280, CH = 720;
+  const PG = window.Deck && window.Deck.page;            // v37：画幅只在 deck.js 定义（Python 另有 CANVAS_W/H，由 browser.check_contract 实测对齐）；不再在此第三处硬编码
+  if (!PG) throw new Error('E-RUNTIME extract.js 需要先加载 deck.js（window.Deck.page 是画幅的唯一 JS 来源）');
+  const CW = PG.width_px, CH = PG.height_px;
   const ctx2d = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   const num = (v, d = 0) => { const n = parseFloat(v); return Number.isFinite(n) ? n : d; };
   const r2 = (v) => Math.round(v * 100) / 100;
@@ -300,7 +302,7 @@
       const t = S.querySelector('h1,h2,[data-title]');
       const note = S.querySelector('aside.notes');
       return {
-        index, size, role: S.dataset.role || null, claim: S.dataset.claim || null, density: S.dataset.density || null, weight: S.dataset.weight || null, motion: S.dataset.motion || null, scenes: scenes(), title: t ? t.textContent.trim().replace(/\s+/g, ' ') : '', notes: (note ? note.textContent : S.dataset.notes || '').trim(),
+        index, size, role: S.dataset.role || null, claim: S.dataset.claim || null, density: S.dataset.density || null, weight: S.dataset.weight || null, motion: S.dataset.motion || null, fusion: S.dataset.fusion || null, scenes: scenes(), title: t ? t.textContent.trim().replace(/\s+/g, ' ') : '', notes: (note ? note.textContent : S.dataset.notes || '').trim(),
         nodes, problems, disclosures, counters, resources: resources(),
         fonts: [...new Set(nodes.flatMap((n) => (n.kind === 'text' ? n.paragraphs.flatMap((p) => p.runs.filter((r) => r.fonts).map((r) => r.fonts[0])) : [])))],
       };

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ppt-visual-art-director"
-version = "36.0.0"
+version = "37.0.0"
 description = "HTML 为唯一创作源的演示导出：可编辑 PPTX、图像型 PPTX、PDF。唯一画幅 16:9（1280×720）。"
 readme = "README.md"
 license = { text = "MIT" }

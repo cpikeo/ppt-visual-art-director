@@ -303,6 +303,18 @@ def check_responsive(s: Session, html: Path, roots: List[Path]) -> List[Finding]
     return out
 
 
+CJK_SANS_PROBE = ["Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "WenQuanYi Micro Hei", "Noto Sans SC", "Source Han Sans SC"]
+CJK_SERIF_PROBE = ["Noto Serif CJK SC", "Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", "STSong"]
+
+
+def cjk_installed(page) -> Dict[str, List[str]]:
+    """渲染机上实际已安装的中文字体（canvas 度量：同一字体在两种回退下宽度一致 = 已安装）。v36 只探测无衬线，衬线缺失无从发现。"""
+    return page.evaluate("""([sans, serif]) => { const c = document.createElement('canvas').getContext('2d'), t = 'mmmmmmmmmw汉字测试';
+        const w = (f, base) => { c.font = `72px "${f}", ${base}`; return c.measureText(t).width; };
+        const ok = (l) => l.filter(f => w(f, 'monospace') === w(f, 'serif'));
+        return { sans: ok(sans), serif: ok(serif) }; }""", [CJK_SANS_PROBE, CJK_SERIF_PROBE])
+
+
 def doctor() -> Dict[str, Any]:
     """环境诊断：浏览器能否启动、能否渲染中文、WebGL 是否可用。起不来 = UNVERIFIED（退出码 4）。"""
     info: Dict[str, Any] = {}
@@ -311,9 +323,7 @@ def doctor() -> Dict[str, Any]:
             info["chromium"] = s.version
             ctx = s.browser.new_context(viewport={"width": 320, "height": 200}); pg = ctx.new_page(); pg.set_content("<canvas id=c></canvas>")
             info["webgl"] = pg.evaluate("!!document.getElementById('c').getContext('webgl')")
-            info["cjk_fonts"] = pg.evaluate("""() => { const c = document.createElement('canvas').getContext('2d'), t = 'mmmmmmmmmw汉字测试';
-                const w = (f, base) => { c.font = `72px "${f}", ${base}`; return c.measureText(t).width; };
-                return ['Noto Sans CJK SC', 'Microsoft YaHei', 'PingFang SC', 'WenQuanYi Micro Hei', 'Noto Sans SC', 'Source Han Sans SC'].filter(f => w(f, 'monospace') === w(f, 'serif')); }""")
+            found = cjk_installed(pg); info["cjk_fonts"] = found["sans"]; info["cjk_serif_fonts"] = found["serif"]
             ctx.close()
     except BrowserUnavailable as e:
         info["error"] = {"reason": e.reason, "detail": e.detail, "hint": e.hint}

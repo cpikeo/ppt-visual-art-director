@@ -22,9 +22,11 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # ───────────────────────────── 1. 契约与数据模型 ─────────────────────────────
 
-__version__ = "36.0.0"
-CONTRACT_VERSION = "36"                 # = schemas/deck.schema.json 的 x-contract-version；v33–v35 的 deck 无需修改即可通过（新增字段全部可选）
+__version__ = "37.0.0"
+CONTRACT_VERSION = "37"                 # = schemas/deck.schema.json 的 x-contract-version；v33–v35 的 deck 无需修改即可通过（新增字段全部可选）
 CONTRACT_MIN = 33                       # 兼容下限：deck-meta.schema_version 只允许 CONTRACT_MIN … CONTRACT_VERSION（唯一来源；Schema 的 pattern 由 qa/check-contract.mjs 核对）
+FUSIONS = ("bleed", "cross", "occlude", "edge", "figure")   # v37 data-fusion：全幅出血｜跨边界｜前景遮挡｜有意的明确边界｜摄影与图表融合；Schema $defs.fusion_mode 同名，qa/check-contract.mjs 核对
+BLEED_PX, SEAM_DL = 10, 12.0                  # 近出血容差（px）；图像边缘两侧明度台阶 ΔL* 阈值（经验阈值：只报告可测量事实，不评价美丑）
 ROLES = ("open", "build", "turn", "breathe", "hold", "close")   # Story Spine 页面角色（开放字符串：非标准值只提示）
 
 CANVAS_W, CANVAS_H = 1280, 720          # 唯一画布（px）
@@ -171,6 +173,11 @@ def check_story(meta: dict, docs: List[dict]) -> List[Finding]:
     for k, label in (("audience", "受众"), ("goal", "目标"), ("core_claim", "核心主张")):
         if not str(meta.get(k) or "").strip():
             out.append(Finding("W-STORY", "NOTE", f"deck-meta.{k}（{label}）为空：全稿没有可回扣的叙事锚点", "meta"))
+    vc = meta.get("visual_concept")
+    if not vc:
+        out.append(Finding("W-CONCEPT", "NOTE", "deck-meta.visual_concept 为空：概念没有落成可复核的记录（隐喻、被淘汰的方向、摄影/色彩/字体/动态的理由）", "meta"))
+    elif len(vc.get("rejected") or []) < 2:
+        out.append(Finding("W-CONCEPT", "NOTE", "visual_concept.rejected 少于 2 条：SKILL 要求至少淘汰两个实质不同的方向并写明被淘汰的关系", "meta"))
     ev = nar.get("evidence") or []
     for i, e in enumerate(ev):
         sl = e.get("slide")
@@ -216,6 +223,57 @@ def story_summary(meta: dict, docs: List[dict]) -> dict:
             "gaps": len((meta.get("narrative") or {}).get("gaps") or [])}
 
 
+def _lstar(rgb: Tuple[float, float, float]) -> float:
+    lin = lambda c: (c / 255) / 12.92 if c / 255 <= 0.04045 else (((c / 255) + 0.055) / 1.055) ** 2.4
+    y = 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+    return 116 * (y ** (1 / 3) if y > 0.008856 else 7.787 * y + 16 / 116) - 16
+
+
+def check_fusion(doc: dict, png: bytes) -> Tuple[List[Finding], dict]:
+    """v37 摄影与空间的可测量事实（不评价融合好坏）：大图是否「差一点出血」（W-BLEED）、图像内部边缘两侧的明度台阶 ΔL*（W-SEAM）。
+    作者用 data-fusion 声明构图意图；声明 edge = 这条边是设计，不报 W-SEAM。采样：边界内外各 6px 条带，取边中段 60%，直接读已定格截图（含文字遮挡，故为近似）。"""
+    import io
+    from PIL import Image
+    im = Image.open(io.BytesIO(png)).convert("RGB")
+    k = im.width / CANVAS_W
+    label, declared = f"slide {doc['index'] + 1}", doc.get("fusion")
+    out: List[Finding] = []
+    rec: Dict[str, Any] = {"declared": declared, "images": []}
+    if declared is not None and declared not in FUSIONS:
+        out.append(Finding("W-FUSION", "NOTE", f"data-fusion={declared!r} 不在 {'/'.join(FUSIONS)} 内", label))
+
+    def mean(x0: float, y0: float, x1: float, y1: float) -> Optional[Tuple[float, float, float]]:
+        box = tuple(int(round(v * k)) for v in (max(0, x0), max(0, y0), min(CANVAS_W, x1), min(CANVAS_H, y1)))
+        if box[2] - box[0] < 1 or box[3] - box[1] < 1:
+            return None
+        return im.crop(box).resize((1, 1), Image.BOX).getpixel((0, 0))
+
+    for n in doc["nodes"]:
+        if n["kind"] != "image" or n["w"] * n["h"] < 0.08 * CANVAS_W * CANVAS_H:
+            continue
+        x0, y0, x1, y1 = n["x"], n["y"], n["x"] + n["w"], n["y"] + n["h"]
+        gap = {"left": x0, "top": y0, "right": CANVAS_W - x1, "bottom": CANVAS_H - y1}
+        near = {e: round(d, 1) for e, d in gap.items() if 0 < d < BLEED_PX}
+        seams: Dict[str, float] = {}
+        ys0, ys1 = y0 + 0.2 * n["h"], y0 + 0.8 * n["h"]
+        xs0, xs1 = x0 + 0.2 * n["w"], x0 + 0.8 * n["w"]
+        strips = {"left": ((x0 - 6, ys0, x0, ys1), (x0, ys0, x0 + 6, ys1)), "right": ((x1, ys0, x1 + 6, ys1), (x1 - 6, ys0, x1, ys1)),
+                  "top": ((xs0, y0 - 6, xs1, y0), (xs0, y0, xs1, y0 + 6)), "bottom": ((xs0, y1, xs1, y1 + 6), (xs0, y1 - 6, xs1, y1))}
+        for e, (o, i_) in strips.items():
+            if gap[e] < BLEED_PX:
+                continue
+            a, c = mean(*o), mean(*i_)
+            if a and c:
+                seams[e] = round(abs(_lstar(a) - _lstar(c)), 1)
+        rec["images"].append({"src": str(n["src"])[-60:], "box": [round(x0), round(y0), round(n["w"]), round(n["h"])], "near_bleed_px": near, "seam_dL": seams})
+        if near:
+            out.append(Finding("W-BLEED", "NOTE", f"图像边缘距画布边 {near} px（0 < d < {BLEED_PX}）：要么出血越过边界，要么有明确的边；「差一点出血」几乎总是事故", label))
+        hard = {e: v for e, v in seams.items() if v > SEAM_DL}
+        if hard and declared != "edge":
+            out.append(Finding("W-SEAM", "NOTE", f"图像内部边缘两侧明度台阶 ΔL*={hard}（>{SEAM_DL}）：若这条边是设计，写 data-fusion=\"edge\"；否则回到取景/素材/空间重构（space-fusion.md 三）", label))
+    return out, rec
+
+
 def check_scenes(doc: dict) -> List[Finding]:
     """三维场景契约：Schema 之外只检查跨模块一致性——freeze 策略是否一致、poster 文件是否真实存在。"""
     import urllib.parse
@@ -245,6 +303,8 @@ _CJK_SERIF = {"noto serif cjk sc", "noto serif sc", "source han serif sc", "song
 _GENERIC = {"sans-serif": "Arial", "system-ui": "Arial", "-apple-system": "Arial", "blinkmacsystemfont": "Arial", "ui-sans-serif": "Arial",
             "serif": "Times New Roman", "ui-serif": "Times New Roman", "monospace": "Consolas", "ui-monospace": "Consolas", "cursive": "Arial", "fantasy": "Arial"}
 DEFAULT_EA_SANS, DEFAULT_EA_SERIF = "Microsoft YaHei", "SimSun"
+OFFICE_DEFAULT = {"simsun", "nsimsun", "microsoft yahei", "simhei", "kaiti", "fangsong", "dengxian", "arial", "times new roman", "consolas", "georgia", "calibri", "cambria", "segoe ui", "courier new"}   # Windows Office 随装字体（v37：字体风险分级；Mac 与其他机器仍须实机验证）
+_TYPO: Dict[str, str] = {}          # build_editable 在构建期写入 deck-meta.typography 的 PPTX 字体映射（作者声明，优先于默认映射；CLI --ea-font 仍最优先）
 _CJK_RE = re.compile(r"[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]")
 
 
@@ -257,7 +317,11 @@ def pick_fonts(stack: List[str], ea_override: Optional[str] = None) -> Tuple[str
     if latin is None:
         latin = _GENERIC.get(next((l for l in low if l in _GENERIC), "sans-serif"), "Arial"); subst = True
     serif_hit = any(l in _CJK_SERIF for l in low) or (not any(l in _CJK_SANS for l in low) and "serif" in low and "sans-serif" not in low)
-    ea = ea_override or (DEFAULT_EA_SERIF if serif_hit else DEFAULT_EA_SANS)
+    if subst and serif_hit and _TYPO.get("latin_serif"):
+        latin = _TYPO["latin_serif"]
+    elif subst and not serif_hit and _TYPO.get("latin_sans"):
+        latin = _TYPO["latin_sans"]
+    ea = ea_override or (_TYPO.get("ea_serif") if serif_hit else _TYPO.get("ea_sans")) or (DEFAULT_EA_SERIF if serif_hit else DEFAULT_EA_SANS)
     if not ea_override and any(l in _CJK_SANS | _CJK_SERIF for l in low):
         subst = subst or not any(l == ea.lower() for l in low)
     return latin, ea, subst
@@ -383,7 +447,7 @@ def _fill_paragraph(p, para: dict, lh_px: Optional[float], fonts_seen: Dict[str,
         latin_el = rPr.find(_qn("a:latin"))
         for tag, face in (("a:ea", ea), ("a:cs", latin)):
             e = _lxml().Element(_qn(tag)); e.set("typeface", face); latin_el.addnext(e); latin_el = e
-        fonts_seen.setdefault((r.get("fonts") or ["?"])[0], {"css": (r.get("fonts") or ["?"])[0], "latin": latin, "ea": ea, "substituted": subst})
+        fonts_seen.setdefault((r.get("fonts") or ["?"])[0], {"css": (r.get("fonts") or ["?"])[0], "latin": latin, "ea": ea, "substituted": subst, "office_default": latin.lower() in OFFICE_DEFAULT and ea.lower() in OFFICE_DEFAULT})
         if r.get("strike"):
             rPr.set("strike", "sngStrike")
         if r.get("spacing_px"):
@@ -568,6 +632,7 @@ def build_editable(meta: dict, docs: List[dict], rasters: Dict[Tuple[int, int], 
     """可编辑 PPTX：文字、形状、线性渐变、图片、表格、图表为原生对象；无法原生的元素以局部图像进入，并写入 disclosures。
     docs = 每页 extract.js 输出；rasters[(slide_index, layer_id)] = browser 隔离截图的 PNG。"""
     prs, blank = _new_presentation()
+    _TYPO.clear(); _TYPO.update({k: v for k, v in (meta.get("typography") or {}).items() if k in ("latin_serif", "latin_sans", "ea_serif", "ea_sans") and isinstance(v, str)})
     fonts: Dict[str, dict] = {}
     stats: List[Dict[str, Any]] = []
     for doc in docs:

@@ -30,8 +30,12 @@
 - **跨页延续**：每页构图可以不同，但共享光、材质与一个母题（如贯穿多页的同一条线、同一基线高度）；转折页的明暗反转要有“空间上的理由”（如水涨了），而不是换皮。回扣页重用母题，意义已被前文改变。
 - **渐变、蒙版、模糊、透明度**可以是创作手段，**不得是结构性割裂的补丁**：删掉它，如果割裂回来，说明问题在素材与构图。
 
+## 三″、v37：从空间出发的判断顺序与可测量事实
+**顺序**：内容意义 → 摄影情绪 → 场景环境 → 主光方向 → 整体色彩 → 明度层级 → 空间构图 → 信息融合 → 最终表达。先建立空间，再决定背景板、摄影与其余元素的形式。文字落在照片自带的安静区（雾、暗部、天空），不靠遮罩。页面底色取自照片边缘的实际色值（采样，不另选色板），暗部延续到下一页即跨页连续。
+**图像组合**（`data-fusion`，页面级，可选）：`bleed` 全幅出血｜`cross` 跨边界｜`occlude` 前景遮挡｜`figure` 摄影与图表融合（图表放在照片的暗部/安静区，不做卡片）｜`edge` 这条边是设计（抑制 `W-SEAM`）。
+**可测量事实**（`pptx_engine.check_fusion`，读已定格截图，只报告不评判）：`W-SEAM` 图像内部边缘两侧 6 px 条带的明度台阶 ΔL*>12；`W-BLEED` 大图（≥画布 8%）距画布边 0<d<10 px。报告 `pages[].fusion.images[].seam_dL / near_bleed_px` 保留数值。v37 对照实测：同一内容的「卡片里的矩形图」台阶 ΔL* 36–92，全幅出血版为 0 个内部边缘。**数值低不等于融合好**：光向、色温、材质仍是 [人] 判断。
 ## 四、落点
-- `deck-meta.space_fusion`：`space_concept`（这是个什么空间）、`light`（整稿一个主光向）、`material`、`color_world`、`identity`（页与页共享什么）。字段在 `schemas/deck.schema.json` 的 `$defs.space_fusion`。
+- `deck-meta.space_fusion`（v37 增 `color_relation`：extend｜adjacent｜warm-cool｜accent-echo｜separate）：`space_concept`（这是个什么空间）、`light`（整稿一个主光向）、`material`、`color_world`、`identity`（页与页共享什么）。字段在 `schemas/deck.schema.json` 的 `$defs.space_fusion`。
 - 素材：`data-asset` 的 `generation.brief`（`lighting` `palette` `material` `text_safe_area`）+ `data-duty`。
 - 图表：颜色走 `color_system.data`（按稳定 id），与背景世界同源；`chart.js` 拒绝与底面对比 < 1.5:1 的系列色（`E-CHART`）。
 - 导出：纯 CSS 的线性渐变导出为原生渐变；径向渐变、`::before/::after` 纹理、`box-shadow`、`filter` 等以**披露的局部图像**进入可编辑 PPTX（报告 `disclosures`），不整页栅格化。

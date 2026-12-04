@@ -41,6 +41,8 @@
 ```
 `chart.js` 须加载（图表）。`data-step="n"` 构建步；`data-m` 入场动效（`motion.md`）。
 
+**v37**：`data-fusion` 与 `deck-meta.visual_concept` / `typography` 见 `space-fusion.md`、`craft.md`；`extract.js` 的画幅读自 `Deck.page`（deck.js 是 JS 侧唯一定义）。
+
 ## 三、导出确定性协议（Export Mode）
 每页：`Deck.show(i)`（终态）→ 等字体与图片解码 → `window.DKExport.settle(i, slideEl)`（作者钩子，可返回 Promise）→ GSAP 有限时间轴 `progress(1)` → CSS/WAAPI 有限动画 `finish()` → 视频 seek 到 `data-export-t`（缺省 0）→ 两帧 rAF → 连续两次截图哈希比较。
 - `Math.random` 在 Export Mode 固定种子；`window.__DK_EXPORT === true` 可让生成式画面走确定分支。

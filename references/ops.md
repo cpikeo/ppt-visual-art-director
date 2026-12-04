@@ -34,11 +34,12 @@ python scripts/export.py editable-pptx|image-pptx|pdf|all deck.html --out dist [
 三者互不推断。
 
 ## 六、字体
+**v37**：`deck-meta.typography`（`ea_serif` `ea_sans` `latin_serif` `latin_sans`）是作者对 PPTX 字体映射的声明，优先级 `--ea-font` ＞ typography ＞ 引擎默认；报告 `fonts[]` 增 `office_default`（是否为 Windows Office 随装字体）。`FONT-SUBSTITUTION` 会写明 CSS 首选字体与 PPTX 字体不同的数量——此时 PPTX 里的字形、宽度、字重与 HTML/PDF 必然不同，**这是有损映射，不是 bug**。`--doctor` 与导出前检查同时探测中文**衬线**字体（v36 只探测无衬线）：声明了衬线却没有安装 → `W-FONT-RENDER`（UNVERIFIED），因为截图、PDF、图像型 PPTX 里的衬线由回退字体绘制。
 PPTX 每个槽位一个字体：中文取 CSS 栈里第一个 CJK 字体并映射——黑体系（Noto Sans CJK/SC、思源黑体、苹方、HarmonyOS）→ `Microsoft YaHei`，宋体系 → `SimSun`；`--ea-font` 可覆盖。拉丁字体取栈中第一个具名非通用字体，通用族 → Arial / Times New Roman / Consolas。未映射的具名字体原样写入，目标机器是否安装 = UNVERIFIED（报告 `FONT-SUBSTITUTION`）。PPTX 不嵌入字体。**使用开源可商用字体（思源黑体/宋体 SIL OFL），字体文件放进 deck 目录并用 `@font-face` 加载**；系统字体不得分发。
 **PDF 文字**：Chromium 对部分 OTF/CFF 中文字体会把个别汉字写成康熙部首（如“角”“走”），视觉正确但字面检索失败；报告 `W-PDF-RADICALS`。标题检索检查已按此容错。
 
 ## 七、诊断码
-`E-CANVAS` 画幅｜`E-SCHEMA` 契约｜`E-RUNTIME` 页面未就绪｜`E-RESOURCE` 外部/越界资源｜`E-IMAGE` 图片未加载｜`E-FONT` 字体超时｜`E-CHART` 图表解析/颜色｜`E-OVERFLOW` 文字越出画布｜`E-ASSET` 资产（生成图作证据、Schema）｜`E-MOTION-STATE` 终态动效未稳定｜`E-FREEZE-HOOK`｜`E-VIDEO`｜`E-OOXML`｜`E-PAGES`｜`E-IMAGE-PPTX`｜`E-FAKE-EDITABLE`｜`E-WRITE`｜`E-INTERNAL`。`E-BROWSER-CRASH`（退出码 4）。`W-DYNAMIC` / `W-LOOP-FROZEN` / `W-UNSTABLE` / `W-RIGHTS` / `FONT-SUBSTITUTION` / `POWERPOINT-RENDER` 为 UNVERIFIED；`W-ASSET` `W-ASSET-LEGACY` `W-FX` `W-RASTER` 为 NOTE/披露。
+`E-CANVAS` 画幅｜`E-SCHEMA` 契约｜`E-RUNTIME` 页面未就绪｜`E-RESOURCE` 外部/越界资源｜`E-IMAGE` 图片未加载｜`E-FONT` 字体超时｜`E-CHART` 图表解析/颜色｜`E-OVERFLOW` 文字越出画布｜`E-ASSET` 资产（生成图作证据、Schema）｜`E-MOTION-STATE` 终态动效未稳定｜`E-FREEZE-HOOK`｜`E-VIDEO`｜`E-OOXML`｜`E-PAGES`｜`E-IMAGE-PPTX`｜`E-FAKE-EDITABLE`｜`E-WRITE`｜`E-INTERNAL`。`E-BROWSER-CRASH`（退出码 4）。`W-DYNAMIC` / `W-LOOP-FROZEN` / `W-UNSTABLE` / `W-RIGHTS` / `FONT-SUBSTITUTION` / `POWERPOINT-RENDER` 为 UNVERIFIED；`W-FONT-RENDER`（v37：渲染机没有任何中文衬线字体）为 UNVERIFIED；`W-ASSET` `W-ASSET-LEGACY` `W-FX` `W-RASTER` 为 NOTE/披露；**v37 新增 NOTE**：`W-SEAM`（图像内部边缘两侧明度台阶 ΔL*>12）｜`W-BLEED`（大图距画布边 0<d<10 px）｜`W-FUSION`（data-fusion 非枚举值）｜`W-CONCEPT`（缺 visual_concept 或被淘汰方向<2）。这些只报告可测量事实，不判断美丑。
 
 ## 八、发行
 **字体随稿**（v34）：中文字体必须随 deck 目录提供并用 `@font-face` 加载（可变字体子集按 `unicode-range` 分片，只带用到的分片），否则无字体的环境渲染为方框，截图与导出都不可信；字体许可（如 OFL）随附。PPTX 里写入的仍是字体栈名，目标机缺字体时的替换 = `UNVERIFIED`。
@@ -55,14 +56,15 @@ PPTX 每个槽位一个字体：中文取 CSS 栈里第一个 CJK 字体并映�
 | `GET /download/<格式>?t=令牌` | 仅当本会话该格式 `done` 且非 BLOCK，且磁盘文件 SHA-256 与报告一致；`Content-Disposition: attachment`，正确 MIME，`X-DK-Verdict`、`X-DK-SHA256` |
 安全：只允许 `127.0.0.1/localhost/::1`（其他地址拒绝启动）；Host 白名单防 DNS rebinding；Origin + 令牌防跨站；响应 `no-store`、`nosniff`、`same-origin`。**输出布局**：每种格式一个子目录 `dist/<格式>/`（各自独立的 `*.export-report.json` 与 `SHA256SUMS`，互不覆盖）。**失败语义**：开始导出前先删除该格式的旧文件；BLOCK/InputError/浏览器不可用 → 422/422/503，无文件可下载；状态只在内存里，服务停止即失效（磁盘产物与报告保留，不再可下载）。UNVERIFIED 照常下载但页面显示风险。PPTX 永远带 `POWERPOINT-RENDER` UNVERIFIED。
 
-## 契约版本与迁移（v36）
-版本只有一个来源：`pptx_engine.__version__`（= SKILL.md = README = pyproject = `web/*` 头注释）；契约号 `CONTRACT_VERSION = "36"` = `deck.schema.json` 的 `x-contract-version`；兼容下限 `CONTRACT_MIN = 33`。`deck-meta.schema_version` 可省略，写了必须在 `CONTRACT_MIN…CONTRACT_VERSION` 内（Python 判定；Schema 的 pattern 与之一致由 `qa/check-contract.mjs` 核对）。
+## 契约版本与迁移（v37）
+版本只有一个来源：`pptx_engine.__version__`（= SKILL.md = README = pyproject = `web/*` 头注释）；契约号 `CONTRACT_VERSION = "37"` = `deck.schema.json` 的 `x-contract-version`；兼容下限 `CONTRACT_MIN = 33`。`deck-meta.schema_version` 可省略，写了必须在 `CONTRACT_MIN…CONTRACT_VERSION` 内（Python 判定；Schema 的 pattern 与之一致由 `qa/check-contract.mjs` 核对）。
 | 从 | 到 v36 需要做什么 |
 | --- | --- |
 | v33 / v34 的 deck | **无需修改**：新增字段（`narrative`、`data-claim/density/weight`、`data-scene`）全部可选，`meta` 与页面节点保持开放；未写 `data-claim` 只产生 `W-STORY` NOTE。建议补 `narrative` 与每页 `data-claim`，三维页补 `data-scene` |
 | 导出产物 | 报告新增 `contract`、`story`；报告本身受 `#/$defs/report` 约束，不合规 = 退出码 1（`E-REPORT`） |
 | v35 的 deck | **无需修改**：`narrative.gaps[]` 的字符串写法依旧合法；v36 新增结构化缺口 `{topic, assumption, impact, evidence_id}`（缺 assumption/impact 只产生 `W-STORY` NOTE）。已用 `registerMotion` 且自行监听 `deck:slide` 启停场景的 deck：删掉自己的启停，改为实现 `freeze` |
-| 不兼容改动 | 只能提升主契约号，并在此表登记迁移步骤；v36 没有不兼容改动 |
+| v36 的 deck | **无需修改**（已用 v36 对照稿实测通过）。v37 新增全部可选：`meta.visual_concept`、`meta.typography`、`space_fusion.color_relation`、页面 `data-fusion`；缺省行为 = 不报错，只在缺 `visual_concept` 时给 `W-CONCEPT` NOTE；字体缺省 = 引擎默认映射并在报告 `fonts[].office_default` 披露 |
+| 不兼容改动 | 只能提升主契约号，并在此表登记迁移步骤；v37 没有不兼容改动 |
 新增诊断码：`W-STORY`/`W-RHYTHM`（NOTE）、`E-STORY-REF`（BLOCK）、`E-SCENE`（BLOCK）、`W-SCENE-POSTER`（UNVERIFIED）、`E-REPORT`（BLOCK）。
 
 ## 回归验证（v36；开发材料，不进入 Skill 分发包）

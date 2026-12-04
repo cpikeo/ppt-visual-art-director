@@ -155,6 +155,8 @@ def run(args: argparse.Namespace) -> int:
                 dp.page.evaluate("DKExtract.clear()")
                 png, stable = dp.stable_screenshot(i)
                 F["html"] += pe.verify_png(png, f"slide {i + 1}")
+                fus_f, fus_rec = pe.check_fusion(doc, png)
+                F["html"] += fus_f
                 if not stable:
                     F["html"].append(Finding("W-UNSTABLE", "UNVERIFIED", f"同一定格状态在 {dp.last_attempts} 次截图内未能连续 3 张一致：画面不具确定性", f"slide {i + 1}"))
                 for r in doc["resources"]:
@@ -168,8 +170,12 @@ def run(args: argparse.Namespace) -> int:
                         pass
                 docs.append(doc); pngs.append(png)
                 pages.append({"slide": i + 1, "title": doc["title"], "role": doc["role"], "state": {k: st[k] for k in ("fonts", "hook", "gsap", "animations", "videos", "motion")},
-                              "stable": stable, "stable_attempts": dp.last_attempts, "screenshot_sha256": sha256_bytes(png), "native": doc["counters"]["native"], "raster": doc["counters"]["raster"]})
+                              "stable": stable, "stable_attempts": dp.last_attempts, "screenshot_sha256": sha256_bytes(png), "native": doc["counters"]["native"], "raster": doc["counters"]["raster"], "fusion": fus_rec,
+                              "raster_regions": [{"layer_id": n["layer_id"], "reason": n["reason"], "box": [round(n["x"]), round(n["y"]), round(n["w"]), round(n["h"])]} for n in doc["nodes"] if n["kind"] == "raster"]})
             F["html"] += pe.check_story(meta, docs)
+            serif_declared = any((f or "").lower() in pe._CJK_SERIF for d in docs for f in d.get("fonts", []))
+            if serif_declared and not br.cjk_installed(dp.page)["serif"]:        # v37：渲染机没有任何中文衬线字体 → 截图/PDF/图像型 PPTX 里的衬线标题实际由回退字体绘制
+                F["html"].append(Finding("W-FONT-RENDER", "UNVERIFIED", "deck 声明了中文衬线字体，但渲染机没有任何已安装的中文衬线字体：HTML 截图、PDF 与图像型 PPTX 中的衬线实际由回退字体绘制，字重与字形不可信", "html"))
             pdf_bytes = dp.pdf() if "pdf" in tasks else None
             F["html"] += dp.runtime_findings()
         finally:
@@ -186,7 +192,7 @@ def run(args: argparse.Namespace) -> int:
         data, info = pe.build_editable(meta, docs, rasters, lambda src: safe_read(src, roots), args.ea_font)
         F["editable-pptx"] += pe.verify_pptx(data, "editable", len(docs), info["slides"])
         F["editable-pptx"].append(Finding("FONT-SUBSTITUTION", "UNVERIFIED" if info["fonts"] else "PASS",
-                                          f"{len(info['fonts'])} 种 CSS 字体写入 PPTX；PowerPoint 机器上是否安装/替换不可在此验证", "pptx", {"fonts": info["fonts"]}))
+                                          f"{len(info['fonts'])} 种 CSS 字体经有损映射写入 PPTX；其中 {sum(1 for f in info['fonts'] if f['css'].lower() not in (f['latin'].lower(), f['ea'].lower()))} 种的 CSS 首选字体与 PPTX 字体不同（字形、宽度、字重会与 HTML/PDF 不一致），{sum(1 for f in info['fonts'] if not f.get('office_default'))} 种不是 Windows Office 随装字体；目标机是否安装/替换不可在此验证", "pptx", {"fonts": info["fonts"]}))
         if rasters:
             F["editable-pptx"].append(Finding("RASTER-DISCLOSURE", "NOTE", f"{len(rasters)} 个局部图像层（原因见 disclosures）；其余为原生对象", "pptx"))
         outputs[f"{stem}.editable.pptx"] = data; extra["editable-pptx"] = info
