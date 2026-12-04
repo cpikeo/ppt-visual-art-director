@@ -22,10 +22,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # ───────────────────────────── 1. 契约与数据模型 ─────────────────────────────
 
-__version__ = "37.0.0"
-CONTRACT_VERSION = "37"                 # = schemas/deck.schema.json 的 x-contract-version；v33–v35 的 deck 无需修改即可通过（新增字段全部可选）
-CONTRACT_MIN = 33                       # 兼容下限：deck-meta.schema_version 只允许 CONTRACT_MIN … CONTRACT_VERSION（唯一来源；Schema 的 pattern 由 qa/check-contract.mjs 核对）
-FUSIONS = ("bleed", "cross", "occlude", "edge", "figure")   # v37 data-fusion：全幅出血｜跨边界｜前景遮挡｜有意的明确边界｜摄影与图表融合；Schema $defs.fusion_mode 同名，qa/check-contract.mjs 核对
+__version__ = "38.0.0"
+CONTRACT_VERSION = "38"                 # = schemas/deck.schema.json 的 x-contract-version；v33–v35 的 deck 无需修改即可通过（新增字段全部可选）
+CONTRACT_MIN = 33                       # 兼容下限：deck-meta.schema_version 只允许 CONTRACT_MIN … CONTRACT_VERSION（唯一来源；Schema 的 pattern 与 x-contract-version 必须同步修改）
+FUSIONS = ("bleed", "cross", "occlude", "edge", "figure")   # data-fusion：全幅出血｜跨边界｜前景遮挡｜有意的明确边界｜摄影与图表融合；Schema $defs.fusion_mode 同名
 BLEED_PX, SEAM_DL = 10, 12.0                  # 近出血容差（px）；图像边缘两侧明度台阶 ΔL* 阈值（经验阈值：只报告可测量事实，不评价美丑）
 ROLES = ("open", "build", "turn", "breathe", "hold", "close")   # Story Spine 页面角色（开放字符串：非标准值只提示）
 
@@ -33,7 +33,10 @@ CANVAS_W, CANVAS_H = 1280, 720          # 唯一画布（px）
 EMU_PER_PX = 9525                        # 1px = 0.75pt = 9525 EMU
 SLIDE_CX, SLIDE_CY = CANVAS_W * EMU_PER_PX, CANVAS_H * EMU_PER_PX   # 12192000 × 6858000
 PDF_W_PT, PDF_H_PT = CANVAS_W * 0.75, CANVAS_H * 0.75               # 960 × 540
-MIN_IMAGE_PX = (1920, 1080)              # 图像型 PPTX 的最小像素（2× 导出为 2560×1440）
+MIN_IMAGE_PX = (2560, 1440)              # 图像型 PPTX 的最小像素（= export.py 要求的 --scale ≥ 2；v38：与 SKILL/ops 文档一致，不再低于文档阈值）
+CHART_VB_W, CHART_LABEL_VB = 640, 20     # web/chart.js 的 viewBox 宽与标签字号（FS.legend/axis/label = 20）：PPTX 原生图表字号由它与图表框实际宽度换算，不另立标准
+MIN_INFO_PT, MIN_CHROME_PT = 14.0, 12.0  # craft.md S0：信息性文字 ≥ 14 pt；非信息 chrome ≥ 12 pt
+CONTRAST_TEXT, CONTRAST_LARGE = 4.5, 3.0 # 采样对比度提示阈值（WCAG 比值；仅报告，不评价设计）
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMAS = ROOT / "schemas"
 
@@ -178,6 +181,10 @@ def check_story(meta: dict, docs: List[dict]) -> List[Finding]:
         out.append(Finding("W-CONCEPT", "NOTE", "deck-meta.visual_concept 为空：概念没有落成可复核的记录（隐喻、被淘汰的方向、摄影/色彩/字体/动态的理由）", "meta"))
     elif len(vc.get("rejected") or []) < 2:
         out.append(Finding("W-CONCEPT", "NOTE", "visual_concept.rejected 少于 2 条：SKILL 要求至少淘汰两个实质不同的方向并写明被淘汰的关系", "meta"))
+    if not str(nar.get("problem") or "").strip():
+        out.append(Finding("W-STORY", "NOTE", "narrative.problem（核心问题）为空：没有写出观众此刻要解决的问题，洞察无从落点", "meta"))
+    if str(meta.get("core_claim") or "").strip() and not str(nar.get("refutable_by") or "").strip():
+        out.append(Finding("W-STORY", "NOTE", "narrative.refutable_by 为空：核心主张没有写明什么证据会推翻它（不可被反驳的主张通常只是口号）", "meta"))
     ev = nar.get("evidence") or []
     for i, e in enumerate(ev):
         sl = e.get("slide")
@@ -204,6 +211,13 @@ def check_story(meta: dict, docs: List[dict]) -> List[Finding]:
     missing = [i + 1 for i, d in enumerate(docs) if not (d.get("claim") or "").strip()]
     if missing and n > 1:
         out.append(Finding("W-STORY", "NOTE", f"{len(missing)}/{n} 页没有 data-claim（本页唯一核心信息）：{missing[:8]}{'…' if len(missing) > 8 else ''}", "meta"))
+    seen: Dict[str, int] = {}
+    for i, d in enumerate(docs):         # 信息去重：同一核心信息出现在两页 = 两页没有各自的叙事职责
+        key = re.sub(r"\s+", "", str(d.get("claim") or "")).lower()
+        if key and key in seen:
+            out.append(Finding("W-STORY", "NOTE", f"第 {seen[key]} 页与第 {i + 1} 页的 data-claim 相同：信息重复，其中一页应推进、转折或删除", f"slide {i + 1}"))
+        elif key:
+            seen[key] = i + 1
     run = 1
     for i in range(1, n):
         a, b = docs[i - 1], docs[i]
@@ -273,6 +287,89 @@ def check_fusion(doc: dict, png: bytes) -> Tuple[List[Finding], dict]:
             out.append(Finding("W-SEAM", "NOTE", f"图像内部边缘两侧明度台阶 ΔL*={hard}（>{SEAM_DL}）：若这条边是设计，写 data-fusion=\"edge\"；否则回到取景/素材/空间重构（space-fusion.md 三）", label))
     return out, rec
 
+# ───────────────────────────── v38 排印与可读性：只报告可测量事实 ─────────────────────────────
+
+def chart_pt(n: dict) -> float:
+    """图表文字的 PPTX 字号 = HTML 图表标签在页面上的实际 pt（viewBox 20 × 图表框宽/640 × 0.75），且不低于 14 pt。"""
+    return round(max(MIN_INFO_PT, CHART_LABEL_VB * (n["w"] / CHART_VB_W) * 0.75), 1)
+
+
+def _rel_lum(rgb: Tuple[float, float, float]) -> float:
+    lin = lambda c: (c / 255) / 12.92 if c / 255 <= 0.03928 else (((c / 255) + 0.055) / 1.055) ** 2.4
+    return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+
+
+def _contrast(a: Tuple[float, float, float], b: Tuple[float, float, float]) -> float:
+    x, y = _rel_lum(a), _rel_lum(b)
+    return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+
+
+def check_legibility(doc: dict, png: bytes) -> Tuple[List[Finding], dict]:
+    """字号与对比度的**实测**（不评价设计）：
+    · W-TYPE-SIZE：文字运行的实际 pt（size_px×0.75）；<12 pt UNVERIFIED（低于任何角色下限），12–14 pt NOTE（只有非信息 chrome 可以如此，是否属实是 [人] 判断）；图表标签按缩放后的实际 pt。
+    · W-CONTRAST：文字/图表墨色与**真实截图像素**的对比度——取文字盒内像素的逐通道中位数作背景（文字覆盖面小于一半时近似成立），不读祖先 backgroundColor。仅 NOTE。"""
+    import io
+    from PIL import Image
+    im = Image.open(io.BytesIO(png)).convert("RGB")
+    k = im.width / CANVAS_W
+    label = f"slide {doc['index'] + 1}"
+    out: List[Finding] = []
+    small: List[Tuple[float, str]] = []
+    low: List[Tuple[float, str]] = []
+    min_pt: Optional[float] = None
+
+    def backdrop(n: dict) -> Optional[Tuple[float, float, float]]:
+        box = tuple(int(round(v * k)) for v in (max(0, n["x"]), max(0, n["y"]), min(CANVAS_W, n["x"] + n["w"]), min(CANVAS_H, n["y"] + n["h"])))
+        if box[2] - box[0] < 2 or box[3] - box[1] < 2:
+            return None
+        c = im.crop(box); c.thumbnail((32, 32))
+        px = list(c.getdata())
+        return tuple(sorted(p[ch] for p in px)[len(px) // 2] for ch in range(3))  # type: ignore[return-value]
+
+    def hex_rgb(h: str) -> Tuple[float, float, float]:
+        h = h.lstrip("#"); return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+    for n in doc["nodes"]:
+        if n["kind"] == "text":
+            runs = [r for p in n["paragraphs"] for r in p["runs"] if str(r.get("t", "")).strip()]
+            if not runs:
+                continue
+            bg = backdrop(n)
+            for r in runs:
+                pt = r["size_px"] * 0.75
+                min_pt = pt if min_pt is None else min(min_pt, pt)
+                txt = str(r["t"]).strip()[:14]
+                if pt < MIN_INFO_PT - 0.05:
+                    small.append((pt, txt))
+                if bg is not None and r.get("color") and re.fullmatch(r"#?[0-9A-Fa-f]{6}", str(r["color"])):
+                    a = float(r.get("alpha", 1) or 1)
+                    fg = hex_rgb(r["color"]); eff = tuple(fg[i] * a + bg[i] * (1 - a) for i in range(3))
+                    ratio = _contrast(eff, bg)  # type: ignore[arg-type]
+                    big = pt >= 24 or (pt >= 18.5 and r.get("bold"))
+                    if ratio < (CONTRAST_LARGE if big else CONTRAST_TEXT):
+                        low.append((ratio, f"{txt}（{ratio:.1f}:1，{pt:.0f}pt）"))
+        elif n["kind"] == "chart" and n.get("resolved"):
+            html_pt = CHART_LABEL_VB * (n["w"] / CHART_VB_W) * 0.75
+            min_pt = html_pt if min_pt is None else min(min_pt, html_pt)
+            if html_pt < MIN_INFO_PT - 0.05:
+                small.append((html_pt, f"图表标签（图表框宽 {n['w']:.0f}px）"))
+            bg, ink = backdrop(n), (n["resolved"].get("ink") or "").lstrip("#")
+            if bg is not None and re.fullmatch(r"[0-9A-Fa-f]{6}", ink):
+                ratio = _contrast(hex_rgb(ink), bg)
+                if ratio < CONTRAST_TEXT:
+                    low.append((ratio, f"图表标签（{ratio:.1f}:1）"))
+    hard = [x for x in small if x[0] < MIN_CHROME_PT - 0.05]
+    soft = [x for x in small if x[0] >= MIN_CHROME_PT - 0.05]
+    if hard:
+        out.append(Finding("W-TYPE-SIZE", "UNVERIFIED", f"{len(hard)} 处文字 < {MIN_CHROME_PT:g} pt（最小 {min(h[0] for h in hard):.1f} pt）：{[h[1] for h in hard[:4]]}；低于 craft.md 任何角色的下限", label))
+    if soft:
+        out.append(Finding("W-TYPE-SIZE", "NOTE", f"{len(soft)} 处文字在 {MIN_CHROME_PT:g}–{MIN_INFO_PT:g} pt：{[h[1] for h in soft[:4]]}；只有非信息 chrome 可以如此，信息性文字应 ≥ {MIN_INFO_PT:g} pt（[人] 判断）", label))
+    if low:
+        low.sort(key=lambda x: x[0])
+        out.append(Finding("W-CONTRAST", "NOTE", f"{len(low)} 处文字与其下真实像素的对比度低于阈值（文字 {CONTRAST_TEXT}:1 / 大字 {CONTRAST_LARGE}:1）：{[x[1] for x in low[:4]]}。采样为文字盒内像素中位数，近似；投影下的可读性仍须 [人] 看真实渲染", label))
+    rec = {"min_pt": round(min_pt, 1) if min_pt is not None else None, "below_14pt": len(small), "low_contrast": len(low)}
+    return out, rec
+
 
 def check_scenes(doc: dict) -> List[Finding]:
     """三维场景契约：Schema 之外只检查跨模块一致性——freeze 策略是否一致、poster 文件是否真实存在。"""
@@ -286,6 +383,17 @@ def check_scenes(doc: dict) -> List[Finding]:
         fs = (sc.get("freeze") or {}).get("strategy")
         if rec.get("freeze_attr") and fs and rec["freeze_attr"] != fs:
             out.append(Finding("E-SCENE", "BLOCK", f"scene[{sid}] freeze.strategy={fs!r} 与元素 data-freeze={rec['freeze_attr']!r} 含义不一致：同一字段只能有一个解释", sc_label))
+        timed = sc.get("renderer") in ("webgl", "three", "canvas", "css3d", "video")
+        if timed and (sc.get("freeze") or {}).get("t") is None:
+            out.append(Finding("W-SCENE-FREEZE", "UNVERIFIED", f"scene[{sid}] 未声明 freeze.t：{sc.get('renderer')} 场景的静态终态没有确定的定格时刻，PPTX/PDF 的画面无法证明与指定状态一致", sc_label))
+        mo = sc.get("motion") or {}
+        if mo.get("loop"):
+            out.append(Finding("W-SCENE-LOOP", "NOTE", f"scene[{sid}] motion.loop=true：无限循环默认不允许；确认离页即停、reduced-motion 进入 freeze 终态", sc_label))
+        cam = sc.get("camera") or {}
+        if cam.get("motion") not in (None, "static") and cam.get("range_deg") is None:
+            out.append(Finding("W-SCENE-CAMERA", "NOTE", f"scene[{sid}] camera.motion={cam.get('motion')} 未声明 range_deg：镜头运动幅度没有上限", sc_label))
+        if timed and sc.get("renderer") != "video" and not (sc.get("lighting") or {}).get("key"):
+            out.append(Finding("W-SCENE-LIGHT", "NOTE", f"scene[{sid}] 没有主光 lighting.key：光向、软硬、色温无法与摄影/整稿主光向互相核对", sc_label))
         u = urllib.parse.urlparse(rec.get("poster_url") or "")
         if u.scheme == "file":
             if not Path(urllib.parse.unquote(u.path)).is_file():
@@ -541,7 +649,7 @@ def _add_table(slide, n: dict, fonts_seen: dict, ea_override: Optional[str]) -> 
         cell.margin_left, cell.margin_top, cell.margin_right, cell.margin_bottom = (Emu(_emu(v)) for v in c["pad"])
         cell.vertical_anchor = {"top": MSO_ANCHOR.TOP, "middle": MSO_ANCHOR.MIDDLE, "bottom": MSO_ANCHOR.BOTTOM}[c["valign"]]
         tf = cell.text_frame
-        tf.paragraphs[0].font.size = Pt(8)
+        tf.paragraphs[0].font.size = Pt(14)
         for i, para in enumerate(c["paragraphs"]):
             _fill_paragraph(tf.paragraphs[0] if i == 0 else tf.add_paragraph(), para, None, fonts_seen, ea_override)
         if c["fill"]:
@@ -573,6 +681,7 @@ def _add_chart(slide, n: dict) -> None:
     from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
     from pptx.util import Pt
     c, R = n["chart"], n["resolved"]
+    cpt = chart_pt(n)                        # v38：原生图表文字 ≥ 14 pt，与 craft.md 一致（v37 为 10.5 pt，低于自身标准）
     d, kind = c["data"], R["kind"]
     ink = (R.get("ink") or "#000000").lstrip("#").upper()
     surface = (R.get("surface") or "#FFFFFF").lstrip("#").upper()
@@ -584,18 +693,18 @@ def _add_chart(slide, n: dict) -> None:
     gf = slide.shapes.add_chart(ct, _emu(n["x"]), _emu(n["y"]), _emu(n["w"]), _emu(n["h"]), cd)
     ch = gf.chart
     ch.has_title = False
-    ch.font.size = Pt(10.5); ch.font.color.rgb = RGBColor.from_string(ink)
+    ch.font.size = Pt(cpt); ch.font.color.rgb = RGBColor.from_string(ink)
     ch.has_legend = bool(R["legend"])
     if ch.has_legend:
         ch.legend.position = XL_LEGEND_POSITION.RIGHT; ch.legend.include_in_layout = False
-        ch.legend.font.size = Pt(10.5); ch.legend.font.color.rgb = RGBColor.from_string(ink)
+        ch.legend.font.size = Pt(cpt); ch.legend.font.color.rgb = RGBColor.from_string(ink)
     plot = ch.plots[0]
     unit = R.get("unit") or ""
     plot.has_data_labels = bool(R["data_labels"])
     if plot.has_data_labels:
         dl = plot.data_labels
         dl.show_value = True
-        dl.font.size = Pt(10.5); dl.font.color.rgb = RGBColor.from_string(ink)
+        dl.font.size = Pt(cpt); dl.font.color.rgb = RGBColor.from_string(ink)
         dl.number_format = "#,##0.##" + (f'"{unit}"' if unit else ""); dl.number_format_is_linked = False
     if kind in ("pie", "donut"):
         for i, cat in enumerate(d["categories"]):
@@ -617,7 +726,7 @@ def _add_chart(slide, n: dict) -> None:
         grid = RGBColor.from_string(_mix(surface, ink, 0.15))
         va.major_gridlines.format.line.color.rgb = grid
         for ax in (va, ca):
-            ax.tick_labels.font.size = Pt(10.5); ax.tick_labels.font.color.rgb = RGBColor.from_string(ink)
+            ax.tick_labels.font.size = Pt(cpt); ax.tick_labels.font.color.rgb = RGBColor.from_string(ink)
             ax.format.line.color.rgb = grid
     cs = ch._chartSpace                      # 图表区/绘图区透明：背景由页面承担，保持空间连续
     etree = _lxml()

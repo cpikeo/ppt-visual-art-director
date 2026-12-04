@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
 description: 做/评审演示（汇报、路演、发布、融资、品牌、产品、学术、展览）：先定受众、洞察、叙事与原创视觉概念，再做艺术指导（空间关系、构图、色彩推导、光影、材质、图片叙事、数据图表、动态），以 HTML 为唯一创作源，导出可编辑 PPTX、图像型 PPTX 与 PDF。唯一画幅 16:9（1280×720）。不做纯文案、Word，也不改既有 PPTX（可读其内容当素材重做）。
-version: 37.0.0
+version: 38.0.0
 ---
 
 # PPT 视觉艺术指导
@@ -30,20 +30,20 @@ version: 37.0.0
 **发现问题，回到对应层级解决**（六层顺序）：①内容与信息架构 → ②结构与主导关系 → ③空间与节奏 → ④排印与层级 → ⑤图像与色彩 → ⑥工艺与细节。局部阴影、渐变、装饰、换色不得掩盖上层结构问题；排版故障先诊断文案长度 → 容器尺寸 → 信息层级 → 排版关系 → 字体。
 
 **Background Space Fusion（核心判断，见 `space-fusion.md`）**：背景、主体、材质、光线、文字、图表是同一个连续空间；处置顺序 **更换素材 → 调整素材 → 重构空间 → 局部融合 → 删除素材**；禁止用渐变、蒙版、模糊、透明度掩盖结构性割裂。
-**v37 空间优先（见 `space-fusion.md` 三″）**：内容意义 → 摄影情绪 → 场景环境 → 主光方向 → 整体色彩 → 明度层级 → 空间构图 → 信息融合；先建空间，再决定背景板、摄影、图表的形式。文字落在照片自带的安静区；页面底色取自照片边缘采样；图表放进照片的暗部而不是卡片。页面用 `data-fusion` 声明图像组合；`W-SEAM` / `W-BLEED` 只报告可测量的明度台阶与近出血，不评判美丑。
-**v37 原创概念与排印**：概念写入 `deck-meta.visual_concept`（`idea` `metaphor` `default_avoided` ≥2 条 `rejected` `rationale`）；标题写观点、摄影给情绪、正文给证据；中文衬线标题 40–56 px，层级靠角色反差；PPTX 字体映射写入 `deck-meta.typography` 并披露为有损映射。
+**空间优先（见 `space-fusion.md` 三″）**：内容意义 → 摄影情绪 → 场景环境 → 主光方向 → 整体色彩 → 明度层级 → 空间构图 → 信息融合；先建空间，再决定背景板、摄影、图表的形式。文字落在照片自带的安静区；页面底色取自照片边缘采样；图表放进照片的暗部而不是卡片。页面用 `data-fusion` 声明图像组合；`W-SEAM` / `W-BLEED` 只报告可测量的明度台阶与近出血，不评判美丑。
+**原创概念与排印**：概念写入 `deck-meta.visual_concept`（`idea` `metaphor` `default_avoided` ≥2 条 `rejected` `rationale`）；标题写观点、摄影给情绪、正文给证据；中文衬线标题 40–56 px，层级靠角色反差；PPTX 字体映射写入 `deck-meta.typography` 并披露为有损映射。
 **构图是判断，不是版式**（见 `design.md` 四）：内容量 → 页面职责 → 信息秩序 → 主导关系 → 空间构成 → 视觉形式；**Field ＞ Line ＞ Type ＞ Box**，不用卡片墙与均匀网格组织全部页面。
-**排版是整体关系**（见 `craft.md` 二）：六种字体角色；字族、字重、字距、行距、行长、断行一起设计；中文标题主动断行，数字与单位不拆；不靠放大制造冲击、不靠缩字解决过载。
+**排版是整体关系**（见 `craft.md` 二）：六种字体角色；字族、字重、字距、行距、行长、断行一起设计；中文标题主动断行，数字与单位不拆；不靠放大制造冲击、不靠缩字解决过载。**字号以导出实况为准**：PPTX 原生图表文字 ≥ 14 pt，信息性文字实测 < 14 pt 报 `W-TYPE-SIZE`，对比度取真实截图像素（`W-CONTRAST`），孤字报 `W-ORPHAN`（见 `craft.md` 二′）。
 **色彩是推导，不是选板**（见 `craft.md` 三）：事实基础 → 使用环境 → 原创概念 → 色彩世界 → 颜色职责 → 色彩预算 → 页面应用 → 媒介校准。世界／结构／事件三层是判断工具；巧克力、科技融资、自然保护区不得共用一套颜色。
 **图片是叙事，不是配图**（见 `imagery.md`）：先定整组图片的叙事关系，再选单张；每张承担 解释｜证明｜展示｜营造｜叙事 之一，承担不了就删。
 **图表是信息设计**（见 `craft.md`）：标题说发现，图呈现证据，图注说口径，正文说意义；数据色身份全稿一致。
 **反趋同**：把「高级、极简、未来感、电影感」转成决策——主体是什么｜怎样组织｜主体与背景关系｜重心｜光从哪来｜材质｜色彩分配｜怎样避开行业默认视觉。动笔前的**七问**与两个候选方向见 `design.md`二（Originality Intelligence）。
 
-## 一′、内容理解与 Story Spine（v35 起：先于一切视觉；数据落点 `deck-meta.narrative`）
-**内容模型（顺序不可跳）**：受众与环境 → 演示目标 → 核心问题 → 内容事实 → 洞察 → 核心主张 → 支撑证据 → 叙事结构 → 页面职责 → 视觉表达。每份演示动笔前必须写清七项并落进 `deck-meta`：**Audience**（`audience`）｜**Goal**（`goal`）｜**Core Claim**（`core_claim`）｜**Insight**（`narrative.insight`）｜**Evidence**（`narrative.evidence[]`，每条标 `kind`：`fact` 事实｜`inference` 推断｜`opinion` 观点｜`unknown` 未知，事实必须有 `source`，并指向 `slide`）｜**Gap**（`narrative.gaps[]`，所有 `unknown` 必须在此登记；可写一句话，或 v36 结构化 `{topic, assumption, impact}`——采用了什么最小假设、影响哪些结论必须披露）｜**Decision**（`narrative.decision`）。**不得编造数字、案例、来源与结论**；推断不能写成事实，未知不能用修辞填平。
+## 一′、内容理解与 Story Spine（先于一切视觉；数据落点 `deck-meta.narrative`；方法细则见 `design.md`「内容理解链」）
+**内容理解链（v38，顺序不可跳）**：**Audience → Goal → Problem → Facts → Insight → Core Claim → Evidence → Gap → Decision → Story Spine**，之后才是页面职责与视觉表达。先把资料分成 事实｜推断｜观点｜未知，再分 重要｜支持｜背景｜无效（无效的不进 deck）；洞察 = 原有认知与证据之间的差距；**核心主张必须能被反驳**（`narrative.refutable_by` 写出什么证据会推翻它）；核心问题写进 `narrative.problem`。每份演示动笔前必须写清七项并落进 `deck-meta`：**Audience**（`audience`）｜**Goal**（`goal`）｜**Core Claim**（`core_claim`）｜**Insight**（`narrative.insight`）｜**Evidence**（`narrative.evidence[]`，每条标 `tier`：`key｜support｜background`，并标 `kind`：`fact` 事实｜`inference` 推断｜`opinion` 观点｜`unknown` 未知，事实必须有 `source`，并指向 `slide`）｜**Gap**（`narrative.gaps[]`，所有 `unknown` 必须在此登记；可写一句话，或 v36 结构化 `{topic, assumption, impact}`——采用了什么最小假设、影响哪些结论必须披露）｜**Decision**（`narrative.decision`）。**不得编造数字、案例、来源与结论**；推断不能写成事实，未知不能用修辞填平。
 **Story Spine（页面角色 `data-role`）**：`open` 建立视觉世界、问题与核心悬念｜`build` 逐步积累事实、证据与逻辑｜`turn` 改变认知、视角或结论｜`breathe` 给观众消化信息的空间｜`hold` 保留关键结论、给予理解时间｜`close` 回扣核心主张并形成行动落点。**不强制顺序**：由目标决定结构（问题→方案、论证、时序、决策、案例…），禁止把全稿变成内容罗列。
-**页面级信息组织（每页 `data-claim` = 本页唯一核心信息；另写 `data-density` low|medium|high、`data-weight` light|medium|heavy、`data-motion` stillness|hybrid|motion）**：先答六问——本页唯一核心信息｜对整份叙事的贡献｜需要证明或解释什么｜观众先看到什么、再理解什么｜与前后页的关系｜静态还是动态揭示。**标题表达结论，主体呈现证据，注释解释口径，正文传递意义。** 复杂内容先编辑、合并、拆分，不靠压字号或加卡片。
-**整稿节奏**：把信息密度、视觉重量、空间尺度、静动、章节过渡、高潮与停顿、首尾回扣当作六条曲线来排，而不是逐页各自好看。连续 4 页角色/密度/重量都相同 = `W-RHYTHM`；全稿没有 turn/hold/breathe、首页不是 open、末页不是 close、页面缺 `data-claim` = `W-STORY`（均为 NOTE：只报告可测量事实，叙事好坏仍是 [人] 判断；证据 `slide` 超出页数 = `E-STORY-REF` BLOCK）。
+**页面级信息组织（每页 `data-claim` = 本页唯一核心信息；另写 `data-density` low|medium|high、`data-weight` **light|medium|heavy（唯一枚举，不再有 1–5）**、`data-motion` stillness|hybrid|motion）**：先答六问——本页唯一核心信息｜对整份叙事的贡献｜需要证明或解释什么｜观众先看到什么、再理解什么｜与前后页的关系｜静态还是动态揭示。**标题表达结论，主体呈现证据，注释解释口径，正文传递意义。** 复杂内容先编辑、合并、拆分，不靠压字号或加卡片。
+**整稿节奏**：把信息密度、视觉重量、空间尺度、静动、章节过渡、高潮与停顿、首尾回扣当作六条曲线来排，而不是逐页各自好看。连续 4 页角色/密度/重量都相同 = `W-RHYTHM`；全稿没有 turn/hold/breathe、首页不是 open、末页不是 close、页面缺 `data-claim` = `W-STORY`；两页 `data-claim` 相同 = 信息重复，缺 `narrative.problem` / `refutable_by` 同为 `W-STORY`（均为 NOTE：只报告可测量事实，叙事好坏仍是 [人] 判断；证据 `slide` 超出页数 = `E-STORY-REF` BLOCK）。
 
 ## 二、整体性检查与停止
 五种检查用于**发现问题，不打分**：①去文字（纯视觉构成仍成立？）②缩略图（全稿身份与节奏连续？）③灰度（明度、焦点、层级清楚？）④观看距离（按投影尺寸读中文）⑤内容依据（章节、颜色、强调都有事实依据？）。
@@ -62,7 +62,7 @@ version: 37.0.0
 THINK 想清四卡与空间概念并淘汰候选 → BUILD **样页先行**（开场页、最密的一页、转折页先渲染，校准字阶、明度、光向、色彩世界，再展开）→ VERIFY 工程（导出报告）｜视觉（已生成 ≠ 已渲染 ≠ 已观察 ≠ 已评审）｜人。发现实质缺陷 → 判因（回到六层之一）→ 定点修 → 只复看受影响页。
 
 ## 五、HTML 与三种模式（详见 `web.md`；演示运行时契约见 `web.md` 一′）
-Design Mode `?design`｜Presentation Mode（完整动态演示）｜Export Mode `?export`（确定性静态终态）。GSAP、Three.js/WebGL、Canvas、视频、高级 CSS 都可用，导出不约束创作；**PPTX/PDF 导出的是静态终态，不等于 HTML 原生动画**。库、**字体**与素材放 deck 目录内，导出期不联网。Presentation Mode 是完整演示：滚轮/触控板/键盘/触屏/总览/演讲者/全屏/URL 历史/动效控制共用一个导航入口。canvas/video/iframe 声明 `data-freeze`，否则导出报告 UNVERIFIED。三维场景把空间、材质、光线、镜头、运动与冻结写成 `data-scene`（契约见 `web.md` 三′、`motion.md` 九），工具栏 ⇩ / 键 `D` 打开下载面板（需 `serve`）。**场景生命周期（v36）**：Canvas/WebGL/GSAP 场景用 `Deck.registerMotion(slide,{pause,play,replay[,freeze]})` 注册后，由运行时统一接管——离页即停、标签页隐藏即停、回翻与 reduced-motion 进入 `freeze` 终态；Design Mode 同样提供 `Deck` 并派发 `deck:ready`。无限循环动画默认不允许：场景应在终态停止渲染。
+Design Mode `?design`｜Presentation Mode（完整动态演示）｜Export Mode `?export`（确定性静态终态）。GSAP、Three.js/WebGL、Canvas、视频、高级 CSS 都可用，导出不约束创作；**PPTX/PDF 导出的是静态终态，不等于 HTML 原生动画；原生 PowerPoint 动画导出 = 不支持（没有实现，也没有声明）**。每个动作的 Purpose / Trigger / Timing / Interruption / Reduced Motion / Fallback 见 `motion.md` 十。库、**字体**与素材放 deck 目录内，导出期不联网。Presentation Mode 是完整演示：滚轮/触控板/键盘/触屏/总览/演讲者/全屏/URL 历史/动效控制共用一个导航入口。canvas/video/iframe 声明 `data-freeze`，否则导出报告 UNVERIFIED。三维场景把空间、材质、光线、镜头、运动与冻结写成 `data-scene`（契约见 `web.md` 三′、`motion.md` 九），工具栏 ⇩ / 键 `D` 打开下载面板（需 `serve`）。**场景生命周期（v36）**：Canvas/WebGL/GSAP 场景用 `Deck.registerMotion(slide,{pause,play,replay[,freeze]})` 注册后，由运行时统一接管——离页即停、标签页隐藏即停、回翻与 reduced-motion 进入 `freeze` 终态；Design Mode 同样提供 `Deck` 并派发 `deck:ready`。无限循环动画默认不允许：场景应在终态停止渲染。
 
 ## 六、命令（唯一入口）
 ```bash
@@ -85,5 +85,5 @@ python scripts/export.py serve deck.html --out dist [--host 127.0.0.1 --port 876
 | 页面元素 → 节点表 | `web/extract.js` |
 | 版本号 | `pptx_engine.__version__`（= SKILL.md = README = pyproject = web 头注释） |
 | 运行时行为（滚轮所有权、键盘、点击、历史、总览、动效控制、场景生命周期、下载面板） | `web/deck.js`；说明在 `web.md` 一′ |
-| 契约号与兼容下限 | `pptx_engine.CONTRACT_VERSION / CONTRACT_MIN`；`qa/check-contract.mjs` 核对 Schema 与各文件一致 |
+| 契约号与兼容下限 | `pptx_engine.CONTRACT_VERSION`（= Schema `x-contract-version` = `asset_types.json.contract_version`）/ `CONTRACT_MIN`；发行前按 `ops.md`「发行前核对清单」人工核对 |
 | 设计判断 | 本文件 + `references/`。**只有代码里存在的检查才有诊断码**；文档里未标码的要求都是 [人] 判断 |

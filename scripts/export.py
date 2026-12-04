@@ -67,7 +67,7 @@ def resolve_inputs(deck: str, root: Optional[str], out: str, name: Optional[str]
     if o.is_symlink():
         raise InputError("--out 不得是符号链接")
     o = o.resolve()
-    # v33：只保护 skill 的受控目录。v32 把整个 skill 目录树都禁掉，导致文档规定的 cases/<案例>/export 无法由本工具产出。
+    # 只保护 skill 的受控目录（scripts/ web/ references/ schemas/）；deck 与 --out 可以放在 skill 目录内的其他位置。
     protected = [pe.ROOT / n for n in PROTECTED_DIRS]
     if o == Path(o.anchor) or o in d.parents or o == pe.ROOT or o in pe.ROOT.parents \
             or any(o == q or q in o.parents for q in protected):
@@ -157,6 +157,8 @@ def run(args: argparse.Namespace) -> int:
                 F["html"] += pe.verify_png(png, f"slide {i + 1}")
                 fus_f, fus_rec = pe.check_fusion(doc, png)
                 F["html"] += fus_f
+                leg_f, leg_rec = pe.check_legibility(doc, png)          # v38：字号与真实像素对比度（只报告测量值）
+                F["html"] += leg_f
                 if not stable:
                     F["html"].append(Finding("W-UNSTABLE", "UNVERIFIED", f"同一定格状态在 {dp.last_attempts} 次截图内未能连续 3 张一致：画面不具确定性", f"slide {i + 1}"))
                 for r in doc["resources"]:
@@ -170,7 +172,7 @@ def run(args: argparse.Namespace) -> int:
                         pass
                 docs.append(doc); pngs.append(png)
                 pages.append({"slide": i + 1, "title": doc["title"], "role": doc["role"], "state": {k: st[k] for k in ("fonts", "hook", "gsap", "animations", "videos", "motion")},
-                              "stable": stable, "stable_attempts": dp.last_attempts, "screenshot_sha256": sha256_bytes(png), "native": doc["counters"]["native"], "raster": doc["counters"]["raster"], "fusion": fus_rec,
+                              "stable": stable, "stable_attempts": dp.last_attempts, "screenshot_sha256": sha256_bytes(png), "native": doc["counters"]["native"], "raster": doc["counters"]["raster"], "fusion": fus_rec, "legibility": leg_rec,
                               "raster_regions": [{"layer_id": n["layer_id"], "reason": n["reason"], "box": [round(n["x"]), round(n["y"]), round(n["w"]), round(n["h"])]} for n in doc["nodes"] if n["kind"] == "raster"]})
             F["html"] += pe.check_story(meta, docs)
             serif_declared = any((f or "").lower() in pe._CJK_SERIF for d in docs for f in d.get("fonts", []))

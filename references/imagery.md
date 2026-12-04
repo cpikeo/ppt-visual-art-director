@@ -43,3 +43,14 @@
 - 图片按 `object-fit` / `object-position` 与祖先裁剪换算为原生 `srcRect`；圆角与圆形图用原生 `roundRect` / `ellipse` 几何。
 - 局部放大请预裁成独立素材（PPT 内失去再裁切，须在交付说明披露）。
 - 图的 duotone / 融合只是复核信号，不代表好看；融合判断见 `space-fusion.md`。
+
+## 六、整组图片的艺术指导（v38：先于单张）
+先写一张**整组摄影语言**，再逐张出简报（写在 `deck-meta.space_fusion` 的 `light` / `material` / `identity` 与每张 `data-asset.generation.brief`）：
+| 维度 | 整组决定 | 逐张变化 |
+| --- | --- | --- |
+| 景别 | 远景｜中景｜近景｜特写的序列要与叙事节拍对应（open 多远景，证明多近景/特写） | 相邻两页景别不同；整组不全是同一构图 |
+| 镜头与透视 | 焦段感、视角高度、透视收敛度、主体占比 | 主体位置与取景方向可变，视线朝向服务读路 |
+| 光 | 一个主光向、主/辅/轮廓/环境光、色温与明度区间 | 不得页页换光向；阴影必须能指回光源 |
+| 材质 | 来源于主题的真实材质、纹理、反射、粗糙度 | 材质在跨页间连续，不是每页换一种质感 |
+| 空间 | 焦点、景深、环境关系、负空间与文字安全区 | 文字落在照片自带的安静区，不靠蒙版 |
+**职责先于画面**：每张只承担 解释｜证明｜展示｜营造｜叙事 之一。**证明类必须是真实素材**，生成图登记为证据 = `E-ASSET`（BLOCK）。生成简报写结构化字段（`asset_types.json` 的 15 个字段：主体 `subject`、概念 `concept`、构图 `composition`、焦点 `focal_point`、负空间 `negative_space`、光 `lighting`、材质 `material`、景别与镜头 `camera_language`、文字安全区 `text_safe_area`…），不是堆叠 cinematic / luxury / editorial。**空间割裂先改素材、取景、尺度、光影与材质，不用蒙版、模糊、浓重渐变掩盖。** 机器只报告 `W-SEAM`/`W-BLEED`/`W-ASSET`/`W-RIGHTS` 这些可测量或可登记的事实；整组是否连贯是 [人] 判断。

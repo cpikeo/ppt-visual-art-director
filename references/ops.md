@@ -11,7 +11,7 @@ python scripts/export.py editable-pptx|image-pptx|pdf|all deck.html --out dist [
 ## 一、文件职责
 | 文件 | 职责 |
 | --- | --- |
-| `scripts/export.py` | 唯一 CLI；参数；任务编排；路径安全（输入必须是 .html、`--root` 内；`--out` 不得是根、deck 的上级、skill 目录自身及其上级、`scripts/ web/ references/ schemas/ .git/` 之内或符号链接，因此 `cases/<案例>/export` 是合法输出位置；文件名白名单）；原子写入（同目录临时文件 → fsync → `os.replace`，异常清理）；报告；SHA-256 |
+| `scripts/export.py` | 唯一 CLI；参数；任务编排；路径安全（输入必须是 .html、`--root` 内；`--out` 不得是根、deck 的上级、skill 目录自身及其上级、`scripts/ web/ references/ schemas/ .git/` 之内或符号链接，因此 deck 与输出目录可以放在 skill 目录内的其他位置；文件名白名单）；原子写入（同目录临时文件 → fsync → `os.replace`，异常清理）；报告；SHA-256 |
 | `scripts/browser.py` | Chromium；资源锁；确定性定格；DOM 提取调用；截图；栅格层隔离截图；PDF 打印渲染；响应式 16:9 检查；`doctor` |
 | `scripts/pptx_engine.py` | 画幅常量与数据模型（`Finding`）；Schema 校验；资产检查；字体映射；可编辑 / 图像型 PPTX；PPTX/PDF/PNG 完整性验证；PDF 渲染对照 |
 
@@ -44,7 +44,7 @@ PPTX 每个槽位一个字体：中文取 CSS 栈里第一个 CJK 字体并映�
 ## 八、发行
 **字体随稿**（v34）：中文字体必须随 deck 目录提供并用 `@font-face` 加载（可变字体子集按 `unicode-range` 分片，只带用到的分片），否则无字体的环境渲染为方框，截图与导出都不可信；字体许可（如 OFL）随附。PPTX 里写入的仍是字体栈名，目标机缺字体时的替换 = `UNVERIFIED`。
 
-正式包只含：`SKILL.md`、`references/`、`schemas/`、`web/`、`scripts/`（3 个 .py）、`pyproject.toml`、`LICENSE`、`README.md`。QA 样稿、测试脚本、开发报告不入包；真实案例放仓库 `cases/<案例名>/`（`deck.html`、`assets/`、`export/` 三种交付物与报告、`screenshots/`、README），不入正式包。案例的 `export/` 由 `python scripts/export.py all cases/<案例>/deck.html --root . --out cases/<案例>/export --screenshots` 复现。版本号：`pptx_engine.__version__` = `SKILL.md` = `README.md` = `pyproject.toml` = `web/*` 头注释（发行前 `grep` 核对）。发行前重新统计 `*.py` 数量。
+正式包只含（v38 目标结构，**不含任何测试、案例、QA、基准或开发报告**）：`SKILL.md`、`references/`、`schemas/`、`web/`、`scripts/`（3 个 .py）、`pyproject.toml`、`LICENSE`、`README.md`。QA 样稿、测试脚本、开发报告、案例与截图不入包。版本号：`pptx_engine.__version__` = `SKILL.md` = `README.md` = `pyproject.toml` = `web/*` 头注释（发行前 `grep` 核对）。发行前重新统计 `*.py` 数量。
 
 ## 本地预览与导出服务（`serve`，v35）
 `python scripts/export.py serve deck.html --out dist [--host 127.0.0.1 --port 8765 --name NAME --root DIR --scale 2]`：浏览器里的静态 HTML 不能调用本机 Python，所以由 `export.py` 内置一个只绑回环地址的 HTTP 服务（标准库，**不新增 Python 文件，不引入服务框架**），页面下载面板（`web/deck.js`）通过它调用**同一个 `run()`**。
@@ -56,16 +56,18 @@ PPTX 每个槽位一个字体：中文取 CSS 栈里第一个 CJK 字体并映�
 | `GET /download/<格式>?t=令牌` | 仅当本会话该格式 `done` 且非 BLOCK，且磁盘文件 SHA-256 与报告一致；`Content-Disposition: attachment`，正确 MIME，`X-DK-Verdict`、`X-DK-SHA256` |
 安全：只允许 `127.0.0.1/localhost/::1`（其他地址拒绝启动）；Host 白名单防 DNS rebinding；Origin + 令牌防跨站；响应 `no-store`、`nosniff`、`same-origin`。**输出布局**：每种格式一个子目录 `dist/<格式>/`（各自独立的 `*.export-report.json` 与 `SHA256SUMS`，互不覆盖）。**失败语义**：开始导出前先删除该格式的旧文件；BLOCK/InputError/浏览器不可用 → 422/422/503，无文件可下载；状态只在内存里，服务停止即失效（磁盘产物与报告保留，不再可下载）。UNVERIFIED 照常下载但页面显示风险。PPTX 永远带 `POWERPOINT-RENDER` UNVERIFIED。
 
-## 契约版本与迁移（v37）
-版本只有一个来源：`pptx_engine.__version__`（= SKILL.md = README = pyproject = `web/*` 头注释）；契约号 `CONTRACT_VERSION = "37"` = `deck.schema.json` 的 `x-contract-version`；兼容下限 `CONTRACT_MIN = 33`。`deck-meta.schema_version` 可省略，写了必须在 `CONTRACT_MIN…CONTRACT_VERSION` 内（Python 判定；Schema 的 pattern 与之一致由 `qa/check-contract.mjs` 核对）。
+## 契约版本与迁移（v38）
+版本只有一个来源：`pptx_engine.__version__`（= SKILL.md = README = pyproject = `web/*` 头注释）；契约号 `CONTRACT_VERSION = "38"` = `deck.schema.json` 的 `x-contract-version`；兼容下限 `CONTRACT_MIN = 33`。`deck-meta.schema_version` 可省略，写了必须在 `CONTRACT_MIN…CONTRACT_VERSION` 内（Python 判定；Schema 的 pattern 上限与 `x-contract-version` 必须与 `CONTRACT_VERSION` 同步修改，发行前人工核对一次）。
 | 从 | 到 v36 需要做什么 |
 | --- | --- |
 | v33 / v34 的 deck | **无需修改**：新增字段（`narrative`、`data-claim/density/weight`、`data-scene`）全部可选，`meta` 与页面节点保持开放；未写 `data-claim` 只产生 `W-STORY` NOTE。建议补 `narrative` 与每页 `data-claim`，三维页补 `data-scene` |
 | 导出产物 | 报告新增 `contract`、`story`；报告本身受 `#/$defs/report` 约束，不合规 = 退出码 1（`E-REPORT`） |
 | v35 的 deck | **无需修改**：`narrative.gaps[]` 的字符串写法依旧合法；v36 新增结构化缺口 `{topic, assumption, impact, evidence_id}`（缺 assumption/impact 只产生 `W-STORY` NOTE）。已用 `registerMotion` 且自行监听 `deck:slide` 启停场景的 deck：删掉自己的启停，改为实现 `freeze` |
 | v36 的 deck | **无需修改**（已用 v36 对照稿实测通过）。v37 新增全部可选：`meta.visual_concept`、`meta.typography`、`space_fusion.color_relation`、页面 `data-fusion`；缺省行为 = 不报错，只在缺 `visual_concept` 时给 `W-CONCEPT` NOTE；字体缺省 = 引擎默认映射并在报告 `fonts[].office_default` 披露 |
-| 不兼容改动 | 只能提升主契约号，并在此表登记迁移步骤；v37 没有不兼容改动 |
-新增诊断码：`W-STORY`/`W-RHYTHM`（NOTE）、`E-STORY-REF`（BLOCK）、`E-SCENE`（BLOCK）、`W-SCENE-POSTER`（UNVERIFIED）、`E-REPORT`（BLOCK）。
+| v37 的 deck | **无需修改**。v38 新增全部可选：`narrative.problem` / `narrative.refutable_by` / `evidence[].tier`、`scene.motion.{trigger,easing,path,interrupt,reverse,reduced,fallback}`；新增 NOTE/UNVERIFIED 诊断码见下。**唯一的收紧**：`data-weight` 只接受 `light｜medium｜heavy`（Schema 早已如此，旧文档曾写 1–5；写数字的 deck 会 `E-SCHEMA`，请改为 light/medium/heavy）。报告新增 `pages[].legibility`；`$defs.report` 改为 `additionalProperties:false`，代码输出与 Schema 不一致会 `E-REPORT` |
+| 不兼容改动 | 只能提升主契约号，并在此表登记迁移步骤；v38 没有新增不兼容的 deck 字段 |
+v38 新增诊断码：`W-TYPE-SIZE`（文字实测 < 14 pt NOTE；< 12 pt UNVERIFIED）｜`W-CONTRAST`（文字/图表墨色与**真实截图像素**中位数的对比度低于 4.5:1，大字 3:1；NOTE）｜`W-ORPHAN`（末行只剩一个字；NOTE）｜`W-SCENE-FREEZE`（UNVERIFIED）｜`W-SCENE-LOOP` `W-SCENE-CAMERA` `W-SCENE-LIGHT`（NOTE）；`W-STORY` 增：缺 `narrative.problem`、缺 `refutable_by`、两页 `data-claim` 相同。
+既有：`W-STORY`/`W-RHYTHM`（NOTE）、`E-STORY-REF`（BLOCK）、`E-SCENE`（BLOCK）、`W-SCENE-POSTER`（UNVERIFIED）、`E-REPORT`（BLOCK）。
 
-## 回归验证（v36；开发材料，不进入 Skill 分发包）
-`qa/` 只在仓库里：`check-contract.mjs`（版本、Python 文件数、references 数、Schema 兼容下限一致）｜`poster.mjs`（从 Export Mode 终态帧生成 `data-scene.poster`）｜`verify.mjs`（对 `serve` 起的页面做真实 Chromium 回归：键盘/历史、鼠标滚轮、CDP 合成触控板、快速翻页、场景离页即停与标签页隐藏即停、Reduced Motion 终态逐像素一致、WebGL 失效降级、总览、三种模式、下载面板隔离、三种格式真实下载与哈希、服务拒绝无令牌/伪造 Host、失败清理、非 16:9 拒绝、PPTX 原生对象、PDF 文字提取）｜`package.sh`（生成正式 Skill 包，排除 `cases/` `qa/` `.git`）。每项结果 PASS｜BLOCK｜UNVERIFIED，写入 `cases/<案例>/evidence/verify-results.json`；没有执行的外部环境（PowerPoint、真实触控板、投影、Safari/Firefox）以 `external:*` 记 UNVERIFIED。状态口径：PASS=完成检查且证据成立｜BLOCK=明确工程错误｜UNVERIFIED=证据不足，不得宣称通过｜NOTE=只提示，不参与门禁（Schema：`finding_status`）。
+## 发行前核对清单（人工，不属于正式包）
+正式包不含任何验证脚本。发行前对真实文件树核对：Python 源文件 = 3 个｜`references/` = 8 份｜版本号一致（`pptx_engine.__version__` = SKILL.md = README.md = pyproject.toml = `web/*` 头注释 = Schema `$comment`）｜契约号一致（`CONTRACT_VERSION` = `x-contract-version` = `asset_types.json.contract_version`）｜文档里引用的每个路径都真实存在｜没有 tests/qa/cases/fixtures/eval/benchmark 目录与截图、报告、导出产物。核对的是文件事实；PowerPoint 实机、目标机字体、投影效果仍是 [人] 与 UNVERIFIED。

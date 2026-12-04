@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · Web Presentation runtime v37.0.0
+/* PPT Visual Art Director · Web Presentation runtime v38.0.0
    Contract: <section class="slide" data-role data-transition data-notes> … elements with data-m (motion) / data-step (build).
    Content is visible by default (no JS → slides stack as a readable page); motion is layered on by WAAPI, so a JS failure never hides content.
    State separation: EXPORT (?export) is URL-only and static; IMMERSIVE follows the real fullscreenchange. They never read each other. */
@@ -572,7 +572,7 @@ function designMode() {
   const r = document.documentElement; r.classList.add('dk-design');
   const mkGuides = (s) => { const g = document.createElement('div'); g.className = 'dk-guides'; g.setAttribute('aria-hidden', 'true'); s.append(g); };
   slides.forEach((s, i) => { s.dataset.dkIndex = i + 1; mkGuides(s); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'g' || e.key === 'G') r.classList.toggle('dk-show-guides'); });
+  document.addEventListener('keydown', (e) => { if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return; if (e.key === 'g' || e.key === 'G') r.classList.toggle('dk-show-guides'); });   // v38：输入控件与浏览器快捷键不被参考线开关抢占
   let vis = -1;
   /* v36：Design Mode 也提供 window.Deck 的最小公共面（mode / count / index / errors / reducedMotion / registerMotion / show）并派发 deck:ready，
      作者脚本（Deck.registerMotion 的 Canvas/WebGL/GSAP 场景）因此在三种模式下行为一致：进入视口 → replay（reduced-motion 则 freeze），离开视口 → pause。 */

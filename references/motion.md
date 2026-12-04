@@ -36,7 +36,7 @@ Narrative Arc → Scene → Sequence → Beat → Action → Hold → Transition
 `data-mstate`：pending → revealing → settled（无动画对象 = visible）。一个对象的一个动态通道只由运行时的 WAAPI 写入；作者 CSS 不得再写同一通道（`@keyframes` / `transition` 属性必须在白名单内：`transform opacity clip-path stroke-dashoffset`）。每个新动画给元素换令牌，旧动画的完成回调不得覆盖新状态；`settle()`（快速翻页、返回、`Deck.show`、减少动态）一律取消动画并落到 settled 终态。内容默认可见，不用 CSS 预先隐藏内容；JS 失败回落终态。
 
 ## 六、无障碍与降级 [机]
-`prefers-reduced-motion`：运行时不创建任何 `data-m` 动画（**作者自写的 GSAP / Canvas / Three.js 不受运行时管辖，须自己判断 `matchMedia('(prefers-reduced-motion: reduce)')` 并直接落到终态**——V33 案例初版漏了这一条），且逐步揭示由演讲者控制、静态终态含全部信息（不是只关 transition）。`?still` 与 `?export`：全部终态 + 即时切换；`?design`：Design Mode，整稿纵向铺开并随滚动触发动效。无 JavaScript：每页标题与内容可读。动画不承载唯一信息；不自动循环、不闪烁（drift 为单向慢位移）。导出器实测：终态无 revealing/pending、无运行时错误、4 个窗口尺寸下画布恒为 1280×720（`export.py` 的 RESPONSIVE-16x9）。
+`prefers-reduced-motion`：运行时不创建任何 `data-m` 动画（**作者自写的 GSAP / Canvas / Three.js 不受运行时管辖，须自己判断 `matchMedia('(prefers-reduced-motion: reduce)')` 并直接落到终态**——这是最常被漏掉的一条），且逐步揭示由演讲者控制、静态终态含全部信息（不是只关 transition）。`?still` 与 `?export`：全部终态 + 即时切换；`?design`：Design Mode，整稿纵向铺开并随滚动触发动效。无 JavaScript：每页标题与内容可读。动画不承载唯一信息；不自动循环、不闪烁（drift 为单向慢位移）。导出器实测：终态无 revealing/pending、无运行时错误、4 个窗口尺寸下画布恒为 1280×720（`export.py` 的 RESPONSIVE-16x9）。
 
 ## 六′、控制接口（v34，`deck.js` 唯一入口）
 工具栏的 ⏸/▶ 与 ↻ **只在“真实可控”时出现**，由 `Deck.motion` 与 `Deck.registerMotion` 统一管辖：
@@ -58,4 +58,18 @@ Narrative Arc → Scene → Sequence → Beat → Action → Hold → Transition
 **性能与降级**：模型/纹理按需加载；渲染分辨率 ≤ 2× DPR；页面离开即停止循环；canvas 写 `data-poster`（总览缩略图与 WebGL 缓冲不可读时使用）；`prefers-reduced-motion` 与导出只渲染 `freeze.t` 的一帧；暂停/继续/重播必须通过 `Deck.registerMotion` 对应真实可控的循环。
 
 ## 九′、Reduced Motion 与生命周期（v36）
-Reduced Motion 不是关掉 CSS transition：**整个动态系统进入静态终态**——已注册的场景调用 `freeze`（同步绘制 `freeze.t` 帧），之后不再有渲染循环。三个终态必须是同一帧：动态播完 = Reduced Motion = Export Mode（`qa/verify.mjs` 逐像素比较，容忍 ±2 的 GPU 舍入）。一次性的 reveal 在终态停止 `requestAnimationFrame`；需要持续的环境运动（`loop:true`）必须有叙事理由，并提供暂停。离页、标签页隐藏、回翻都由 `Deck` 的生命周期调用，作者只实现 `pause / play / replay / freeze` 四个函数。
+Reduced Motion 不是关掉 CSS transition：**整个动态系统进入静态终态**——已注册的场景调用 `freeze`（同步绘制 `freeze.t` 帧），之后不再有渲染循环。三个终态必须是同一帧：动态播完 = Reduced Motion = Export Mode（开发期可用 `--screenshots` 的逐页定格图与 Reduced Motion 下的 HTML 截图逐像素比较，容忍 ±2 的 GPU 舍入；该比较不属于正式包，也不在导出报告中）。一次性的 reveal 在终态停止 `requestAnimationFrame`；需要持续的环境运动（`loop:true`）必须有叙事理由，并提供暂停。离页、标签页隐藏、回翻都由 `Deck` 的生命周期调用，作者只实现 `pause / play / replay / freeze` 四个函数。
+
+## 十、Motion Art Direction 契约（v38：把「为什么动」写成可检查的记录）
+链条 **Narrative Arc → Scene → Sequence → Beat → Action → Hold → Transition**。一个 Action 必须能回答下表；`data-scene` 的 `motion` 对象承载其中需要跨模块核对的部分（字段全部可选，缺省不阻断）：
+| 问 | 字段 / 位置 | 默认 |
+| --- | --- | --- |
+| Purpose 为什么动 | `motion.intent`（focus｜reveal｜compare｜quantify｜connect｜transform｜orient｜atmosphere） | 说不出 = 不动（stillness） |
+| Target / From→To | `motion.from` `motion.to`（`to` = 完整可读终态） | — |
+| Trigger | `motion.trigger`（enter｜step｜click｜scroll｜auto），HTML 页面元素用 `data-m` / `data-step` | enter |
+| Timing / Easing / Path | `motion.duration_s` `motion.easing` `motion.path`；停顿时间 ≥ 本页信息的理解时间 | — |
+| Continuity | 同一对象/线条/镜头跨页延续：写在页内注释「与前后页的关系」，不另立字段 | — |
+| Interruption / Reverse | `motion.interrupt`（jump-to-end｜cancel｜ignore）`motion.reverse`（replay｜rewind｜none） | 中断 = 直接进入终态，不留残留 |
+| Reduced Motion / Fallback | `motion.reduced`（freeze）`motion.fallback`（通常 = `poster`） | freeze 终态；WebGL 不可用 → poster |
+**机器能核对的只有**：`freeze.t` 是否声明（`W-SCENE-FREEZE`，UNVERIFIED）、`loop=true`（`W-SCENE-LOOP`）、镜头运动无 `range_deg`（`W-SCENE-CAMERA`）、3D 场景无主光（`W-SCENE-LIGHT`）、`poster` 是否真实存在（`W-SCENE-POSTER`）。运动是否有叙事价值、节奏是否合适是 [人] 判断。字段被声明 ≠ 运行时已实现：`trigger/easing/path/interrupt/reverse` 是**作者的设计记录**，由作者的场景脚本实现；运行时唯一接管的是 `Deck.registerMotion` 的 pause/play/replay/freeze 生命周期。
+**PPTX/PDF 不含原生动画**：导出的是静态终态；报告不声明、也没有实现 HTML 动画到 PowerPoint 动画的转换，该能力 = 不支持。
