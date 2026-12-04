@@ -1,5 +1,5 @@
-/* PPT Visual Art Director · Web Presentation runtime v26.5.0 (engine only; deck look lives in the deck's own <style>)
-   Contract: stage = deck-meta.page (default 1280×720, set by deck.js as --dk-w/--dk-h/--dk-ar), scaled by --dk-s. Motion tokens are CSS variables so a deck can retune rhythm in one place. */
+/* PPT Visual Art Director · Web Presentation runtime v31.0.0 (engine only; deck look lives in the deck's own <style>)
+   Contract: stage = canvas (fixed 16:9 · 1280×720, set by deck.js as --dk-w/--dk-h/--dk-ar), scaled by --dk-s. Motion tokens are CSS variables so a deck can retune rhythm in one place. */
 :root{--dk-ease-out:cubic-bezier(.16,1,.3,1);--dk-ease-io:cubic-bezier(.76,0,.24,1);--dk-ease-soft:cubic-bezier(.33,1,.68,1);
   --dk-micro:160ms;--dk-base:520ms;--dk-scene:760ms;--dk-ui:#f3f0e8;--dk-ui-bg:rgba(12,14,16,.78);--dk-accent:#e0592a}
 *{box-sizing:border-box}
@@ -38,7 +38,7 @@ html.dk-fs.dk-idle,html.dk-fs.dk-idle *{cursor:none!important}
 .dk-overview{position:fixed;inset:0;z-index:60;background:rgba(8,9,10,.94);display:none;overflow:auto;padding:28px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:18px;align-content:start}
 .dk-overview.is-open{display:grid}
 .dk-thumb{all:unset;cursor:pointer;display:block;color:var(--dk-ui);font:500 12px system-ui}
-.dk-thumb>span{display:block;aspect-ratio:var(--dk-ar,16/9);background:#1a1d20;border:2px solid transparent;border-radius:6px;overflow:hidden;position:relative}
+.dk-thumb>span{display:block;aspect-ratio:16/9;background:#1a1d20;border:2px solid transparent;border-radius:6px;overflow:hidden;position:relative}
 .dk-thumb[aria-current=true]>span,.dk-thumb:focus-visible>span{border-color:var(--dk-accent)}
 .dk-thumb>span>.dk-clone{position:absolute;left:0;top:0;width:var(--dk-w,1280px);height:var(--dk-h,720px);transform-origin:0 0;pointer-events:none;visibility:visible}
 .dk-thumb em{display:block;margin-top:6px;font-style:normal;opacity:.8}
@@ -53,7 +53,7 @@ html.dk-fs.dk-idle,html.dk-fs.dk-idle *{cursor:none!important}
 @media (max-width:1000px){.dk-bar{padding:6px 8px;gap:4px}.dk-dots{display:none}.dk-count{flex:1;text-align:left}}
 @media (prefers-reduced-motion:reduce){.dk-progress,.dk-progress i,.dk-bar,.dk-toast,.dk-dots button::before,.dk-bar button{transition:none!important}}
 @media (max-height:480px) and (orientation:landscape){.dk-bar{padding-top:4px;padding-bottom:calc(4px + env(safe-area-inset-bottom,0px))}.dk-bar button{height:28px}.dk-panel{bottom:14px}.dk-help,.dk-dl{bottom:48px}}
-/* export / print: every slide at its final state (PDF pages are lossless PNG raster, not vector) */
+/* export / print: every slide at its final state (PDF pages are Chromium print output: text stays searchable) */
 html.dk-export,html.dk-export body{overflow:visible;height:auto}
 html.dk-export .dk-bar,html.dk-export .dk-progress,html.dk-export .dk-panel,html.dk-export .dk-help,html.dk-export .dk-overview,html.dk-export .dk-dl,html.dk-export .dk-toast{display:none!important}
 @page{size:1280px 720px;margin:0}
@@ -71,3 +71,17 @@ aside.notes,.dk-clone aside.notes{display:none}
 html:not(.dk-js),html:not(.dk-js) body{overflow:auto;height:auto}
 html:not(.dk-js) .slide{position:relative;visibility:visible;display:block;margin:0 auto 16px;max-width:100%;zoom:min(1,calc(100vw / var(--dk-w,1280px)))}
 html:not(.dk-js) aside.notes{display:block;max-width:var(--dk-w,1280px);margin:0 auto 24px;padding:8px 14px;color:#cfcac0;font:14px/1.6 system-ui,sans-serif}
+
+/* Design Mode（?design）：纵向铺开，等比缩放；参考线只在 Design Mode 出现，不进入 export / print */
+html.dk-design,html.dk-design body{overflow:auto;height:auto;background:#17191c}
+html.dk-design .slide{position:relative;display:block;visibility:visible;margin:24px auto;box-shadow:0 0 0 1px #3a3f46,0 18px 48px rgba(0,0,0,.45);zoom:min(1,calc(100vw / (var(--dk-w,1280px) + 48px)))}
+html.dk-design aside.notes{display:block;max-width:var(--dk-w,1280px);margin:-12px auto 24px;padding:6px 14px;color:#9aa0a8;font:13px/1.6 system-ui,sans-serif}
+.dk-guides{display:none;position:absolute;inset:0;pointer-events:none;z-index:99;background:
+  linear-gradient(90deg,rgba(224,89,42,.9) 0 1px,transparent 1px) 96px 0/1px 100% no-repeat,
+  linear-gradient(90deg,rgba(224,89,42,.9) 0 1px,transparent 1px) calc(100% - 96px) 0/1px 100% no-repeat,
+  linear-gradient(0deg,rgba(224,89,42,.9) 0 1px,transparent 1px) 0 calc(100% - 48px)/100% 1px no-repeat,
+  linear-gradient(0deg,rgba(224,89,42,.9) 0 1px,transparent 1px) 0 48px/100% 1px no-repeat,
+  repeating-linear-gradient(90deg,rgba(255,255,255,.07) 0 1px,transparent 1px 80px),repeating-linear-gradient(0deg,rgba(255,255,255,.07) 0 1px,transparent 1px 80px)}
+html.dk-design.dk-show-guides .dk-guides{display:block}
+.dk-guides::after{content:attr(data-n);position:absolute}
+html.dk-export .dk-guides,.dk-clone .dk-guides{display:none!important}

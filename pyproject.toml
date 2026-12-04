@@ -4,31 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ppt-visual-art-director"
-dynamic = ["version"]
-description = "HTML 为唯一创作源的演示导出与验收引擎：Web、PDF、展示版 PPTX、可编辑 PPTX。唯一服务端执行环境：Python。"
+version = "31.0.0"
+description = "HTML 为唯一创作源的演示导出：可编辑 PPTX、图像型 PPTX、PDF。唯一画幅 16:9（1280×720）。"
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = [
-  "python-pptx>=1.0.2", "lxml>=5.0", "jsonschema>=4.20", "Pillow>=10.0", "numpy>=1.26",
-  "pypdfium2>=4.30", "pypdf>=4.0", "playwright>=1.50",
+  "python-pptx>=1.0.2", "lxml>=5.0", "jsonschema>=4.20", "Pillow>=10.0",
+  "pypdf>=4.0", "pypdfium2>=4.30", "playwright>=1.50",
 ]
 
-[project.scripts]
-ppt-vad = "ppt_vad.cli:main"
-
-# 逻辑包 ppt_vad = 仓库 scripts/ 目录；schemas/ 与 web/ 作为子包随 wheel 安装。
-# 源码树、可编辑安装、wheel 三种运行方式使用同一份源码（core.RESOURCES 唯一判定资源根）。
 [tool.setuptools]
-packages = ["ppt_vad", "ppt_vad.schemas", "ppt_vad.web"]
+py-modules = ["export", "browser", "pptx_engine"]
 
 [tool.setuptools.package-dir]
-ppt_vad = "scripts"
-"ppt_vad.schemas" = "schemas"
-"ppt_vad.web" = "web"
-
-[tool.setuptools.package-data]
-"ppt_vad.schemas" = ["*.json"]
-"ppt_vad.web" = ["*.js", "*.css"]
-
-[tool.setuptools.dynamic]
-version = { attr = "ppt_vad.__version__" }
+"" = "scripts"

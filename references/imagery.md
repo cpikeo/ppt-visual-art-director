@@ -15,9 +15,9 @@
 
 ## 二、资产描述契约（唯一出处 `schemas/asset_types.json`）
 
-15 个字段：`asset_type` `visual_role` `concept` `subject` `composition` `focal_point` `negative_space` `lighting` `palette` `material` `camera_language` `aspect_ratio` `placement` `text_safe_area` `provenance`。写在 `data-asset` 的 `generation.brief`（旧的 `intent / quiet_zone / reject` 仍可用）。
+15 个字段：`asset_type` `visual_role` `concept` `subject` `composition` `focal_point` `negative_space` `lighting` `palette` `material` `camera_language` `aspect_ratio` `placement` `text_safe_area` `provenance`。写在 `data-asset` 的 `generation.brief`。**现代格式是唯一格式**：旧字段 `intent / quiet_zone / reject` 已移除（intent→concept，quiet_zone→text_safe_area），出现只给 NOTE 提示迁移。
 
-**不要求全填**：系统按 `asset_type` 推导能推的——`visual_role`（类型默认）、`aspect_ratio` 与 `placement`（画框）、`provenance`（登记的来源）、`text_safe_area / negative_space`（旧 `quiet_zone`）；推导不出的决定（各类的 `require`）缺失时 `checks` 报 `W-ASSET`，只指出「缺哪些决定」，不评图好坏。可测事实：声明的 `aspect_ratio` 与像素比例偏差 > 3%；`transparent_background: true` 但四角不透明。
+**不要求全填，也不因为填了而告警**：`schemas/asset_types.json` 的 `require` 是必须由作者决定的字段（`a|b` 表示任一即可）；`derive` 是系统可由画框与登记来源推导的字段（`visual_role` `aspect_ratio` `placement` `provenance` `text_safe_area|negative_space`），写了不告警、不写不要求。一份字段完整的新格式简报不产生任何 `W-ASSET`。`aspect_ratio` 描述素材画框，不是演示画幅（演示画幅全局只有 16:9）；声明比例与实际像素比偏差 > 3% 只给 NOTE。
 
 ## 三、工作流
 
@@ -39,7 +39,7 @@
 
 ## 五、与 PowerPoint 的边界
 
-文字用原生文本；简单几何用原生形状；数据用原生图表；复杂摄影、纹理、视觉主体用图像。不为可编辑牺牲关键表现，也不把整页栅格化。
-- 局部放大：`data-crop-zoom` 导出为原生 `srcRect`（PPT 内可再调），**但 LibreOffice 7.4.7 对该 `srcRect` 还原失败（实测 SSIM 0.434，触发硬线 BLOCK），PowerPoint 未验证**。要稳定外观时把局部**预裁成独立素材**（失去 PPT 内调裁切，须在交付说明披露）。
-- 不再支持蒙版预设、柔边、圆形图（会整元素栅格并披露 `W-RASTER`）。
-- 图的 duotone / 融合量测 `S-IMAGE-TONE` 只是复核信号，不代表好看。
+文字用原生文本；简单几何、线性渐变用原生形状；数据用原生图表；复杂摄影、纹理、视觉主体用图像。不为可编辑牺牲关键表现，也不把整页栅格化。
+- 图片按 `object-fit` / `object-position` 与祖先裁剪换算为原生 `srcRect`；圆角与圆形图用原生 `roundRect` / `ellipse` 几何。
+- 局部放大请预裁成独立素材（PPT 内失去再裁切，须在交付说明披露）。
+- 图的 duotone / 融合只是复核信号，不代表好看；融合判断见 `space-fusion.md`。

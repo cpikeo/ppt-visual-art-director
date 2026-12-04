@@ -1,55 +1,117 @@
 # -*- coding: utf-8 -*-
-"""浏览器自动化：Playwright（Python）是唯一的浏览器驱动。启动、资源锁、探针注入、环境诊断（doctor）只在这里。
-浏览器内执行的测量代码在 web/probe.js（Chromium 内的脚本，不是第二套服务端运行时）。"""
+"""browser —— HTML 加载、资源锁、确定性定格、DOM 提取、截图、PDF 打印渲染、浏览器侧验证。
+
+唯一浏览器驱动：Playwright（Chromium）。浏览器内执行的脚本在 web/（deck.js / chart.js / extract.js），是页面内脚本，不是第二套服务端运行时。
+本模块不决定输出路径、不写磁盘：返回 bytes / dict / Finding，由 export.py 落盘。
+
+Export Mode（?export）确定性协议（freeze）：
+  1. Deck.show(i)            切到第 i 页的终态（所有 data-step 可见、无转场、无入场动效）
+  2. 等待字体 / 图片解码     document.fonts.ready + img.decode()；任一失败记录为 BLOCK
+  3. 作者钩子                window.DKExport.settle(i, slideEl)（Three.js / Canvas / WebGL 自行渲染终态帧；可返回 Promise）
+  4. GSAP                    有限时间轴 progress(1)；无限循环时间轴停在 t=0（记录）
+  5. Web Animations / CSS    有限动画 finish()；无限动画 currentTime=0 并暂停（记录）
+  6. 视频                    暂停并 seek 到 data-export-t（缺省 0），等待 seeked
+  7. 两帧 rAF 后读状态；同一页连续两次截图哈希一致 = 稳定（PASS），否则 UNVERIFIED
+  无法可靠静态化的元素（canvas / video / iframe 未声明 data-freeze）→ UNVERIFIED，写入报告，不静默输出。
+"""
 from __future__ import annotations
 
-import json
+import hashlib
 import re
-import shutil
-import subprocess
-import sys
-from typing import Any, Dict, List, Optional, Tuple
+import urllib.parse
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
-from .core import EXIT_UNVERIFIED, WEB_DIR
+from pptx_engine import CANVAS_H, CANVAS_W, ROOT, Finding, InputError, validate_meta, validate_slide_size
 
+WEB_DIR = ROOT / "web"
+EXTRACT_JS = (WEB_DIR / "extract.js").read_text("utf-8")
+LAUNCH_ARGS = ["--force-color-profile=srgb", "--font-render-hinting=none", "--hide-scrollbars", "--disable-lcd-text",
+               "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--autoplay-policy=no-user-gesture-required"]
+# 导出期确定性：Math.random 固定种子（生成式 Canvas / Three.js 粒子可复现）；窗口标记让页面脚本知道自己处于 Export Mode
+INIT_SCRIPT = """
+window.__DK_EXPORT = true;
+(() => { let a = 0x9E3779B9; Math.random = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; })();
+"""
 
-PROBE_JS = (WEB_DIR / "probe.js").read_text("utf-8")
+FREEZE_JS = """
+async ([i, timeoutMs]) => {
+  const out = { index: i, fonts: null, images: { total: 0, failed: [] }, hook: null, gsap: null, animations: { finished: 0, paused_infinite: 0 }, videos: [], motion: {} };
+  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+  if (!window.Deck) throw new Error('window.Deck missing（需要 web/deck.js）');
+  Deck.show(i);
+  const slide = document.querySelectorAll('.slide')[i];
+  try { await withTimeout(document.fonts.ready, timeoutMs); out.fonts = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/["']/g, '')); } catch (e) { out.fonts = 'timeout'; }
+  const imgs = [...slide.querySelectorAll('img')]; out.images.total = imgs.length;
+  await Promise.all(imgs.map(async (im) => { try { await withTimeout(im.decode(), timeoutMs); } catch (e) { if (!(im.complete && im.naturalWidth)) out.images.failed.push((im.currentSrc || im.src || '').slice(-80)); } }));
+  if (window.DKExport && typeof window.DKExport.settle === 'function') { try { await withTimeout(Promise.resolve(window.DKExport.settle(i, slide)), timeoutMs); out.hook = 'settled'; } catch (e) { out.hook = 'error: ' + e.message; } }
+  if (window.gsap) {
+    let fin = 0, loops = 0;
+    gsap.globalTimeline.getChildren(true, true, true).forEach((t) => { try { if (t.repeat && t.repeat() === -1) { t.pause(); t.time(0); loops++; } else { t.progress(1); fin++; } } catch (_) {} });
+    out.gsap = { finished: fin, paused_loops: loops };
+  }
+  slide.getAnimations({ subtree: true }).forEach((a) => {
+    try {
+      const it = a.effect && a.effect.getComputedTiming().iterations;
+      if (it === Infinity) { a.pause(); a.currentTime = 0; out.animations.paused_infinite++; } else { a.finish(); out.animations.finished++; }
+    } catch (_) {}
+  });
+  for (const v of slide.querySelectorAll('video')) {
+    const t = +v.dataset.exportT || 0; v.pause();
+    try { await withTimeout(new Promise((res) => { if (v.readyState >= 2 && Math.abs(v.currentTime - t) < 0.01) return res(); v.addEventListener('seeked', res, { once: true }); v.currentTime = t; }), timeoutMs); out.videos.push({ t, ok: true }); }
+    catch (e) { out.videos.push({ t, ok: false }); }
+  }
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  out.motion = Deck.motionStates;
+  return out;
+}
+"""
+
+RASTER_CSS = {
+    "own": '[data-dkx="{id}:own"]{{visibility:visible!important;color:transparent!important;text-shadow:none!important}}',
+    "deep": '[data-dkx="{id}:deep"],[data-dkx="{id}:deep"] *{{visibility:visible!important}}',
+    "shadow": '[data-dkx="{id}:shadow"]{{visibility:visible!important;background:transparent!important;background-image:none!important;border-color:transparent!important;color:transparent!important;outline:0!important}}',
+}
+BASE_ISOLATE = "html,body,.dk-stage,.dk-viewport,.dk-fit{background:transparent!important}body *{visibility:hidden!important}"
 
 
 class BrowserUnavailable(Exception):
     """浏览器起不来 = 环境 UNVERIFIED（退出码 4），不是稿件问题，也不得视为 PASS。"""
 
-    def __init__(self, info: Dict[str, str]) -> None:
-        self.info = info
-        super().__init__(info.get("detail", "browser unavailable"))
+    def __init__(self, reason: str, detail: str, hint: str) -> None:
+        super().__init__(detail)
+        self.reason, self.detail, self.hint = reason, detail, hint
 
 
-def classify_launch_error(e: BaseException) -> Dict[str, str]:
+def _classify(e: BaseException) -> BrowserUnavailable:
     m = str(e)
     lib = re.search(r"error while loading shared libraries: (\S+?):", m)
     if lib:
-        return {"reason": "ENV_BROWSER_LIBS", "detail": f"缺系统库 {lib.group(1)}", "hint": "Linux: python -m playwright install --with-deps chromium（需 root），或 apt 安装 libnspr4 libnss3 libgbm1 libasound2"}
+        return BrowserUnavailable("ENV_BROWSER_LIBS", f"缺系统库 {lib.group(1)}", "python -m playwright install --with-deps chromium")
     if re.search(r"Executable doesn't exist|playwright install", m, re.I):
-        return {"reason": "ENV_BROWSER_MISSING", "detail": "未安装 Chromium", "hint": "python -m playwright install chromium"}
+        return BrowserUnavailable("ENV_BROWSER_MISSING", "未安装 Chromium", "python -m playwright install chromium")
     if re.search(r"sandbox|EPERM|EACCES", m, re.I):
-        return {"reason": "ENV_BROWSER_SANDBOX", "detail": "沙箱/权限限制", "hint": "以非 root 运行，或检查 user namespace 权限"}
-    return {"reason": "ENV_BROWSER_LAUNCH", "detail": m.split("\n")[0][:200], "hint": "运行 python -m ppt_vad doctor"}
+        return BrowserUnavailable("ENV_BROWSER_SANDBOX", "沙箱/权限限制", "以非 root 运行，或检查 user namespace 权限")
+    return BrowserUnavailable("ENV_BROWSER_LAUNCH", m.split("\n")[0][:200], "python scripts/export.py --doctor")
 
 
 class Session:
-    """一次命令（或一次 release）唯一的 Chromium 实例。"""
+    """一次命令唯一的 Chromium 实例。"""
+
+    def __init__(self, scale: int = 2) -> None:
+        self.scale = scale
 
     def __enter__(self) -> "Session":
         try:
             from playwright.sync_api import sync_playwright
         except ImportError as e:
-            raise BrowserUnavailable({"reason": "ENV_PLAYWRIGHT_MISSING", "detail": "未安装 playwright（Python）", "hint": "pip install -r requirements.txt"}) from e
+            raise BrowserUnavailable("ENV_PLAYWRIGHT_MISSING", "未安装 playwright（Python）", "pip install -e .   （依赖只在 pyproject.toml 声明）") from e
         self._pw = sync_playwright().start()
         try:
-            self.browser = self._pw.chromium.launch()
+            self.browser = self._pw.chromium.launch(args=LAUNCH_ARGS)
         except Exception as e:  # noqa: BLE001
             self._pw.stop()
-            raise BrowserUnavailable(classify_launch_error(e)) from e
+            raise _classify(e) from e
         return self
 
     def __exit__(self, *exc: Any) -> None:
@@ -58,69 +120,186 @@ class Session:
         finally:
             self._pw.stop()
 
+    @property
+    def version(self) -> str:
+        return self.browser.version
 
-def lock_network(ctx: Any, logs: List[str]) -> None:
-    """只放行 file: / data: / blob: / about:；任何 http(s) 请求中止并记入 logs（audit 判 BLOCK）。远程资源会让渲染随网络漂移。"""
-    def handler(route: Any) -> None:
-        logs.append("external-request-blocked: " + route.request.url)
-        route.abort()
-    ctx.route(re.compile(r"^(?!file:|data:|blob:|about:)", re.I), handler)
-
-
-def open_deck(browser: Any, deck_url: str, page_px: Tuple[int, int], w: Optional[int] = None, h: Optional[int] = None,
-              dpr: int = 2, q: str = "export", mobile: bool = False) -> Tuple[Any, Any, List[str]]:
-    ctx = browser.new_context(viewport={"width": w or page_px[0], "height": h or page_px[1]}, device_scale_factor=dpr,
-                              has_touch=mobile, reduced_motion="reduce" if q else "no-preference")
-    ctx.add_init_script(script=PROBE_JS)
-    page = ctx.new_page()
-    logs: List[str] = []
-    lock_network(ctx, logs)
-    page.on("console", lambda m: logs.append(f"{m.type}: {m.text}") if m.type in ("error", "warning") else None)
-    page.on("pageerror", lambda e: logs.append("pageerror: " + str(e)))
-    page.on("requestfailed", lambda r: logs.append("requestfailed: " + r.url))
-    page.goto(deck_url + (f"?{q}" if q else ""), wait_until="load")
-    page.wait_for_selector('html[data-dk-ready="1"]', state="attached", timeout=8000)
-    return ctx, page, logs
+    def open(self, html: Path, roots: List[Path], mode: str = "export", viewport=(CANVAS_W, CANVAS_H)) -> "DeckPage":
+        return DeckPage(self, html, roots, mode, viewport)
 
 
-def doctor(as_json: bool = False) -> int:
-    rows: List[Dict[str, Any]] = []
+class DeckPage:
+    """一份 deck.html 在一个模式下的页面。资源锁：只放行 roots 内的 file://、data:、blob:；其余请求被拦截并记录（导出时 BLOCK）。"""
 
-    def add(required: bool, name: str, ok: bool, detail: str, hint: str = "") -> None:
-        rows.append({"required": required, "name": name, "status": "OK" if ok else ("UNVERIFIED" if required else "MISSING(optional)"),
-                     "detail": detail, **({} if ok else {"hint": hint})})
-
-    v = sys.version_info
-    add(True, "python >= 3.10", v >= (3, 10), f"{v.major}.{v.minor}.{v.micro}", "安装 Python 3.10+")
-    for mod, pipn in (("pptx", "python-pptx"), ("jsonschema", "jsonschema"), ("PIL", "Pillow"), ("lxml", "lxml"), ("numpy", "numpy"),
-                      ("pypdf", "pypdf"), ("pypdfium2", "pypdfium2"), ("playwright", "playwright")):
+    def __init__(self, s: Session, html: Path, roots: List[Path], mode: str, viewport) -> None:
+        self.html, self.roots = html.resolve(), [r.resolve() for r in roots] + [WEB_DIR.resolve()]
+        self.blocked: List[str] = []
+        self.console: List[Dict[str, str]] = []
+        self.failed: List[str] = []
+        self.ctx = s.browser.new_context(viewport={"width": viewport[0], "height": viewport[1]}, device_scale_factor=s.scale,
+                                         reduced_motion="reduce" if mode == "export" else "no-preference", locale="zh-CN", color_scheme="light")
+        self.ctx.add_init_script(INIT_SCRIPT) if mode == "export" else None
+        self.ctx.route("**/*", self._route)
+        self.page = self.ctx.new_page()
+        self.page.on("console", lambda m: self.console.append({"type": m.type, "text": m.text[:300]}) if m.type in ("error", "warning") else None)
+        self.page.on("pageerror", lambda e: self.console.append({"type": "pageerror", "text": str(e)[:300]}))
+        self.page.on("requestfailed", lambda r: self.failed.append(r.url[-120:]))
+        q = {"export": "?export", "design": "?design", "presentation": ""}[mode]
+        self.page.goto(self.html.as_uri() + q, wait_until="load")
         try:
-            __import__(mod)
-            add(True, f"py:{pipn}", True, "import ok")
-        except ImportError:
-            add(True, f"py:{pipn}", False, "missing", "pip install -r requirements.txt（PEP 668 环境请用 venv）")
+            self.page.wait_for_function("document.documentElement.dataset.dkReady !== undefined", timeout=20000)
+        except Exception as e:      # noqa: BLE001
+            self.ctx.close()
+            raise InputError("E-RUNTIME 页面未就绪：须加载 web/deck.js（Web Runtime），且至少有一个 .slide。" + (f" 控制台：{self.console[0]['text']}" if self.console else "")) from e
+        if self.page.evaluate("document.documentElement.dataset.dkReady") == "reject":
+            raise InputError(self.page.evaluate("document.documentElement.dataset.dkReject"))
+        self.page.evaluate("document.fonts.ready.then(() => 1)")
+        self.page.add_script_tag(content=EXTRACT_JS)
+
+    def _route(self, route, request) -> None:
+        u = urllib.parse.urlparse(request.url)
+        if u.scheme in ("data", "blob", "about"):
+            return route.continue_()
+        if u.scheme == "file":
+            p = Path(urllib.parse.unquote(u.path)).resolve()
+            if any(p == r or r in p.parents for r in self.roots):
+                return route.continue_()
+        self.blocked.append(request.url[:160])
+        route.abort()
+
+    def close(self) -> None:
+        self.ctx.close()
+
+    # ── 元数据 / 契约 ──
+    def meta(self) -> dict:
+        import json
+        raw = self.page.evaluate("document.getElementById('deck-meta')?.textContent || ''")
+        try:
+            return json.loads(raw) if raw.strip() else {}
+        except ValueError as e:
+            raise InputError(f"E-SCHEMA deck-meta 不是合法 JSON：{e}") from e
+
+    def slide_count(self) -> int:
+        return self.page.evaluate("window.Deck ? Deck.count : document.querySelectorAll('.slide').length")
+
+    def check_contract(self) -> List[Finding]:
+        """画幅契约：meta.page（非 16:9 → InputError）+ 每页实测尺寸 + 资源锁 + 运行期错误。"""
+        validate_meta(self.meta())
+        out: List[Finding] = []
+        sizes = self.page.evaluate("[...document.querySelectorAll('.slide')].map(s => [s.offsetWidth, s.offsetHeight])")
+        for i, (w, h) in enumerate(sizes):
+            f = validate_slide_size(w, h, i)
+            if f:
+                out.append(f)
+        if not out:
+            out.append(Finding("CANVAS-HTML", "PASS", f"{len(sizes)} 页 .slide 实测均为 {CANVAS_W}×{CANVAS_H}（16:9）", "html"))
+        return out
+
+    def runtime_findings(self) -> List[Finding]:
+        out = []
+        errs = [c for c in self.console if c["type"] in ("error", "pageerror")]
+        out.append(Finding("RUNTIME-CONSOLE", "BLOCK" if errs else "PASS", f"控制台/页面错误 {len(errs)} 条" + (f"：{errs[0]['text']}" if errs else ""), "html", {"errors": errs[:5]}))
+        out.append(Finding("RESOURCE-LOCK", "BLOCK" if self.blocked else "PASS",
+                           f"被拦截的非本地资源 {len(self.blocked)} 个" + (f"：{self.blocked[:3]}（把库/图片放进 deck 目录再引用；导出不联网）" if self.blocked else "（导出期零外部请求）"), "html", {"blocked": self.blocked[:20]}))
+        derr = self.page.evaluate("window.Deck ? Deck.errors : -1")
+        out.append(Finding("RUNTIME-DECK", "PASS" if derr == 0 else "BLOCK", f"deck.js 运行期动效错误 {derr}", "html"))
+        return out
+
+    # ── 定格 / 提取 / 截图 / PDF ──
+    def freeze(self, i: int, timeout_ms: int = 8000) -> Dict[str, Any]:
+        return self.page.evaluate(FREEZE_JS, [i, timeout_ms])
+
+    def freeze_findings(self, st: Dict[str, Any]) -> List[Finding]:
+        sc, out = f"slide {st['index'] + 1}", []
+        if st["images"]["failed"]:
+            out.append(Finding("E-IMAGE", "BLOCK", f"图片未解码：{st['images']['failed']}", sc))
+        if st["fonts"] == "timeout":
+            out.append(Finding("E-FONT", "BLOCK", "字体加载超时（document.fonts.ready）", sc))
+        if st["hook"] and st["hook"].startswith("error"):
+            out.append(Finding("E-FREEZE-HOOK", "BLOCK", f"DKExport.settle 失败：{st['hook']}", sc))
+        if any(not v["ok"] for v in st["videos"]):
+            out.append(Finding("E-VIDEO", "BLOCK", "视频未能 seek 到指定帧", sc))
+        bad = {k: v for k, v in st["motion"].items() if k in ("revealing", "pending")}
+        if bad:
+            out.append(Finding("E-MOTION-STATE", "BLOCK", f"终态仍有未稳定的动效元素：{bad}", sc))
+        loops = st["animations"]["paused_infinite"] + ((st["gsap"] or {}).get("paused_loops", 0))
+        if loops:
+            out.append(Finding("W-LOOP-FROZEN", "UNVERIFIED", f"{loops} 个无限循环动画被定格在 t=0；终态画面代表 t=0，不代表其他时刻", sc))
+        return out
+
+    def extract(self, i: int) -> Dict[str, Any]:
+        return self.page.evaluate("(i) => DKExtract.run(i)", i)
+
+    def _slide_clip(self, i: int) -> Dict[str, float]:
+        r = self.page.evaluate("(i) => { const r = document.querySelectorAll('.slide')[i].getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }", i)
+        return {"x": r[0], "y": r[1], "width": r[2], "height": r[3]}
+
+    def screenshot(self, i: int) -> bytes:
+        """第 i 页（须已 freeze）整页截图：精确 1280×720 CSS px × scale。"""
+        return self.page.screenshot(clip=self._slide_clip(i), animations="disabled", caret="hide", omit_background=False)
+
+    def stable_screenshot(self, i: int):
+        a = self.screenshot(i); b = self.screenshot(i)
+        return a, hashlib.sha256(a).digest() == hashlib.sha256(b).digest()
+
+    def raster_layers(self, i: int, doc: Dict[str, Any]) -> Dict[int, bytes]:
+        """逐个栅格层隔离截图（own / deep / shadow）。透明背景 PNG。"""
+        out: Dict[int, bytes] = {}
+        sc = self._slide_clip(i)
+        for n in doc["nodes"]:
+            if n["kind"] != "raster":
+                continue
+            css = BASE_ISOLATE + RASTER_CSS[n["mode"]].format(id=n["layer_id"])
+            h = self.page.add_style_tag(content=css)
+            try:
+                out[n["layer_id"]] = self.page.screenshot(
+                    clip={"x": sc["x"] + n["x"], "y": sc["y"] + n["y"], "width": max(1, n["w"]), "height": max(1, n["h"])}, omit_background=True, animations="disabled")
+            finally:
+                h.evaluate("e => e.remove()")
+        return out
+
+    def pdf(self) -> bytes:
+        """Chromium 打印渲染：每个 .slide 一页，@page 1280×720 px（= 960×540 pt）。文字保持可搜索。"""
+        n = self.slide_count()
+        for i in range(n):
+            self.freeze(i)
+        self.page.emulate_media(media="print")
+        try:
+            return self.page.pdf(width=f"{CANVAS_W}px", height=f"{CANVAS_H}px", print_background=True, prefer_css_page_size=True,
+                                 margin={"top": "0", "right": "0", "bottom": "0", "left": "0"})
+        finally:
+            self.page.emulate_media(media="screen")
+
+
+def check_responsive(s: Session, html: Path, roots: List[Path]) -> List[Finding]:
+    """Presentation Mode：窗口尺寸只改变舞台缩放；舞台始终 16:9，.slide 内部画布恒为 1280×720。"""
+    out: List[Finding] = []
+    bad: List[str] = []
+    for vw, vh in [(1920, 1080), (1366, 768), (1000, 900), (390, 844)]:
+        dp = s.open(html, roots, "presentation", (vw, vh))
+        try:
+            r = dp.page.evaluate("""() => { const st = document.querySelector('.dk-stage').getBoundingClientRect(); const sl = document.querySelector('.slide.is-active');
+                return { w: st.width, h: st.height, sw: sl.offsetWidth, sh: sl.offsetHeight }; }""")
+            if abs(r["w"] * 9 - r["h"] * 16) > max(2.0, r["w"] * 0.01) or (r["sw"], r["sh"]) != (CANVAS_W, CANVAS_H):
+                bad.append(f"{vw}×{vh}: 舞台 {r['w']:.0f}×{r['h']:.0f}，画布 {r['sw']}×{r['sh']}")
+        finally:
+            dp.close()
+    out.append(Finding("RESPONSIVE-16x9", "BLOCK" if bad else "PASS", "4 个窗口尺寸下舞台均为 16:9、内部画布恒为 1280×720" if not bad else "; ".join(bad), "html"))
+    return out
+
+
+def doctor() -> Dict[str, Any]:
+    """环境诊断：浏览器能否启动、能否渲染中文、WebGL 是否可用。起不来 = UNVERIFIED（退出码 4）。"""
+    info: Dict[str, Any] = {}
     try:
         with Session() as s:
-            add(True, "chromium launch", True, s.browser.version)
+            info["chromium"] = s.version
+            ctx = s.browser.new_context(viewport={"width": 320, "height": 200}); pg = ctx.new_page(); pg.set_content("<canvas id=c></canvas>")
+            info["webgl"] = pg.evaluate("!!document.getElementById('c').getContext('webgl')")
+            info["cjk_fonts"] = pg.evaluate("""() => { const c = document.createElement('canvas').getContext('2d'), t = 'mmmmmmmmmw汉字测试';
+                const w = (f, base) => { c.font = `72px "${f}", ${base}`; return c.measureText(t).width; };
+                return ['Noto Sans CJK SC', 'Microsoft YaHei', 'PingFang SC', 'WenQuanYi Micro Hei', 'Noto Sans SC', 'Source Han Sans SC'].filter(f => w(f, 'monospace') === w(f, 'serif')); }""")
+            ctx.close()
     except BrowserUnavailable as e:
-        add(True, "chromium launch", False, f"{e.info['reason']}: {e.info['detail']}", e.info["hint"])
-    so = shutil.which("soffice")
-    ver = ""
-    if so:
-        try:
-            ver = subprocess.run([so, "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
-        except Exception:  # noqa: BLE001
-            ver = ""
-    add(False, "LibreOffice (PPTX render check)", bool(ver), ver or "未安装：PPTX 真实渲染对照为 UNVERIFIED", "安装 libreoffice-impress")
-    fc = shutil.which("fc-list")
-    cjk = bool(fc and subprocess.run([fc, ":lang=zh"], capture_output=True, text=True).stdout.strip())
-    add(False, "CJK font", cjk, "见 fc-list :lang=zh", "apt install fonts-noto-cjk")
-    bad = [r for r in rows if r["required"] and r["status"] != "OK"]
-    status = "UNVERIFIED" if bad else "OK"
-    if as_json:
-        print(json.dumps({"status": status, "exit_code": EXIT_UNVERIFIED if bad else 0, "checks": rows}, ensure_ascii=False, indent=2))
-    else:
-        for r in rows:
-            print(f"{r['status']:<18} {'[必需]' if r['required'] else '[可选]'} {r['name']} — {r['detail']}" + (f"  → {r['hint']}" if r.get("hint") else ""))
-        print(f"DOCTOR {status}" + ("（环境问题，不是稿件问题；exit 4）" if bad else ""))
-    return EXIT_UNVERIFIED if bad else 0
+        info["error"] = {"reason": e.reason, "detail": e.detail, "hint": e.hint}
+    return info

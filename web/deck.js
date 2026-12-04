@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · Web Presentation runtime v26.5.0
+/* PPT Visual Art Director · Web Presentation runtime v31.0.0
    Contract: <section class="slide" data-role data-transition data-notes> … elements with data-m (motion) / data-step (build).
    Content is visible by default (no JS → slides stack as a readable page); motion is layered on by WAAPI, so a JS failure never hides content.
    State separation: EXPORT (?export) is URL-only and static; IMMERSIVE follows the real fullscreenchange. They never read each other. */
@@ -6,63 +6,22 @@
 'use strict';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const Q = new URLSearchParams(location.search);
-/* 页面几何：deck-meta.page（{width_px,height_px}），缺省与范围来自下面的生成块（limits.json canvas，浏览器读不到该文件）；
-   `audit` 实测 .slide 尺寸 = 导出链解析出的页面，漂移 BLOCK。 */
-/* >>> GENERATED DK_PAGE：由 `python -m ppt_vad contract` 从 schemas/limits.json 生成，禁止手改 */
-const DK_PAGE = {
- "min_px": 320,
- "max_px": 4096,
- "default": {
-  "width_px": 1280,
-  "height_px": 720
- }
-};
-/* <<< GENERATED DK_PAGE */
-/* >>> GENERATED DK_MOTION：由 `python -m ppt_vad contract` 从 schemas/limits.json 生成，禁止手改 */
-const DK_MOTION = {
- "modes": [
-  "stillness",
-  "motion",
-  "hybrid"
- ],
- "intents": [
-  "focus",
-  "reveal",
-  "compare",
-  "quantify",
-  "connect",
-  "transform",
-  "orient",
-  "atmosphere"
- ],
- "states": [
-  "hidden",
-  "pending",
-  "revealing",
-  "visible",
-  "active",
-  "settled",
-  "interrupted"
- ],
- "property_whitelist": [
-  "opacity",
-  "transform",
-  "clipPath",
-  "strokeDashoffset"
- ]
-};
-/* <<< GENERATED DK_MOTION */
-const PAGE = (() => {
-  let p = {}; try { p = JSON.parse(document.getElementById('deck-meta')?.textContent || '{}').page || {}; } catch (_) {}
-  const ok = (v) => Number.isInteger(v) && v >= DK_PAGE.min_px && v <= DK_PAGE.max_px;
-  return ok(p.width_px) && ok(p.height_px) ? { width_px: p.width_px, height_px: p.height_px } : { ...DK_PAGE.default };
+/* 画幅契约（全项目唯一）：16:9，画布 1280×720。没有自定义页面、没有 4:3 兼容、没有自动适配。
+   deck-meta.page 可省略；若写了且不是 1280×720，运行时拒绝加载（显示明确的拒绝页），不拉伸、不裁切、不加留白。
+   窗口尺寸只改变舞台的等比缩放（--dk-s），不改变画布内部布局与导出画幅。 */
+const PAGE = Object.freeze({ width_px: 1280, height_px: 720 });
+const REJECT = (() => {
+  let p; try { p = JSON.parse(document.getElementById('deck-meta')?.textContent || '{}').page; } catch (_) { return null; }
+  if (p === undefined) return null;
+  return p && p.width_px === PAGE.width_px && p.height_px === PAGE.height_px ? null : `deck-meta.page = ${JSON.stringify(p)}；本运行时只接受 16:9（1280×720）。请按 16:9 重新设计，不做拉伸、裁切或留白式兼容。`;
 })();
 {
   const rs = document.documentElement.style;
-  rs.setProperty('--dk-w', PAGE.width_px + 'px'); rs.setProperty('--dk-h', PAGE.height_px + 'px'); rs.setProperty('--dk-ar', PAGE.width_px + ' / ' + PAGE.height_px);
-  const st = document.createElement('style'); st.textContent = `@page{size:${PAGE.width_px}px ${PAGE.height_px}px;margin:0}`; document.head.append(st);
+  rs.setProperty('--dk-w', PAGE.width_px + 'px'); rs.setProperty('--dk-h', PAGE.height_px + 'px'); rs.setProperty('--dk-ar', '16 / 9');
 }
-const EXPORT = Q.has('export');
+/* 三种模式：presentation（默认，完整动态演示）｜design（?design，整稿纵向铺开、网格参考线、动态随滚动触发）｜export（?export，确定性静态终态）。 */
+const EXPORT = Q.has('export'), DESIGN = !EXPORT && Q.has('design');
+const MODE = EXPORT ? 'export' : DESIGN ? 'design' : 'presentation';
 const mqRM = matchMedia('(prefers-reduced-motion: reduce)'), STILL = Q.has('still') || EXPORT;
 let RM = mqRM.matches || STILL;
 mqRM.addEventListener?.('change', () => { RM = mqRM.matches || STILL; if (RM && slides[cur]) { trans.forEach(a => { try { a.finish(); } catch (_) {} }); settle(slides[cur]); } });
@@ -269,8 +228,8 @@ const root = document.documentElement;
 const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement || null;
 function isImmersive() { return !EXPORT && !!fsEl(); }
 const isOpen = (el) => !!el && el.classList.contains('is-open');
-let idleT = 0, hotZone = false, pointerDown = false, lastX = -1, lastY = -1, toastEl, toastT = 0, dlMenu, wheel = { acc: 0, last: 0, dir: 0, lastAbs: 0, until: 0 };
-const HOT_PX = 72, IDLE_MS = 2000, INTERACTIVE = 'a,button,input,textarea,select,summary,[contenteditable],[data-wheel=native],.dk-bar,.dk-panel,.dk-help,.dk-overview,.dk-dl';
+let idleT = 0, hotZone = false, pointerDown = false, lastX = -1, lastY = -1, toastEl, toastT = 0, wheel = { acc: 0, last: 0, dir: 0, lastAbs: 0, until: 0 };
+const HOT_PX = 72, IDLE_MS = 2000, INTERACTIVE = 'a,button,input,textarea,select,summary,[contenteditable],[data-wheel=native],.dk-bar,.dk-panel,.dk-help,.dk-overview';
 function toast(msg) { toastEl.textContent = msg; toastEl.classList.add('is-open'); clearTimeout(toastT); toastT = setTimeout(() => toastEl.classList.remove('is-open'), 2800); live.textContent = msg; }
 async function fullscreen() {
   if (EXPORT) return;
@@ -281,12 +240,12 @@ async function fullscreen() {
   } catch (e) { toast('全屏被浏览器拒绝：' + ((e && e.message) || '需要一次用户操作')); }
 }
 function chromeHeld() {   // 任何一项成立都不得隐藏：面板打开、悬停/键盘焦点在工具栏、按下中、指针在唤出区
-  return isOpen(overview) || isOpen(panel) || isOpen(help) || isOpen(dlMenu) || bar.matches(':hover') || !!bar.querySelector(':focus-visible') || pointerDown || hotZone;
+  return isOpen(overview) || isOpen(panel) || isOpen(help) || bar.matches(':hover') || !!bar.querySelector(':focus-visible') || pointerDown || hotZone;
 }
 function showChrome() { for (const [el, c] of [[bar, 'is-idle'], [progress, 'is-idle'], [root, 'dk-idle']]) if (el.classList.contains(c)) el.classList.remove(c); }
 function hideChrome(force) {
   if (!isImmersive() || (!force && chromeHeld())) return;
-  if (force && (isOpen(overview) || isOpen(panel) || isOpen(help) || isOpen(dlMenu))) return;
+  if (force && (isOpen(overview) || isOpen(panel) || isOpen(help))) return;
   bar.classList.add('is-idle'); progress.classList.add('is-idle'); root.classList.add('dk-idle');
 }
 function wake() {
@@ -331,7 +290,7 @@ function scrollable(el, dx, dy) {
 const WHEEL = { threshold: 80, gap: 160, cooldown: 520, strong: 40 };
 function onWheel(e) {
   if (EXPORT || e.ctrlKey || e.metaKey || e.altKey) return;                 // 缩放（含触控板捏合）不是翻页
-  if (e.target.closest?.('input,textarea,select,[contenteditable],[data-wheel=native],.dk-panel,.dk-overview,.dk-help,.dk-dl')) return;
+  if (e.target.closest?.('input,textarea,select,[contenteditable],[data-wheel=native],.dk-panel,.dk-overview,.dk-help')) return;
   const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1, dx = e.deltaX * k, dy = e.deltaY * k;
   const d = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
   if (!d) return;
@@ -382,31 +341,35 @@ function key(e) {
     Home: () => go(0, { dir: -1 }), End: () => go(slides.length - 1, { dir: 1 }),
     f: fullscreen, F: fullscreen, o: () => openOverview(), O: () => openOverview(), p: togglePanel, P: togglePanel,
     t: () => { startedAt = Date.now(); }, b: () => toggle(black), B: () => toggle(black), '?': () => toggle(help), h: () => toggle(help),
-    Escape: () => { toggle(overview, false); toggle(help, false); toggle(black, false); toggle(dlMenu, false); } }[k];
+    Escape: () => { toggle(overview, false); toggle(help, false); toggle(black, false); } }[k];
   if (m) { e.preventDefault(); m(); }
 }
 
-/* 静态下载：只在页内带有发布清单（gate = PASS 或 PASS_WITH_LIMITATIONS，与 release.decide_gate 同口径；BLOCKED 不出现）、且文件真实存在（HTTP HEAD）时出现；file:// 无法证明存在，不显示。 */
-async function downloads() {
-  let rel; try { rel = JSON.parse(document.getElementById('deck-release')?.textContent || 'null'); } catch (_) { return; }
-  if (EXPORT || !rel || !['PASS', 'PASS_WITH_LIMITATIONS'].includes(rel.gate) || !Array.isArray(rel.files) || !/^https?:$/.test(location.protocol)) return;
-  const ok = [];
-  for (const f of rel.files) {
-    try {
-      const r = await fetch(f.path, { method: 'HEAD', cache: 'no-store' }), len = r.headers.get('content-length');
-      if (r.ok && (!len || !f.bytes || +len === f.bytes || r.headers.get('content-encoding'))) ok.push(f);
-    } catch (_) { /* 不存在就不展示 */ }
-  }
-  if (!ok.length) return;
-  const mb = (n) => (n / 1048576).toFixed(n > 1048576 ? 1 : 2) + ' MB';
-  dlMenu.innerHTML = `<h2>下载（构建期生成 · 已校验${rel.gate === 'PASS_WITH_LIMITATIONS' ? ' · 含披露的限制，见 release.json' : ''}）</h2>` + ok.map((f) => `<a href="${f.path}" download="${f.name}"><b>${f.label || f.name}</b><span>${f.name}${f.bytes ? ' · ' + mb(f.bytes) : ''}</span><code title="SHA-256 ${f.sha256 || ''}">sha256 ${(f.sha256 || '').slice(0, 12)}…</code></a>`).join('');
-  const b = $('[data-a=dl]', bar); b.hidden = false;
+function reject() {
+  const r = document.documentElement; r.dataset.dkReject = REJECT; r.dataset.dkReady = 'reject';
+  console.error('[deck] REJECTED: ' + REJECT);
+  document.body.innerHTML = '';
+  const d = document.createElement('div'); d.setAttribute('role', 'alert');
+  d.style.cssText = 'font:16px/1.7 system-ui,sans-serif;color:#f3f0e8;background:#0b0c0e;min-height:100vh;padding:48px;white-space:pre-wrap';
+  d.textContent = 'PPT Visual Art Director · 画幅被拒绝（E-CANVAS）\n\n' + REJECT;
+  document.body.append(d);
 }
-
+/* Design Mode：整稿纵向铺开，每页 1280×720 等比缩放到窗口宽度；G 切换网格与 96px 安全边距参考线；动效随滚动进入视口触发（不改变版式）。 */
+function designMode() {
+  const r = document.documentElement; r.classList.add('dk-design'); r.dataset.dkReady = '1';
+  const mkGuides = (s) => { const g = document.createElement('div'); g.className = 'dk-guides'; g.setAttribute('aria-hidden', 'true'); s.append(g); };
+  slides.forEach((s, i) => { s.dataset.dkIndex = i + 1; mkGuides(s); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'g' || e.key === 'G') r.classList.toggle('dk-show-guides'); });
+  const io = new IntersectionObserver((ents) => ents.forEach((en) => { if (en.isIntersecting) { settle(en.target); enterMotion(en.target); } }), { threshold: .55 });
+  slides.forEach((s) => io.observe(s));
+}
 function build() {
   const root0 = $('.deck') || document.body;
   slides = $$('.slide', root0);
   if (!slides.length) return;
+  document.documentElement.dataset.dkMode = MODE;
+  if (REJECT) return reject();
+  if (DESIGN) return designMode();
   document.documentElement.classList.add('dk-js'); if (EXPORT) document.documentElement.classList.add('dk-export');
   const mk = (tag, cls, parent = document.body, html = '') => { const e = document.createElement(tag); e.className = cls; e.innerHTML = html; parent.append(e); return e; };
   const vp = mk('div', 'dk-viewport'); fit = mk('div', 'dk-fit', vp); stage = mk('div', 'dk-stage', fit);
@@ -420,9 +383,9 @@ function build() {
   overview = mk('div', 'dk-overview'); overview.setAttribute('role', 'dialog'); overview.setAttribute('aria-label', '页面总览');
   panel = mk('aside', 'dk-panel', document.body, '<h2>演讲者面板</h2><div class="dk-timer">00:00</div><h2>备注</h2><div class="dk-notes"></div><h2>下一页</h2><div class="dk-next"></div><div class="dk-step" style="opacity:.7"></div>');
   help = mk('div', 'dk-help', document.body, '<kbd>→</kbd> <kbd>空格</kbd> 下一步 · <kbd>←</kbd> 上一步 · 滚轮 / 滑动同样翻页<br><kbd>数字+Enter</kbd> 跳页 · <kbd>Home</kbd>/<kbd>End</kbd><br><kbd>O</kbd> 总览 · <kbd>P</kbd> 演讲者 · <kbd>T</kbd> 计时清零<br><kbd>F</kbd> 全屏（鼠标移动或移到底部唤出工具栏）· <kbd>B</kbd> 黑屏 · <kbd>Esc</kbd> 关闭');
-  dlMenu = mk('div', 'dk-dl'); toastEl = mk('div', 'dk-toast'); toastEl.setAttribute('role', 'status');
+  toastEl = mk('div', 'dk-toast'); toastEl.setAttribute('role', 'status');
   black = mk('div', 'dk-black'); live = mk('div', 'dk-live'); live.setAttribute('aria-live', 'polite');
-  bar.onclick = (e) => { const a = e.target.closest('button')?.dataset.a; ({ prev: () => nav(-1, 'button'), next: () => nav(1, 'button'), ov: () => openOverview(), pn: togglePanel, fs: fullscreen, help: () => toggle(help), dl: () => toggle(dlMenu) })[a]?.(); };
+  bar.onclick = (e) => { const a = e.target.closest('button')?.dataset.a; ({ prev: () => nav(-1, 'button'), next: () => nav(1, 'button'), ov: () => openOverview(), pn: togglePanel, fs: fullscreen, help: () => toggle(help) })[a]?.(); };
   document.addEventListener('keydown', key);
   if (!EXPORT) {
     new ResizeObserver(resize).observe(vp);                    // 视口真实尺寸变化（含进入/退出全屏、旋转、地址栏）→ 缩放，不依赖事件先后
@@ -439,8 +402,8 @@ function build() {
     document.addEventListener('focusin', (e) => { if (isImmersive() && bar.contains(e.target) && e.target.matches(':focus-visible')) wake(); });
     addEventListener('blur', () => { clearTimeout(idleT); pointerDown = false; hotZone = false; });             // 失焦：不计时、不卡住按下状态
     addEventListener('focus', () => { resize(); if (isImmersive()) wake(); });
-    const mo = new MutationObserver(() => { if (isImmersive() && (isOpen(overview) || isOpen(panel) || isOpen(help) || isOpen(dlMenu))) wake(); });   // 只观察面板自身：wake() 改的是工具栏/根节点，不会自触发
-    [overview, panel, help, dlMenu].forEach((el) => mo.observe(el, { attributes: true, attributeFilter: ['class'] }));
+    const mo = new MutationObserver(() => { if (isImmersive() && (isOpen(overview) || isOpen(panel) || isOpen(help))) wake(); });   // 只观察面板自身：wake() 改的是工具栏/根节点，不会自触发
+    [overview, panel, help].forEach((el) => mo.observe(el, { attributes: true, attributeFilter: ['class'] }));
   }
   addEventListener('error', fail);
   document.addEventListener('visibilitychange', () => {
@@ -451,7 +414,7 @@ function build() {
   resize();
   const h = parseInt(location.hash.slice(1), 10), saved = +((() => { try { return EXPORT ? 0 : localStorage.getItem('dk:' + location.pathname); } catch (_) { return 0; } })() || 0);
   const start = EXPORT ? 0 : (h ? h - 1 : saved);
-  (document.fonts?.ready || Promise.resolve()).then(() => { resize(); go(start, { instant: true, force: true }); document.documentElement.dataset.dkReady = '1'; downloads(); });
+  (document.fonts?.ready || Promise.resolve()).then(() => { resize(); go(start, { instant: true, force: true }); document.documentElement.dataset.dkReady = '1'; });
   window.Deck = {
     get count() { return slides.length; }, get page() { return { ...PAGE }; }, get index() { return cur; }, get errors() { return errors; }, get maxStep() { return maxStep.slice(); }, get immersive() { return isImmersive(); },
     get chromeHidden() { return bar.classList.contains('is-idle'); }, get busy() { return performance.now() < busyUntil; }, get step() { return step; },

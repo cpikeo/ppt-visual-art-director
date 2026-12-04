@@ -1,28 +1,106 @@
 {
- "_note": "图片资产描述契约的唯一出处（v28）。imagery.py 读取；SKILL.md / imagery.md 只解释判断。require = 必须由作者写、系统推导不出的字段；derive = 系统可自动决定的字段与来源。不是评分，只指出『简报缺哪些决定』。",
- "fields": ["asset_type", "visual_role", "concept", "subject", "composition", "focal_point", "negative_space", "lighting", "palette", "material", "camera_language", "aspect_ratio", "placement", "text_safe_area", "provenance"],
+ "_note": "图片资产简报契约的唯一出处（v31）。require = 必须由作者写、系统推导不出的字段（'a|b' 表示任一即可）；derive = 系统可由画框/登记来源自动决定的字段——写了不告警，不写不要求。aspect_ratio 描述的是素材画框，不是演示画幅（演示画幅全局只有 16:9）。",
+ "fields": [
+  "asset_type",
+  "visual_role",
+  "concept",
+  "subject",
+  "composition",
+  "focal_point",
+  "negative_space",
+  "lighting",
+  "palette",
+  "material",
+  "camera_language",
+  "aspect_ratio",
+  "placement",
+  "text_safe_area",
+  "provenance"
+ ],
  "types": {
   "background": {
-   "label": "PPT 背景图", "visual_role": "环境场：承载空间、气氛与文字",
-   "require": ["concept", "composition", "lighting", "palette", "text_safe_area|negative_space|quiet_zone"],
-   "derive": {"aspect_ratio": "frame", "placement": "frame", "provenance": "asset", "negative_space": "quiet_zone", "text_safe_area": "quiet_zone"}
+   "label": "PPT 背景图",
+   "visual_role": "环境场：承载空间、气氛与文字",
+   "require": [
+    "concept",
+    "composition",
+    "lighting",
+    "palette",
+    "text_safe_area|negative_space"
+   ],
+   "derive": {
+    "aspect_ratio": "frame",
+    "placement": "frame",
+    "provenance": "asset",
+    "negative_space": "text_safe_area|negative_space",
+    "text_safe_area": "text_safe_area|negative_space"
+   }
   },
   "hero": {
-   "label": "主题视觉", "visual_role": "身份主视觉：代表整份演示的概念",
-   "require": ["concept", "subject", "composition", "focal_point", "lighting", "palette", "material", "camera_language"],
-   "derive": {"aspect_ratio": "frame", "placement": "frame", "provenance": "asset", "text_safe_area": "quiet_zone", "negative_space": "quiet_zone"}
+   "label": "主题视觉",
+   "visual_role": "身份主视觉：代表整份演示的概念",
+   "require": [
+    "concept",
+    "subject",
+    "composition",
+    "focal_point",
+    "lighting",
+    "palette",
+    "material",
+    "camera_language"
+   ],
+   "derive": {
+    "aspect_ratio": "frame",
+    "placement": "frame",
+    "provenance": "asset",
+    "text_safe_area": "text_safe_area|negative_space",
+    "negative_space": "text_safe_area|negative_space"
+   }
   },
   "illustration": {
-   "label": "插图 / 独立对象图", "visual_role": "可独立使用的对象，融入页面",
-   "require": ["subject", "composition", "palette", "material"],
-   "derive": {"aspect_ratio": "frame", "placement": "frame", "provenance": "asset"},
-   "measurable": ["transparent_background"]
+   "label": "插图 / 独立对象图",
+   "visual_role": "可独立使用的对象，融入页面",
+   "require": [
+    "subject",
+    "composition",
+    "palette",
+    "material"
+   ],
+   "derive": {
+    "aspect_ratio": "frame",
+    "placement": "frame",
+    "provenance": "asset"
+   },
+   "measurable": [
+    "transparent_background"
+   ]
   },
   "atmosphere": {
-   "label": "氛围 / 情绪图", "visual_role": "情绪、环境与品牌气质",
-   "require": ["concept", "lighting", "palette", "material", "camera_language"],
-   "derive": {"aspect_ratio": "frame", "placement": "frame", "provenance": "asset", "text_safe_area": "quiet_zone", "negative_space": "quiet_zone"}
+   "label": "氛围 / 情绪图",
+   "visual_role": "情绪、环境与品牌气质",
+   "require": [
+    "concept",
+    "lighting",
+    "palette",
+    "material",
+    "camera_language"
+   ],
+   "derive": {
+    "aspect_ratio": "frame",
+    "placement": "frame",
+    "provenance": "asset",
+    "text_safe_area": "text_safe_area|negative_space",
+    "negative_space": "text_safe_area|negative_space"
+   }
   }
  },
- "measure": {"aspect_tolerance": 0.03, "alpha_corner_max": 8}
+ "measure": {
+  "aspect_tolerance": 0.03,
+  "alpha_corner_max": 8
+ },
+ "legacy_fields_removed": [
+  "intent",
+  "quiet_zone",
+  "reject"
+ ]
 }

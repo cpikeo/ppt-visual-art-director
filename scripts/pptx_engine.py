@@ -1,0 +1,703 @@
+# -*- coding: utf-8 -*-
+"""pptx_engine —— 数据契约、Schema 校验、PPTX 构建（可编辑 / 图像型）与文件完整性验证。
+
+边界（三个 Python 文件的分工，依赖方向 export → browser → pptx_engine）：
+  pptx_engine 不启动浏览器、不决定输出路径、不写磁盘：输入是 bytes / dict，输出是 bytes / Finding。
+  browser     负责把 HTML 变成「已定格的提取表 + 栅格层 + 截图 + PDF」。
+  export      负责 CLI、路径安全、原子写入、报告与 SHA-256。
+
+唯一画幅：16:9 · 1280×720 px · 12192000×6858000 EMU。这里没有任何其他比例的分支。
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import unicodedata
+import zipfile
+from dataclasses import dataclass, field, asdict
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+# ───────────────────────────── 1. 契约与数据模型 ─────────────────────────────
+
+__version__ = "31.0.0"
+
+CANVAS_W, CANVAS_H = 1280, 720          # 唯一画布（px）
+EMU_PER_PX = 9525                        # 1px = 0.75pt = 9525 EMU
+SLIDE_CX, SLIDE_CY = CANVAS_W * EMU_PER_PX, CANVAS_H * EMU_PER_PX   # 12192000 × 6858000
+PDF_W_PT, PDF_H_PT = CANVAS_W * 0.75, CANVAS_H * 0.75               # 960 × 540
+MIN_IMAGE_PX = (1920, 1080)              # 图像型 PPTX 的最小像素（2× 导出为 2560×1440）
+ROOT = Path(__file__).resolve().parent.parent
+SCHEMAS = ROOT / "schemas"
+
+EXIT_PASS, EXIT_BLOCK, EXIT_INPUT, EXIT_UNVERIFIED = 0, 1, 2, 4   # 工程阻断=1；参数/配置/输入错误=2；环境不可验证=4
+
+
+class InputError(Exception):
+    """参数、配置或输入稿件本身不合规（含非 16:9）→ 退出码 2。"""
+
+
+@dataclass
+class Finding:
+    """一条可复现的检查结论。status ∈ PASS | BLOCK | UNVERIFIED | NOTE（NOTE 只提示，不参与门禁）。"""
+    code: str
+    status: str
+    detail: str
+    scope: str = ""          # 例如 "slide 3" / "pptx" / "pdf"
+    evidence: Dict[str, Any] = field(default_factory=dict)
+
+    def to_json(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+def blocked(findings: List[Finding]) -> bool:
+    return any(f.status == "BLOCK" for f in findings)
+
+
+# ───────────────────────────── 2. Schema 校验 ─────────────────────────────
+
+_SCHEMA: Optional[dict] = None
+
+
+def schema() -> dict:
+    global _SCHEMA
+    if _SCHEMA is None:
+        _SCHEMA = json.loads((SCHEMAS / "deck.schema.json").read_text("utf-8"))
+    return _SCHEMA
+
+
+def _validate(instance: Any, name: str) -> List[str]:
+    from jsonschema import Draft202012Validator
+    s = schema()
+    v = Draft202012Validator({"$ref": f"#/$defs/{name}", "$defs": s["$defs"]})
+    out = []
+    for e in sorted(v.iter_errors(instance), key=lambda e: list(map(str, e.absolute_path))):
+        path = "/".join(map(str, e.absolute_path)) or "<root>"
+        out.append(f"{path}: {e.message[:160]}")
+    return out[:12]
+
+
+def validate_meta(meta: dict) -> None:
+    """deck-meta：page 可省略；写了就必须恰好是 1280×720。非 16:9 的旧稿明确拒绝，不拉伸、不裁切、不留白。"""
+    page = meta.get("page")
+    if page is not None and not (isinstance(page, dict) and page.get("width_px") == CANVAS_W and page.get("height_px") == CANVAS_H):
+        w, h = (page or {}).get("width_px"), (page or {}).get("height_px")
+        ratio = f"{w / h:.4f}" if isinstance(w, (int, float)) and isinstance(h, (int, float)) and h else "未知"
+        raise InputError(f"E-CANVAS 画幅被拒绝：deck-meta.page = {page}（宽高比 {ratio}）。本工具只接受 16:9 · {CANVAS_W}×{CANVAS_H}；"
+                         "请按 16:9 重新设计该稿，不提供 4:3 或其他比例的转换、拉伸、裁切或留白兼容。")
+    errs = _validate(meta, "meta")
+    if errs:
+        raise InputError("E-SCHEMA deck-meta 不符合 schemas/deck.schema.json: " + "; ".join(errs))
+
+
+def validate_slide_size(w: float, h: float, index: int) -> Optional[Finding]:
+    """实测 .slide 尺寸。非 16:9 → InputError（输入稿件须重做）；16:9 但不是 1280×720 → BLOCK（工程错误）。"""
+    if abs(w * 9 - h * 16) > 0.5:
+        raise InputError(f"E-CANVAS 第 {index + 1} 页实测 {w:g}×{h:g}（比例 {w / h:.4f}）不是 16:9。请按 1280×720 重新设计，不做静默拉伸、裁切或留白。")
+    if round(w) != CANVAS_W or round(h) != CANVAS_H:
+        return Finding("E-CANVAS", "BLOCK", f"第 {index + 1} 页实测 {w:g}×{h:g}，画布契约是 {CANVAS_W}×{CANVAS_H}", f"slide {index + 1}")
+    return None
+
+
+def validate_extract(doc: dict) -> List[Finding]:
+    errs = _validate(doc, "extract")
+    return [Finding("E-SCHEMA", "BLOCK", e, f"slide {doc.get('index', 0) + 1}") for e in errs]
+
+
+_ASSET_TYPES: Optional[dict] = None
+
+
+def check_assets(doc: dict) -> List[Finding]:
+    """图片资产：来源 / 权利 / 简报完整度。现代 15 字段格式是唯一格式——完整的新格式资产不产生任何告警。"""
+    global _ASSET_TYPES
+    if _ASSET_TYPES is None:
+        _ASSET_TYPES = json.loads((SCHEMAS / "asset_types.json").read_text("utf-8"))
+    out: List[Finding] = []
+    sc = f"slide {doc['index'] + 1}"
+    for n in doc["nodes"]:
+        if n["kind"] != "image":
+            continue
+        a = n.get("asset") or {}
+        data, duty = a.get("data"), a.get("duty")
+        label = n["src"][-48:]
+        if data is None:
+            out.append(Finding("W-ASSET", "NOTE", f"图片无 data-asset 来源登记：…{label}", sc))
+            continue
+        errs = _validate(data, "asset")
+        out += [Finding("E-ASSET", "BLOCK", f"data-asset 不符合 Schema：{e}", sc) for e in errs]
+        gen = data.get("generation")
+        if gen and (data.get("used_as_evidence") or duty == "evidence"):
+            out.append(Finding("E-ASSET", "BLOCK", f"生成图不得作为证据：…{label}", sc))
+        if not (a.get("rights") or data.get("rights")):
+            out.append(Finding("W-RIGHTS", "UNVERIFIED", f"权利未确认（须在交付说明披露）：…{label}", sc))
+        brief = (gen or {}).get("brief") or {}
+        legacy = [k for k in _ASSET_TYPES.get("legacy_fields_removed", []) if k in brief]
+        if legacy:
+            out.append(Finding("W-ASSET-LEGACY", "NOTE", f"旧简报字段已移除：{legacy}（intent→concept，quiet_zone→text_safe_area）", sc))
+        t = brief.get("asset_type")
+        spec = _ASSET_TYPES["types"].get(t) if t else None
+        if gen and not spec:
+            out.append(Finding("W-ASSET", "NOTE", f"生成图缺少合法 asset_type（{'|'.join(_ASSET_TYPES['types'])}）：…{label}", sc))
+        elif spec:
+            missing = [r for r in spec["require"] if not any(brief.get(alt) for alt in r.split("|"))]
+            if missing:
+                out.append(Finding("W-ASSET", "NOTE", f"{t} 简报缺少作者决定：{missing}", sc))
+            ar = brief.get("aspect_ratio")
+            m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*[:/]\s*(\d+(?:\.\d+)?)\s*", str(ar or ""))
+            if m and n.get("natural"):
+                want, got = float(m[1]) / float(m[2]), n["natural"][0] / n["natural"][1]
+                if abs(want - got) / want > _ASSET_TYPES["measure"]["aspect_tolerance"]:
+                    out.append(Finding("W-ASSET", "NOTE", f"素材画框声明 {ar}，实际像素比 {got:.3f}", sc))
+    return out
+
+
+# ───────────────────────────── 3. 字体与中文排版 ─────────────────────────────
+
+_CJK_SANS = {"noto sans cjk sc", "noto sans sc", "source han sans sc", "source han sans cn", "pingfang sc", "hiragino sans gb", "harmonyos sans sc",
+             "microsoft yahei", "microsoft yahei ui", "heiti sc", "wenquanyi micro hei", "思源黑体", "苹方"}
+_CJK_SERIF = {"noto serif cjk sc", "noto serif sc", "source han serif sc", "songti sc", "simsun", "stsong", "思源宋体", "宋体"}
+_GENERIC = {"sans-serif": "Arial", "system-ui": "Arial", "-apple-system": "Arial", "blinkmacsystemfont": "Arial", "ui-sans-serif": "Arial",
+            "serif": "Times New Roman", "ui-serif": "Times New Roman", "monospace": "Consolas", "ui-monospace": "Consolas", "cursive": "Arial", "fantasy": "Arial"}
+DEFAULT_EA_SANS, DEFAULT_EA_SERIF = "Microsoft YaHei", "SimSun"
+_CJK_RE = re.compile(r"[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]")
+
+
+def pick_fonts(stack: List[str], ea_override: Optional[str] = None) -> Tuple[str, str, bool]:
+    """CSS 字体栈 → (latin, ea, substituted)。PPTX 一个槽位只有一个字体：中文取栈中第一个 CJK 字体并映射到 Office 通用字体。
+    未映射的具名字体原样保留（PowerPoint 上是否可用 = UNVERIFIED，见报告 fonts）。"""
+    low = [s.lower() for s in stack]
+    latin = next((s for s, l in zip(stack, low) if l not in _GENERIC and l not in _CJK_SANS and l not in _CJK_SERIF), None)
+    subst = False
+    if latin is None:
+        latin = _GENERIC.get(next((l for l in low if l in _GENERIC), "sans-serif"), "Arial"); subst = True
+    serif_hit = any(l in _CJK_SERIF for l in low) or (not any(l in _CJK_SANS for l in low) and "serif" in low and "sans-serif" not in low)
+    ea = ea_override or (DEFAULT_EA_SERIF if serif_hit else DEFAULT_EA_SANS)
+    if not ea_override and any(l in _CJK_SANS | _CJK_SERIF for l in low):
+        subst = subst or not any(l == ea.lower() for l in low)
+    return latin, ea, subst
+
+
+# ───────────────────────────── 4. PPTX 构建 ─────────────────────────────
+
+def _lxml():
+    from lxml import etree
+    return etree
+
+
+def _qn(tag: str) -> str:
+    from pptx.oxml.ns import qn
+    return qn(tag)
+
+
+def _emu(px: float) -> int:
+    return int(round(px * EMU_PER_PX))
+
+
+def _alpha(clr_holder, alpha: float) -> None:
+    """给 a:srgbClr 加透明度。"""
+    if alpha is None or alpha >= 0.999:
+        return
+    for c in clr_holder.iter(_qn("a:srgbClr")):
+        a = _lxml().SubElement(c, _qn("a:alpha")); a.set("val", str(int(round(max(0, alpha) * 100000))))
+
+
+def _new_presentation():
+    """16:9 空白母版：只保留 Blank 版式并清空母版占位符，避免 python-pptx 默认模板里遗留的 4:3 几何。"""
+    from pptx import Presentation
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = SLIDE_CX, SLIDE_CY
+    blank = prs.slide_layouts[6]
+    for lay in list(prs.slide_layouts):
+        if lay is not blank:
+            prs.slide_layouts.remove(lay)
+    for sp in list(prs.slide_master.shapes):
+        sp._element.getparent().remove(sp._element)
+    for sp in list(blank.shapes):
+        sp._element.getparent().remove(sp._element)
+    return prs, blank
+
+
+def _name(shape, label: str) -> None:
+    shape.name = label
+
+
+def _set_fill(sp, fill: Optional[dict]) -> None:
+    from pptx.dml.color import RGBColor
+    if not fill:
+        sp.fill.background(); return
+    if fill["type"] == "solid":
+        sp.fill.solid(); sp.fill.fore_color.rgb = RGBColor.from_string(fill["color"].upper())
+        _alpha(sp._element.spPr.find(_qn("a:solidFill")), fill["alpha"]); return
+    etree = _lxml()
+    spPr = sp._element.spPr
+    for tag in ("a:noFill", "a:solidFill", "a:gradFill"):
+        for e in spPr.findall(_qn(tag)):
+            spPr.remove(e)
+    g = etree.Element(_qn("a:gradFill")); g.set("rotWithShape", "1")
+    lst = etree.SubElement(g, _qn("a:gsLst"))
+    for st in fill["stops"]:
+        gs = etree.SubElement(lst, _qn("a:gs")); gs.set("pos", str(int(round(st["pos"] * 100000))))
+        c = etree.SubElement(gs, _qn("a:srgbClr")); c.set("val", st["color"].upper()); _alpha(gs, st["alpha"])
+    lin = etree.SubElement(g, _qn("a:lin")); lin.set("ang", str(int(((fill["angle"] - 90) % 360) * 60000))); lin.set("scaled", "0")
+    spPr.find(_qn("a:prstGeom")).addnext(g)
+
+
+def _set_line(sp, line: Optional[dict]) -> None:
+    from pptx.dml.color import RGBColor
+    from pptx.util import Emu
+    if not line:
+        sp.line.fill.background(); return
+    sp.line.fill.solid(); sp.line.fill.fore_color.rgb = RGBColor.from_string(line["color"].upper())
+    sp.line.width = Emu(_emu(line["width_px"]))
+    ln = sp._element.spPr.find(_qn("a:ln"))
+    _alpha(ln.find(_qn("a:solidFill")), line["alpha"])
+    if line.get("dash") in ("dash", "dot"):
+        d = _lxml().SubElement(ln, _qn("a:prstDash")); d.set("val", "dash" if line["dash"] == "dash" else "sysDot")
+
+
+def _drop_style(sp) -> None:
+    st = sp._element.find(_qn("p:style"))
+    if st is not None:
+        sp._element.remove(st)
+
+
+def _add_shape(slide, n: dict) -> None:
+    from pptx.enum.shapes import MSO_SHAPE
+    kinds = {"rect": MSO_SHAPE.RECTANGLE, "roundRect": MSO_SHAPE.ROUNDED_RECTANGLE, "ellipse": MSO_SHAPE.OVAL}
+    sp = slide.shapes.add_shape(kinds[n["shape"]], _emu(n["x"]), _emu(n["y"]), _emu(n["w"]), _emu(n["h"]))
+    _drop_style(sp)
+    if n["shape"] == "roundRect" and min(n["w"], n["h"]) > 0:
+        sp.adjustments[0] = min(0.5, n["radius_px"] / min(n["w"], n["h"]))
+    if n.get("rot"):
+        sp.rotation = n["rot"]
+    _set_fill(sp, n["fill"]); _set_line(sp, n["line"])
+    _name(sp, "dk-shape")
+
+
+def _fill_paragraph(p, para: dict, lh_px: Optional[float], fonts_seen: Dict[str, dict], ea_override: Optional[str]) -> None:
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import PP_ALIGN
+    from pptx.util import Pt
+    p.alignment = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER, "right": PP_ALIGN.RIGHT}[para["align"]]
+    if lh_px:
+        p.line_spacing = Pt(round(lh_px * 0.75, 2))
+    for r in para["runs"]:
+        if r.get("br"):
+            p.add_line_break(); continue
+        run = p.add_run(); run.text = r["t"]
+        f = run.font
+        f.size = Pt(round(r["size_px"] * 0.75, 2)); f.bold = bool(r.get("bold")); f.italic = bool(r.get("italic"))
+        if r.get("underline"):
+            f.underline = True
+        f.color.rgb = RGBColor.from_string(r["color"].upper())
+        rPr = run._r.get_or_add_rPr()
+        _alpha(rPr.find(_qn("a:solidFill")), r.get("alpha", 1))
+        latin, ea, subst = pick_fonts(r.get("fonts") or [], ea_override)
+        f.name = latin
+        latin_el = rPr.find(_qn("a:latin"))
+        for tag, face in (("a:ea", ea), ("a:cs", latin)):
+            e = _lxml().Element(_qn(tag)); e.set("typeface", face); latin_el.addnext(e); latin_el = e
+        fonts_seen.setdefault((r.get("fonts") or ["?"])[0], {"css": (r.get("fonts") or ["?"])[0], "latin": latin, "ea": ea, "substituted": subst})
+        if r.get("strike"):
+            rPr.set("strike", "sngStrike")
+        if r.get("spacing_px"):
+            rPr.set("spc", str(int(round(r["spacing_px"] * 0.75 * 100))))
+        rPr.set("lang", "zh-CN" if _CJK_RE.search(r["t"]) else "en-US"); rPr.set("altLang", "en-US")
+
+
+def _add_text(slide, n: dict, fonts_seen: dict, ea_override: Optional[str]) -> None:
+    from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE
+    x, y, w, h = n["x"], n["y"], n["w"], n["h"]
+    L, g, lines = n.get("lh_px"), n.get("glyph_h_px") or h, n.get("lines", 1)
+    if L:    # CSS 行盒 = 字形盒上下各补 (L-g)/2；PPT 用精确行距 L，文本框按「行盒」定位
+        y, h = y - (L - g) / 2, L * lines
+    slack = max(2.0, w * 0.03)    # 字体替代后字宽差异的余量：宁可留空，不要意外折行
+    al = n["align"] if "align" in n else n["paragraphs"][0]["align"]
+    if al == "center":
+        x -= slack / 2
+    elif al == "right":
+        x -= slack
+    w += slack
+    tb = slide.shapes.add_textbox(_emu(x), _emu(y), _emu(w), _emu(h))
+    tf = tb.text_frame
+    tf.word_wrap = bool(n["wrap"]); tf.auto_size = MSO_AUTO_SIZE.NONE; tf.vertical_anchor = MSO_ANCHOR.TOP
+    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+    for i, para in enumerate(n["paragraphs"]):
+        _fill_paragraph(tf.paragraphs[0] if i == 0 else tf.add_paragraph(), para, L, fonts_seen, ea_override)
+    if n.get("rot"):
+        tb.rotation = n["rot"]
+    _name(tb, "dk-text")
+
+
+def _png_bytes(data: bytes) -> Tuple[bytes, Tuple[int, int]]:
+    """python-pptx 只认 PNG/JPEG/GIF/BMP/TIFF；WebP/AVIF 等转 PNG。同时验证图像可解码。"""
+    from PIL import Image
+    im = Image.open(io.BytesIO(data)); im.load()
+    if im.format in ("PNG", "JPEG", "GIF", "BMP", "TIFF"):
+        return data, im.size
+    buf = io.BytesIO(); im.convert("RGBA").save(buf, "PNG")
+    return buf.getvalue(), im.size
+
+
+def _set_geometry(pic, n: dict) -> None:
+    prst = pic._element.spPr.find(_qn("a:prstGeom"))
+    if n.get("ellipse"):
+        prst.set("prst", "ellipse")
+    elif n.get("radius_px", 0) > 0 and min(n["w"], n["h"]) > 0:
+        prst.set("prst", "roundRect")
+        av = prst.find(_qn("a:avLst"))
+        if av is None:
+            av = _lxml().SubElement(prst, _qn("a:avLst"))
+        gd = _lxml().SubElement(av, _qn("a:gd")); gd.set("name", "adj"); gd.set("fmla", f"val {int(min(0.5, n['radius_px'] / min(n['w'], n['h'])) * 100000)}")
+
+
+def _add_picture(slide, data: bytes, n: dict, label: str, crop: Optional[dict] = None, alpha: float = 1.0, alt: str = "") -> None:
+    png, _ = _png_bytes(data)
+    pic = slide.shapes.add_picture(io.BytesIO(png), _emu(n["x"]), _emu(n["y"]), _emu(n["w"]), _emu(n["h"]))
+    if crop:
+        pic.crop_left, pic.crop_top, pic.crop_right, pic.crop_bottom = (max(0.0, crop[k]) for k in ("l", "t", "r", "b"))
+    if alpha < 0.999:
+        blip = pic._element.blipFill.find(_qn("a:blip"))
+        m = _lxml().SubElement(blip, _qn("a:alphaModFix")); m.set("amt", str(int(alpha * 100000)))
+    if n.get("kind") == "image":
+        _set_geometry(pic, n)
+    pic._element.nvPicPr.cNvPr.set("descr", alt or label)
+    _name(pic, label)
+
+
+def _add_table(slide, n: dict, fonts_seen: dict, ea_override: Optional[str]) -> None:
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import MSO_ANCHOR
+    from pptx.util import Emu, Pt
+    xs, ys = n["xs"], n["ys"]
+    nr, nc = len(ys) - 1, len(xs) - 1
+    gf = slide.shapes.add_table(nr, nc, _emu(xs[0]), _emu(ys[0]), _emu(xs[-1] - xs[0]), _emu(ys[-1] - ys[0]))
+    tbl = gf.table
+    tblPr = tbl._tbl.tblPr
+    for a in ("firstRow", "bandRow"):
+        tblPr.set(a, "0")
+    for e in tblPr.findall(_qn("a:tableStyleId")):
+        tblPr.remove(e)
+    for i in range(nc):
+        tbl.columns[i].width = Emu(_emu(xs[i + 1] - xs[i]))
+    for j in range(nr):
+        tbl.rows[j].height = Emu(_emu(ys[j + 1] - ys[j]))
+    for c in n["cells"]:
+        if c["r"] < 0 or c["c"] < 0 or c["r"] >= nr or c["c"] >= nc:
+            continue
+        cell = tbl.cell(c["r"], c["c"])
+        if c["rs"] > 1 or c["cs"] > 1:
+            cell.merge(tbl.cell(min(nr - 1, c["r"] + c["rs"] - 1), min(nc - 1, c["c"] + c["cs"] - 1)))
+        cell.margin_left, cell.margin_top, cell.margin_right, cell.margin_bottom = (Emu(_emu(v)) for v in c["pad"])
+        cell.vertical_anchor = {"top": MSO_ANCHOR.TOP, "middle": MSO_ANCHOR.MIDDLE, "bottom": MSO_ANCHOR.BOTTOM}[c["valign"]]
+        tf = cell.text_frame
+        tf.paragraphs[0].font.size = Pt(8)
+        for i, para in enumerate(c["paragraphs"]):
+            _fill_paragraph(tf.paragraphs[0] if i == 0 else tf.add_paragraph(), para, None, fonts_seen, ea_override)
+        if c["fill"]:
+            cell.fill.solid(); cell.fill.fore_color.rgb = RGBColor.from_string(c["fill"]["color"].upper())
+            _alpha(cell._tc.tcPr.find(_qn("a:solidFill")), c["fill"]["alpha"])
+        else:
+            cell.fill.background()
+        tcPr = cell._tc.get_or_add_tcPr()
+        for k, tag in enumerate(("a:lnL", "a:lnR", "a:lnT", "a:lnB")):
+            b = c["borders"][(3, 1, 0, 2)[k]]
+            ln = _lxml().Element(_qn(tag))
+            if b:
+                ln.set("w", str(_emu(b["width"]))); sf = _lxml().SubElement(ln, _qn("a:solidFill")); cl = _lxml().SubElement(sf, _qn("a:srgbClr")); cl.set("val", b["color"].upper()); _alpha(sf, b["alpha"])
+            else:
+                ln.set("w", "0"); _lxml().SubElement(ln, _qn("a:noFill"))
+            tcPr.insert(k, ln)
+    _name(gf, "dk-table")
+
+
+def _mix(a: str, b: str, t: float) -> str:
+    ca, cb = [int(a[i:i + 2], 16) for i in (0, 2, 4)], [int(b[i:i + 2], 16) for i in (0, 2, 4)]
+    return "".join(f"{round(x + (y - x) * t):02X}" for x, y in zip(ca, cb))
+
+
+def _add_chart(slide, n: dict) -> None:
+    """原生图表。颜色、图例、数据标签、轴起点全部取自浏览器侧 chart.js 的解析结果（唯一实现），这里不复算。"""
+    from pptx.chart.data import CategoryChartData
+    from pptx.dml.color import RGBColor
+    from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
+    from pptx.util import Pt
+    c, R = n["chart"], n["resolved"]
+    d, kind = c["data"], R["kind"]
+    ink = (R.get("ink") or "#000000").lstrip("#").upper()
+    surface = (R.get("surface") or "#FFFFFF").lstrip("#").upper()
+    cd = CategoryChartData(); cd.categories = [str(x) for x in d["categories"]]
+    for s in d["series"]:
+        cd.add_series(str(s["name"]), s["values"])
+    ct = {"bar": XL_CHART_TYPE.BAR_CLUSTERED if R.get("horizontal") else XL_CHART_TYPE.COLUMN_CLUSTERED, "line": XL_CHART_TYPE.LINE_MARKERS,
+          "area": XL_CHART_TYPE.AREA, "pie": XL_CHART_TYPE.PIE, "donut": XL_CHART_TYPE.DOUGHNUT}[kind]
+    gf = slide.shapes.add_chart(ct, _emu(n["x"]), _emu(n["y"]), _emu(n["w"]), _emu(n["h"]), cd)
+    ch = gf.chart
+    ch.has_title = False
+    ch.font.size = Pt(10.5); ch.font.color.rgb = RGBColor.from_string(ink)
+    ch.has_legend = bool(R["legend"])
+    if ch.has_legend:
+        ch.legend.position = XL_LEGEND_POSITION.RIGHT; ch.legend.include_in_layout = False
+        ch.legend.font.size = Pt(10.5); ch.legend.font.color.rgb = RGBColor.from_string(ink)
+    plot = ch.plots[0]
+    unit = R.get("unit") or ""
+    plot.has_data_labels = bool(R["data_labels"])
+    if plot.has_data_labels:
+        dl = plot.data_labels
+        dl.show_value = True
+        dl.font.size = Pt(10.5); dl.font.color.rgb = RGBColor.from_string(ink)
+        dl.number_format = "#,##0.##" + (f'"{unit}"' if unit else ""); dl.number_format_is_linked = False
+    if kind in ("pie", "donut"):
+        for i, cat in enumerate(d["categories"]):
+            pt = plot.series[0].points[i]; pt.format.fill.solid(); pt.format.fill.fore_color.rgb = RGBColor.from_string(R["color_map"][str(cat)].lstrip("#"))
+    else:
+        for i, s in enumerate(d["series"]):
+            col = RGBColor.from_string(R["color_map"][str(s["name"])].lstrip("#"))
+            ser = plot.series[i]
+            if kind == "line":
+                ser.format.line.color.rgb = col; ser.format.line.width = Pt(2.25); ser.smooth = False
+                ser.marker.format.fill.solid(); ser.marker.format.fill.fore_color.rgb = col
+            else:
+                ser.format.fill.solid(); ser.format.fill.fore_color.rgb = col
+        va, ca = ch.value_axis, ch.category_axis
+        if R.get("axis_min") is not None:
+            va.minimum_scale = R["axis_min"]
+        if R.get("axis_max") is not None:
+            va.maximum_scale = R["axis_max"]
+        grid = RGBColor.from_string(_mix(surface, ink, 0.15))
+        va.major_gridlines.format.line.color.rgb = grid
+        for ax in (va, ca):
+            ax.tick_labels.font.size = Pt(10.5); ax.tick_labels.font.color.rgb = RGBColor.from_string(ink)
+            ax.format.line.color.rgb = grid
+    cs = ch._chartSpace                      # 图表区/绘图区透明：背景由页面承担，保持空间连续
+    etree = _lxml()
+    sp = etree.Element(_qn("c:spPr")); etree.SubElement(sp, _qn("a:noFill")); ln = etree.SubElement(sp, _qn("a:ln")); etree.SubElement(ln, _qn("a:noFill"))
+    tx = cs.find(_qn("c:txPr"))
+    (tx.addprevious(sp) if tx is not None else cs.find(_qn("c:chart")).addnext(sp))
+    _name(gf, "dk-chart")
+
+
+def build_editable(meta: dict, docs: List[dict], rasters: Dict[Tuple[int, int], bytes], load_image: Callable[[str], bytes],
+                   ea_font: Optional[str] = None) -> Tuple[bytes, Dict[str, Any]]:
+    """可编辑 PPTX：文字、形状、线性渐变、图片、表格、图表为原生对象；无法原生的元素以局部图像进入，并写入 disclosures。
+    docs = 每页 extract.js 输出；rasters[(slide_index, layer_id)] = browser 隔离截图的 PNG。"""
+    prs, blank = _new_presentation()
+    fonts: Dict[str, dict] = {}
+    stats: List[Dict[str, Any]] = []
+    for doc in docs:
+        slide = prs.slides.add_slide(blank)
+        cnt = {"text": 0, "shape": 0, "image": 0, "raster": 0, "table": 0, "chart": 0}
+        for n in doc["nodes"]:
+            k = n["kind"]
+            if k == "shape":
+                _add_shape(slide, n)
+            elif k == "text":
+                _add_text(slide, n, fonts, ea_font)
+            elif k == "image":
+                _add_picture(slide, load_image(n["src"]), n, "dk-image", n["crop"], n.get("alpha", 1), n.get("alt", ""))
+            elif k == "raster":
+                _add_picture(slide, rasters[(doc["index"], n["layer_id"])], n, f"dk-raster:{n['reason']}")
+            elif k == "table":
+                _add_table(slide, n, fonts, ea_font)
+            elif k == "chart":
+                _add_chart(slide, n)
+            cnt[k] += 1
+        if doc.get("notes"):
+            slide.notes_slide.notes_text_frame.text = doc["notes"]
+        stats.append({"slide": doc["index"] + 1, "title": doc.get("title", ""), **cnt})
+    return finalize(prs, meta), {"slides": stats, "fonts": sorted(fonts.values(), key=lambda f: f["css"])}
+
+
+def build_image_pptx(meta: dict, pngs: List[bytes], notes: List[str]) -> bytes:
+    """图像型 PPTX：每页一张全幅 PNG（1280×720 的整数倍，2× = 2560×1440）。不放文字、不留白边、不裁切。"""
+    prs, blank = _new_presentation()
+    for png, note in zip(pngs, notes):
+        slide = prs.slides.add_slide(blank)
+        pic = slide.shapes.add_picture(io.BytesIO(png), 0, 0, SLIDE_CX, SLIDE_CY)
+        _name(pic, "dk-page-image")
+        if note:
+            slide.notes_slide.notes_text_frame.text = note
+    return finalize(prs, meta)
+
+
+def _epoch() -> "datetime":
+    import datetime as dt
+    e = os.environ.get("SOURCE_DATE_EPOCH")
+    return dt.datetime.fromtimestamp(int(e), dt.timezone.utc).replace(tzinfo=None) if e else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None, microsecond=0)
+
+
+def finalize(prs, meta: dict) -> bytes:
+    """写核心属性，并修正 python-pptx 模板遗留：sldSz 的 type="screen4x3"、app.xml 的 4:3 描述。"""
+    cp = prs.core_properties
+    cp.title = str(meta.get("title") or "Untitled"); cp.author = "PPT Visual Art Director"; cp.created = cp.modified = _epoch()
+    cp.last_modified_by = "PPT Visual Art Director"; cp.revision = 1
+    buf = io.BytesIO(); prs.save(buf)
+    out = io.BytesIO()
+    app = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">'
+           f'<Application>PPT Visual Art Director {__version__}</Application><PresentationFormat>Widescreen 16:9</PresentationFormat><Slides>{len(prs.slides)}</Slides></Properties>')
+    with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as zin, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "ppt/presentation.xml":
+                s = data.decode("utf-8")
+                s = re.sub(r"(<p:sldSz\b[^>]*?)\s+type=\"[^\"]*\"", r"\1", s)
+                data = s.encode("utf-8")
+            elif item.filename == "docProps/app.xml":
+                data = app.encode("utf-8")
+            zi = zipfile.ZipInfo(item.filename, date_time=(1980, 1, 1, 0, 0, 0)); zi.compress_type = zipfile.ZIP_DEFLATED; zi.external_attr = 0o600 << 16
+            zout.writestr(zi, data)
+    return out.getvalue()
+
+
+# ───────────────────────────── 5. 文件完整性验证 ─────────────────────────────
+
+def verify_png(png: bytes, scope: str = "") -> List[Finding]:
+    from PIL import Image
+    im = Image.open(io.BytesIO(png)); im.load()
+    w, h = im.size
+    f: List[Finding] = []
+    if w * 9 != h * 16:
+        f.append(Finding("E-CANVAS", "BLOCK", f"截图 {w}×{h} 不是精确 16:9", scope))
+    if w % CANVAS_W or h % CANVAS_H:
+        f.append(Finding("E-CANVAS", "BLOCK", f"截图 {w}×{h} 不是 1280×720 的整数倍（缩放会引入重采样）", scope))
+    return f or [Finding("CANVAS-PNG", "PASS", f"{w}×{h} = 16:9", scope)]
+
+
+def verify_pptx(data: bytes, mode: str, expected_slides: int, stats: Optional[List[dict]] = None) -> List[Finding]:
+    """结构验证（不等于 PowerPoint 实机验证——后者永远是 UNVERIFIED，除非提供实机渲染证据）。
+    mode = editable | image。"""
+    from lxml import etree
+    from PIL import Image
+    f: List[Finding] = []
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as e:
+        return [Finding("E-OOXML", "BLOCK", f"不是合法 zip：{e}", "pptx")]
+    bad = z.testzip()
+    if bad:
+        return [Finding("E-OOXML", "BLOCK", f"zip 条目损坏：{bad}", "pptx")]
+    names = set(z.namelist())
+    for nm in names:
+        if nm.endswith((".xml", ".rels")):
+            try:
+                etree.fromstring(z.read(nm))
+            except etree.XMLSyntaxError as e:
+                f.append(Finding("E-OOXML", "BLOCK", f"{nm} 不是良构 XML：{e}", "pptx"))
+    for nm in [n for n in names if n.endswith(".rels")]:
+        base = os.path.dirname(os.path.dirname(nm))
+        for rel in etree.fromstring(z.read(nm)):
+            if rel.get("TargetMode") == "External":
+                continue
+            t = rel.get("Target")
+            p = os.path.normpath(os.path.join(base, t)).replace("\\", "/") if not t.startswith("/") else t.lstrip("/")
+            if p not in names:
+                f.append(Finding("E-OOXML", "BLOCK", f"{nm} 指向不存在的部件 {t}", "pptx"))
+    pres = z.read("ppt/presentation.xml").decode("utf-8")
+    m = re.search(r"<p:sldSz\b([^>]*)/>", pres)
+    cx, cy = (int(re.search(rf'\b{a}="(\d+)"', m.group(1))[1]) for a in ("cx", "cy")) if m else (0, 0)
+    if (cx, cy) != (SLIDE_CX, SLIDE_CY) or "type=" in (m.group(1) if m else ""):
+        f.append(Finding("E-CANVAS", "BLOCK", f"sldSz = {cx}×{cy}{' 含 type 属性' if m and 'type=' in m.group(1) else ''}，契约为 {SLIDE_CX}×{SLIDE_CY} 且无 4:3/自定义 type", "pptx"))
+    else:
+        f.append(Finding("CANVAS-PPTX", "PASS", f"sldSz {cx}×{cy} EMU = 16:9", "pptx"))
+    if "4x3" in z.read("docProps/app.xml").decode("utf-8", "ignore") or "4:3" in z.read("docProps/app.xml").decode("utf-8", "ignore"):
+        f.append(Finding("E-CANVAS", "BLOCK", "docProps/app.xml 仍含 4:3 描述", "pptx"))
+    slides = sorted(n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n))
+    if len(slides) != expected_slides:
+        f.append(Finding("E-PAGES", "BLOCK", f"页数 {len(slides)} ≠ HTML 页数 {expected_slides}", "pptx"))
+    ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main", "p": "http://schemas.openxmlformats.org/presentationml/2006/main"}
+    for i, sn in enumerate(slides):
+        root = etree.fromstring(z.read(sn)); sc = f"slide {i + 1}"
+        names_ = [e.get("name", "") for e in root.iter("{%s}cNvPr" % ns["p"])]
+        pics = root.findall(".//p:pic", ns)
+        texts = [t for t in root.iter("{%s}t" % ns["a"]) if (t.text or "").strip()]
+        if mode == "image":
+            if len(pics) != 1 or texts:
+                f.append(Finding("E-IMAGE-PPTX", "BLOCK", f"图像型页应恰为 1 张全幅图且无文字对象：pics={len(pics)} text={len(texts)}", sc)); continue
+            off, ext = pics[0].find(".//a:off", ns), pics[0].find(".//a:ext", ns)
+            if (int(off.get("x")), int(off.get("y")), int(ext.get("cx")), int(ext.get("cy"))) != (0, 0, SLIDE_CX, SLIDE_CY) or pics[0].find(".//a:srcRect", ns) is not None:
+                f.append(Finding("E-IMAGE-PPTX", "BLOCK", "全幅图未精确铺满（有偏移、缩放或裁切）", sc))
+            rid = pics[0].find(".//a:blip", ns).get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed")
+            rel = etree.fromstring(z.read(f"ppt/slides/_rels/{os.path.basename(sn)}.rels"))
+            tgt = next(r.get("Target") for r in rel if r.get("Id") == rid)
+            img = z.read(os.path.normpath(os.path.join("ppt/slides", tgt)).replace("\\", "/"))
+            im = Image.open(io.BytesIO(img)); im.load()
+            if im.size[0] < MIN_IMAGE_PX[0] or im.size[1] < MIN_IMAGE_PX[1] or im.size[0] * 9 != im.size[1] * 16:
+                f.append(Finding("E-IMAGE-PPTX", "BLOCK", f"页面图 {im.size[0]}×{im.size[1]}，要求 ≥{MIN_IMAGE_PX[0]}×{MIN_IMAGE_PX[1]} 且精确 16:9", sc))
+        else:
+            native = sum(1 for n in names_ if n.startswith(("dk-text", "dk-shape", "dk-table", "dk-chart", "dk-image")))
+            full = [p for p in pics if (e := p.find(".//a:ext", ns)) is not None and int(e.get("cx")) >= SLIDE_CX * 0.97 and int(e.get("cy")) >= SLIDE_CY * 0.97]
+            if full and native == 0 and not (stats and stats[i].get("raster") and not stats[i].get("text")):
+                f.append(Finding("E-FAKE-EDITABLE", "BLOCK", "整页单图冒充可编辑页", sc))
+            if full and any(n.startswith("dk-page-image") for n in names_):
+                f.append(Finding("E-FAKE-EDITABLE", "BLOCK", "可编辑 PPTX 含整页图片", sc))
+    if mode == "editable":
+        total = {k: sum(s.get(k, 0) for s in (stats or [])) for k in ("text", "shape", "image", "raster", "table", "chart")}
+        f.append(Finding("EDITABLE-OBJECTS", "PASS" if total["text"] + total["shape"] + total["table"] + total["chart"] > 0 else "BLOCK",
+                         f"原生对象 text={total['text']} shape={total['shape']} table={total['table']} chart={total['chart']} image={total['image']}；局部图像 raster={total['raster']}", "pptx", total))
+    if not blocked(f):
+        f.append(Finding("OOXML-STRUCTURE", "PASS", f"{len(slides)} 页，zip/XML/关系完整", "pptx"))
+    f.append(Finding("POWERPOINT-RENDER", "UNVERIFIED", "未在 Microsoft PowerPoint 实机打开验证（其他软件的结果不能替代）", "pptx"))
+    return f
+
+
+def verify_pdf(data: bytes, expected_pages: int, titles: List[str]) -> List[Finding]:
+    """页数、页面尺寸（960×540 pt = 1280×720 px）、文字可搜索、整页栅格检测。"""
+    from pypdf import PdfReader
+    f: List[Finding] = []
+    r = PdfReader(io.BytesIO(data))
+    n = len(r.pages)
+    f.append(Finding("PDF-PAGES", "PASS" if n == expected_pages else "BLOCK", f"PDF {n} 页，HTML {expected_pages} 页", "pdf"))
+    sizes = {(round(float(p.mediabox.width), 1), round(float(p.mediabox.height), 1)) for p in r.pages}
+    ok = all(abs(w - PDF_W_PT) < 0.6 and abs(h - PDF_H_PT) < 0.6 for w, h in sizes)
+    f.append(Finding("CANVAS-PDF", "PASS" if ok else "BLOCK", f"页面尺寸 {sorted(sizes)} pt；契约 {PDF_W_PT:g}×{PDF_H_PT:g} pt = 16:9", "pdf"))
+    chars, rastered, missing = 0, [], []
+    # Chromium 对 OTF/CFF 中文字体常把「角、走、同」写成康熙部首（U+2F00–2FDF）；NFKC 归一后才能按常规汉字检索，见 ops.md「PDF 文字」
+    norm = lambda s: re.sub(r"\s+", "", unicodedata.normalize("NFKC", s or ""))
+    radicals = 0
+    for i, p in enumerate(r.pages):
+        txt = p.extract_text() or ""; chars += len(norm(txt)); radicals += len(re.findall(r"[\u2e80-\u2fdf]", txt))
+        area = float(p.mediabox.width) * float(p.mediabox.height)
+        try:
+            for img in p.images:
+                from PIL import Image
+                w, h = Image.open(io.BytesIO(img.data)).size
+                if w * h >= 1280 * 720 * 0.9 and not norm(txt):
+                    rastered.append(i + 1)
+        except Exception:      # noqa: BLE001 —— 图像流无法解码不阻断，但文字检查仍然生效
+            pass
+        if i < len(titles) and titles[i]:
+            pat = "".join(f"(?:{re.escape(c)}|[\u2e80-\u2fdf])" if _CJK_RE.match(c) else re.escape(c) for c in norm(titles[i])[:12])
+            if not re.search(pat, norm(txt)):
+                missing.append(i + 1)
+    f.append(Finding("PDF-TEXT", "PASS" if chars and not missing else "BLOCK", f"可提取文字 {chars} 字符；页标题检索缺失页：{missing or '无'}", "pdf"))
+    if radicals:
+        f.append(Finding("W-PDF-RADICALS", "NOTE", f"PDF 文字层含 {radicals} 个康熙部首字符（视觉正确；按字面检索需 NFKC 归一，换用 TTF 字体可避免）", "pdf"))
+    f.append(Finding("PDF-VECTOR", "PASS" if not rastered else "BLOCK", f"整页位图页：{rastered or '无'}（有文字层且无整页图 = 未整页栅格化）", "pdf"))
+    return f
+
+
+def render_pdf_pages(data: bytes, width_px: int = CANVAS_W) -> List[bytes]:
+    """用 PDFium（独立于 Chromium 打印管线的渲染器）把 PDF 每页渲成 PNG，用于与 HTML 截图做一致性对照。"""
+    import pypdfium2 as pdfium
+    pdf = pdfium.PdfDocument(data)
+    out = []
+    for page in pdf:
+        bmp = page.render(scale=width_px / page.get_width())
+        buf = io.BytesIO(); bmp.to_pil().convert("RGB").save(buf, "PNG"); out.append(buf.getvalue())
+    return out
+
+
+def diff_score(a_png: bytes, b_png: bytes) -> float:
+    """两张图缩放到同一尺寸后的平均绝对差（0–255）。用于 HTML 截图 vs PDF 渲染的一致性证据。"""
+    from PIL import Image, ImageChops, ImageStat
+    a = Image.open(io.BytesIO(a_png)).convert("RGB"); b = Image.open(io.BytesIO(b_png)).convert("RGB")
+    b = b.resize(a.size, Image.LANCZOS) if b.size != a.size else b
+    return float(sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / 3)
+
+
+def pptx_media_hashes(data: bytes) -> List[str]:
+    import hashlib
+    z = zipfile.ZipFile(io.BytesIO(data))
+    return [hashlib.sha256(z.read(n)).hexdigest() for n in sorted(z.namelist()) if n.startswith("ppt/media/")]

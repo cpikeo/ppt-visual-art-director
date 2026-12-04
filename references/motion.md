@@ -5,7 +5,7 @@
 **默认是静止。** 先判断，再动：
 | 页面 mode（`.slide[data-motion]`） | 适用 | 规则 |
 | --- | --- | --- |
-| `stillness` | 需要阅读、理解、停顿（数据读数页、结论页、`hold`） | 运行时不创建任何动画；页上写 `data-m` 即矛盾，`audit` BLOCK |
+| `stillness` | 需要阅读、理解、停顿（数据读数页、结论页、`hold`） | 运行时不创建任何动画；页上写 `data-m` 即矛盾，须修正 |
 | `hybrid`（缺省） | 静态构图为主，运动只用于必要的揭示与关系解释 | 运动元素 ≤ 主角与其直接证据 |
 | `motion` | 运动本身表达数量、因果、空间或叙事（转折、高潮） | 每个动作都要答出“为什么运动” |
 
@@ -36,10 +36,10 @@ Narrative Arc → Scene → Sequence → Beat → Action → Hold → Transition
 `data-mstate`：pending → revealing → settled（无动画对象 = visible）。一个对象的一个动态通道只由运行时的 WAAPI 写入；作者 CSS 不得再写同一通道（`@keyframes` / `transition` 属性必须在白名单内：`transform opacity clip-path stroke-dashoffset`）。每个新动画给元素换令牌，旧动画的完成回调不得覆盖新状态；`settle()`（快速翻页、返回、`Deck.show`、减少动态）一律取消动画并落到 settled 终态。内容默认可见，不用 CSS 预先隐藏内容；JS 失败回落终态。
 
 ## 六、无障碍与降级 [机]
-`prefers-reduced-motion`：不创建任何动画，且逐步揭示由演讲者控制、静态终态含全部信息（不是只关 transition）。`?still` `?export`：全部终态 + 即时切换。无 JavaScript：每页标题与内容可读。动画不承载唯一信息；不自动循环、不闪烁（drift 为单向慢位移）。`audit` 实测：中断（快速前进/后退后无运行中动画、无残留 revealing、无运行时错误）、减少动态、无 JS、375/768/1440。
+`prefers-reduced-motion`：不创建任何动画，且逐步揭示由演讲者控制、静态终态含全部信息（不是只关 transition）。`?still` 与 `?export`：全部终态 + 即时切换；`?design`：Design Mode，整稿纵向铺开并随滚动触发动效。无 JavaScript：每页标题与内容可读。动画不承载唯一信息；不自动循环、不闪烁（drift 为单向慢位移）。导出器实测：终态无 revealing/pending、无运行时错误、4 个窗口尺寸下画布恒为 1280×720（`export.py` 的 RESPONSIVE-16x9）。
 
 ## 七、阈值治理
-并发 ≤ 8、构建步 ≤ 5、入场 ≤ 3.2 s、帧间隔 p95 < 50 ms 是**未校准的经验值**：超出只写 NOTE 并在 `release.json` 标 `UNCALIBRATED_THRESHOLD`，**不 BLOCK**。BLOCK 只用于定义性约束：属性白名单、枚举（mode/intent/preset）、稳定终态、减少动态、无 JS 可读。
+并发 ≤ 8、构建步 ≤ 5、入场 ≤ 3.2 s、帧间隔 p95 < 50 ms 是**未校准的经验值**：超出只写 NOTE（未校准阈值），**不 BLOCK**。BLOCK 只用于定义性约束：属性白名单、枚举（mode/intent/preset）、稳定终态、减少动态、无 JS 可读。
 
 ## 八、HTML 与 PPTX 的边界
 动画与转场只存在于 HTML 运行时；PDF / PPTX 导出的是终态。**未实现 PowerPoint 原生动画导出，状态为 UNVERIFIED**：将来要做，须先有动效中间表示、OOXML 时间线映射、对象绑定、播放顺序、触发与重复，并经 PowerPoint 实机验证；在此之前不得在交付说明里暗示“已导出动画”。

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>标题</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- 画幅：16:9 · 1280×720（唯一）。不要写 deck-meta.page；写了也只能是 1280×720。 -->
+<script type="application/json" id="deck-meta">
+{"title":"标题","audience":"","goal":"","core_claim":"",
+ "space_fusion":{"space_concept":"","light":"","material":"","color_world":"","identity":""}}
+</script>
+<style>
+  :root{--dk-font:"Noto Sans SC","Microsoft YaHei",sans-serif}
+  .slide{font-family:var(--dk-font);background:#0d1226;color:#f3f0e8}
+  .abs{position:absolute}
+</style>
+<script src="web/chart.js"></script>
+<script src="web/deck.js"></script>
+<link rel="stylesheet" href="web/deck.css">
+</head>
+<body>
+<main class="deck">
+  <section class="slide" data-role="cover" data-transition="fade">
+    <h1 class="abs" style="left:96px;top:260px;width:900px;margin:0;font-size:72px;line-height:88px">标题</h1>
+    <aside class="notes">备注</aside>
+  </section>
+</main>
+<!-- Presentation：直接打开；Design：?design；Export：由 scripts/export.py 使用（?export）。
+     Three.js / Canvas / 视频：声明 data-freeze，并在需要时实现 window.DKExport.settle(i, slideEl)。 -->
+</body>
+</html>
