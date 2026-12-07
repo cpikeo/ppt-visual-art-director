@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
 description: 做/评审演示（汇报、路演、发布、融资、品牌、产品、学术、展览）：先定受众、洞察、叙事与原创视觉概念，再做艺术指导（空间关系、构图、色彩推导、光影、材质、图片叙事、数据图表、动态），以 HTML 为唯一创作源，导出可编辑 PPTX、图像型 PPTX 与 PDF。唯一画幅 16:9（1280×720）。不做纯文案、Word，也不改既有 PPTX（可读其内容当素材重做）。
-version: 41.0.0
+version: 42.0.0
 ---
 
 # PPT 视觉艺术指导
@@ -87,6 +87,7 @@ python scripts/export.py serve deck.html --out dist [--host 127.0.0.1 --port 876
 | 页面元素 → 节点表 | `web/extract.js` |
 | 版本号 | 唯一权威 `schemas/deck.schema.json` 的 `x-skill-version`；SKILL.md / README / pyproject 必须相等（`export.py --doctor` 比对）；契约号还要与 `web/deck.js` 的 `CONTRACT` 相等 |
 | 运行时行为（滚轮所有权、键盘、点击、历史、总览、动效控制、场景生命周期、下载面板） | `web/deck.js`；说明在 `web.md` 一′ |
+| 3D 场景实现（镜头轨迹、PBR 材质、光、环境、DPR、预算、poster 降级、释放） | `web/scene.js`（消费 `data-scene`，不另建参数契约） |
 | 契约号与兼容下限 | `pptx_engine.CONTRACT_VERSION`（= Schema `x-contract-version` = `asset_types.json.contract_version`）/ `CONTRACT_MIN`；发行前按 `ops.md`「发行前核对清单」人工核对 |
 | 设计判断 | 本文件 + `references/`。**只有代码里存在的检查才有诊断码**；文档里未标码的要求都是 [人] 判断 |
 
@@ -95,3 +96,13 @@ python scripts/export.py serve deck.html --out dist [--host 127.0.0.1 --port 876
 - **状态三态**：ack（已收到完成确认）≠ settled（终态稳定）≠ render（结果可被验证）。WebGL 缓冲不可读、Canvas 空白、PowerPoint 实机未验证一律 UNVERIFIED；无意义的检查才是 NOT_APPLICABLE。机器负责事实，构图、节奏、色彩关系与图像质量由 AI 判断、人签收。
 - **表格与可编辑 PPTX**：逐单元格取样背景、逐表/逐格/逐 run 回读 OOXML；错误定位到 页·表·格·run·字段。
 - **设计补强**：字体角色与中英文混排见 `craft.md`；图像职责与 HTML↔PPTX 差异见 `imagery.md`；色彩职责与图表见 `design.md`；动画/3D 生命周期见 `motion.md`。
+
+## v42 要点：3D 是空间叙事（以代码与 Schema 为准）
+**设计优先级**：内容意义 → 空间概念 → 几何结构 → 构图与透视 → 材质 → 光影 → 镜头 → 运动 → 信息融合。上层答不出，不得用下层补救（不加粒子、不加旋转、不加发光）。3D 不是装饰：它必须改变信息理解，否则改静态。
+- **空间构成**写进 `data-scene.composition`（`archetype`：monument｜architectural｜section｜ring｜suspended｜layered｜depth-perspective；`vanishing_point`、`focal_point`、`text_zone`、`subject_height_ratio`、`negative_space`）与 `layers`。文字、数据、图表留在 2D 层，3D 主体与 `text_zone` 不抢同一块空间（`W-SCENE-TEXT`）。
+- **镜头**：`camera.shot`（wide｜medium｜close｜detail）、`focal_mm` ↔ `fov`（同一镜头只有一个解释，矛盾 `E-SCENE-CAMERA` BLOCK）、`path` 关键帧（t 递增、不超 `duration_s`、绕 target 累计方位角 ≤ `range_deg`，否则 BLOCK）。镜头运动只服务信息揭示；常规 ≤15°，硬上限 45°。
+- **材质 / 光**：`material[]` 用 PBR（`base_color` `metallic` `roughness` `opacity` `transmission` `clearcoat` `env_reflection`）；`emissive` 必须写 `reason`（无依据不发光）；`lighting` 有 `key/fill/rim/ambient/env/contact_shadow/exposure` 与 `color_temp_k`；整稿主光方向与色温跨场景核对（`W-DECK-LIGHT`），玻璃拟态整稿内是例外（`W-SCENE-GLASS`）。
+- **叙事**：`motion.beats`（enter｜develop｜climax｜terminal），`terminal.t = freeze.t`（否则 `E-SCENE-BEATS` BLOCK）。静态终态与动态终态共享同一帧。
+- **工程**：`web/scene.js` 是 `data-scene` → Three.js 的唯一运行时：镜头 / 光 / 材质 / 环境 / DPR / 预算都读自同一份 JSON，`draw(t)` 是 t 的纯函数；懒创建、`release`（最多 6 个活动上下文）、`dispose`、WebGL 不可用 / 上下文丢失 → 真实 poster（冻结状态 `poster-fallback`，UNVERIFIED，不冒充实时渲染）。`budget`（`max_triangles` 运行时实测；`max_asset_mb` `max_texture_px` Python 按真实文件实测；`dpr_max` ≤ 2）与 `assets[]`（缺文件 `E-SCENE-ASSET` BLOCK）。
+- **运行时修复（v41 审查所得，均有回归用例）**：①冻结超时 / 取消后仍调用后续 `DKExport.settle` → 现在停止；②`rAF` 不触发（后台页 / 双页）时 `settle`/`whenIdle` 永久挂起 → 帧等待有兜底，且后台页画布探测返回 `tab-hidden` UNVERIFIED；③标签页隐藏再恢复会把已冻结终态的场景重新 `play()` → 现在保持终态，被打断的冻结重发一次；④`registerMotion` 的注销句柄按 key 删除，会误删之后替换进来的新控制器 → 按控制器身份注销，并调用可选 `dispose`；重复注册先释放旧控制器；⑤新增 `Deck.disposeScenes(i)` 与 `pagehide` 释放；⑥导出终态一致性检查同时开两页时后台页不产生帧 → `bring_to_front`。
+- **验收**：机器给 PASS / BLOCK / UNVERIFIED（工程事实）；空间是否有主体与纵深、构图秩序、材质可信度、光影统一、镜头叙事意义、运动必要性、3D 是否改善信息表达、静态终态是否仍成立——**只有 [人] 签收**（评审清单见 `review.md`「三维空间评审」）。PPTX/PDF 不含原生 3D 与动画；3D 区域是披露的局部栅格。

@@ -44,3 +44,7 @@
 
 ## 七、视觉签收与工程检查分开记录（v36）
 交付时分两栏写：**工程**（导出报告：PASS/BLOCK/UNVERIFIED；报告里没有的检查不得声称做过）｜**视觉**（对真实逐页截图的观察：缩略图身份、连续同构、构图力量、中文断行、空间连续、色彩来源、光向与材质、重心与读路、动态终态、静态是否保留关键表达）。两栏不合并成综合分数；视觉栏的签收人是 AI 复看还是人必须写明，AI 复看不等于人工签收。
+
+## v42 三维空间评审（[人] 判断，机器不替代）
+逐项回答并留下证据页：①空间有明确主体与纵深？②构图建立视觉秩序（消失点、重心、负空间）？③材质可信（金属有环境、陶瓷/木/混凝土有各自粗糙度）？④光影统一（同一主光方向与色温贯穿整稿）？⑤镜头有叙事意义（删掉运动信息是否损失）？⑥运动必要（装配/揭示/因果）？⑦3D 改善了信息表达（对比删去 3D 的静态版）？⑧静态终态仍成立（PPTX/PDF 里的那一帧）？
+**机器证据（PASS / BLOCK / UNVERIFIED）**：`E-SCENE-CAMERA`（焦距≠FOV、轨迹超 range_deg / duration_s、位置=目标）｜`E-SCENE-BEATS`｜`E-SCENE-ASSET`｜`E-SCENE-BUDGET`｜`W-SCENE-FALLBACK`（poster 降级）｜`W-SCENE-TERMINAL`｜`TERMINAL-CONSISTENT`。NOTE：`W-SCENE-SPACE/DEPTH/TEXT/MATERIAL/GLASS/BUDGET/CAMERA`、`W-DECK-LIGHT/CAMERA`。**参数齐全 ≠ 设计优秀；脚本通过 ≠ 作品合格。**

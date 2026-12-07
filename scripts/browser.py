@@ -247,6 +247,8 @@ class DeckPage:
         "webgl-buffer-unreadable": ("W-RENDER-UNVERIFIED", "UNVERIFIED", "WebGL drawing buffer 不可读（未设 preserveDrawingBuffer:true 或已被合成清空）：已收到完成确认，但渲染结果无法由页内探测验证"),
         "canvas-blank": ("W-RENDER-UNVERIFIED", "UNVERIFIED", "Canvas 完全透明/空白：无法证明已绘制 freeze.t 帧"),
         "canvas-unreadable": ("W-RENDER-UNVERIFIED", "UNVERIFIED", "Canvas 像素不可读（跨域污染或尺寸为 0）：稳定性与渲染结果不可探测"),
+        "poster-fallback": ("W-SCENE-FALLBACK", "UNVERIFIED", "场景以真实 poster 降级呈现（WebGL 不可用 / 上下文丢失 / 构建失败）：版面与静态终态可用，但实时渲染没有被证明；PPTX/PDF 里的画面是 poster，不是 WebGL 帧"),
+        "tab-hidden": ("W-RENDER-UNVERIFIED", "UNVERIFIED", "页面处于后台标签页：浏览器不产生新帧，稳定性探测不成立"),
     }
 
     def freeze_findings(self, st: Dict[str, Any], shot_stable: Optional[bool] = None) -> List[Finding]:
@@ -480,53 +482,58 @@ def _diff(a: bytes, b: bytes) -> Dict[str, float]:
 
 def check_terminal_consistency(s: Session, html: Path, roots: List[Path], export_pngs: List[bytes]) -> List[Finding]:
     """v39：动态播放终态 ≡ Reduced Motion 终态 ≡ Export Mode 截图（真实浏览器、Presentation Mode、1280×720 舞台缩放 1:1）。
-    只比较有动态内容的页（data-m / data-step / canvas / video / scene）。无法确定播放终点（loop 或无时长的场景）→ UNVERIFIED，不推断通过。"""
+    只比较有动态内容的页（data-m / data-step / canvas / video / scene）。无法确定播放终点（loop 或无时长的场景）→ UNVERIFIED，不推断通过。
+    v42：两个阶段各自只开一页——同时开两页时后台页不产生 rAF 帧（实测：自然播放 whenIdle 22 s TIMEOUT、Page.screenshot 30 s 超时），bring_to_front 在 headless 下无效。"""
     out: List[Finding] = []
-    dpn = dpr = None
+    recs: Dict[int, Dict[str, Any]] = {}
+    probe: List[Dict[str, Any]] = []
     try:
-        dpr = s.open(html, roots, "presentation", (CANVAS_W, CANVAS_H), rm=True)
-        dpn = s.open(html, roots, "presentation", (CANVAS_W, CANVAS_H), rm=False)
-        probe = dpn.page.evaluate(SLIDE_PROBE_JS)
-        for dp in (dpr, dpn):
-            dp.page.add_style_tag(content=HIDE_CHROME)
-        for i, p in enumerate(probe):
-            if not (p["needs"] or p["dm"]) or p["motion"] == "stillness" and not p["needs"]:
-                continue
-            sc, rec = f"slide {i + 1}", {"rm": None, "playback": None}
-            # ① Reduced Motion：同一冻结路径，终态。等待的是事实（Deck.whenIdle：冻结 Promise / 转场 / 动画 / 字体 / 图片全部到终态），不是固定毫秒
-            dpr.page.evaluate("(i) => Deck.go(i, { instant: true, final: true, force: true })", i)
-            idle_r = dpr.page.evaluate("(i) => Deck.whenIdle(i, { timeout: 15000 })", i)
-            rec["idle_rm"] = idle_r
-            if idle_r["state"] == "TIMEOUT":
-                out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", f"Reduced Motion 终态在 15 s 内没有静止：{idle_r['remaining']}", sc, rec))
-                continue
-            rec["rm"] = _diff(export_pngs[i], dpr.screenshot(i))
-            # ② 自然播放：真实触发进入动效 + 真实翻到最后一个构建步骤，逐步等待“静止”事实
-            if p["needs"] and (p["loop"] or p["dur"] <= 0 and not p["dm"]):
-                out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", "场景无限循环或未声明 motion.duration_s：播放终点不确定，无法证明“播放终态 = 定格终态”", sc, rec))
-                continue
-            dpn.page.evaluate("(i) => Deck.go(i, { instant: true, force: true })", i)
-            idle_n = None
-            for _ in range(dpn.page.evaluate("(i) => Deck.maxStep[i] || 0", i)):
-                idle_n = dpn.page.evaluate("(i) => Deck.whenIdle(i, { timeout: 15000 })", i)
-                dpn.page.evaluate("Deck.next()")
-            idle_n = dpn.page.evaluate("(i) => Deck.whenIdle(i, { timeout: 20000 })", i)
-            rec["idle_playback"] = idle_n
-            if idle_n["state"] != "IDLE":
-                out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", f"自然播放没有到达可证明的静止终点：state={idle_n['state']} remaining={idle_n['remaining']}（INDETERMINATE = 无限循环；TIMEOUT = 超时）", sc, rec))
-                continue
-            rec["playback"] = _diff(export_pngs[i], dpn.screenshot(i))
-            bad = {k: v for k, v in rec.items() if k in ("rm", "playback") and v and (v["mean"] > TERMINAL_MEAN_MAX or v["frac"] > TERMINAL_FRAC_MAX)}
-            if bad:
-                out.append(Finding("W-TERMINAL-DIFF", "UNVERIFIED", f"终态不一致：{ {k: v for k, v in bad.items()} }（与 Export 截图比较；mean ≤ {TERMINAL_MEAN_MAX}、差异像素 ≤ {TERMINAL_FRAC_MAX:.1%}）。生成式随机内容请固定种子", sc, rec))
-            else:
-                out.append(Finding("TERMINAL-CONSISTENT", "PASS", f"播放终态 = Reduced Motion 终态 = Export 截图（{rec}）", sc, rec))
+        for phase in ("rm", "playback"):
+            dp = s.open(html, roots, "presentation", (CANVAS_W, CANVAS_H), rm=(phase == "rm"))
+            try:
+                if phase == "rm":
+                    probe = dp.page.evaluate(SLIDE_PROBE_JS)
+                dp.page.add_style_tag(content=HIDE_CHROME)
+                for i, p in enumerate(probe):
+                    if not (p["needs"] or p["dm"]) or p["motion"] == "stillness" and not p["needs"]:
+                        continue
+                    sc = f"slide {i + 1}"; rec = recs.setdefault(i, {"rm": None, "playback": None, "skip": False})
+                    if phase == "rm":
+                        # ① Reduced Motion：同一冻结路径，终态。等待的是事实（Deck.whenIdle），不是固定毫秒
+                        dp.page.evaluate("(i) => Deck.go(i, { instant: true, final: true, force: true })", i)
+                        idle_r = dp.page.evaluate("(i) => Deck.whenIdle(i, { timeout: 15000 })", i)
+                        rec["idle_rm"] = idle_r
+                        if idle_r["state"] == "TIMEOUT":
+                            out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", f"Reduced Motion 终态在 15 s 内没有静止：{idle_r['remaining']}", sc, rec)); rec["skip"] = True
+                            continue
+                        rec["rm"] = _diff(export_pngs[i], dp.screenshot(i))
+                        continue
+                    if rec["skip"]:
+                        continue
+                    # ② 自然播放：真实触发进入动效 + 真实翻到最后一个构建步骤，逐步等待“静止”事实
+                    if p["needs"] and (p["loop"] or p["dur"] <= 0 and not p["dm"]):
+                        out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", "场景无限循环或未声明 motion.duration_s：播放终点不确定，无法证明“播放终态 = 定格终态”", sc, rec))
+                        continue
+                    dp.page.evaluate("(i) => Deck.go(i, { instant: true, force: true })", i)
+                    idle_n = None
+                    for _ in range(dp.page.evaluate("(i) => Deck.maxStep[i] || 0", i)):
+                        idle_n = dp.page.evaluate("(i) => Deck.whenIdle(i, { timeout: 15000 })", i)
+                        dp.page.evaluate("Deck.next()")
+                    idle_n = dp.page.evaluate("(i) => Deck.whenIdle(i, { timeout: 20000 })", i)
+                    rec["idle_playback"] = idle_n
+                    if idle_n["state"] != "IDLE":
+                        out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", f"自然播放没有到达可证明的静止终点：state={idle_n['state']} remaining={idle_n['remaining']}（INDETERMINATE = 无限循环，不推断通过）", sc, rec))
+                        continue
+                    rec["playback"] = _diff(export_pngs[i], dp.screenshot(i))
+                    bad = {k: v for k, v in rec.items() if k in ("rm", "playback") and v and (v["mean"] > TERMINAL_MEAN_MAX or v["frac"] > TERMINAL_FRAC_MAX)}
+                    if bad:
+                        out.append(Finding("W-TERMINAL-DIFF", "UNVERIFIED", f"终态不一致：{ {k: v for k, v in bad.items()} }（与 Export 截图比较；mean ≤ {TERMINAL_MEAN_MAX}、差异像素 ≤ {TERMINAL_FRAC_MAX}）", sc, rec))
+                    else:
+                        out.append(Finding("TERMINAL-CONSISTENT", "PASS", f"播放终态 = Reduced Motion 终态 = Export 截图（{rec}）", sc, rec))
+            finally:
+                dp.close()
     except InputError:
         raise
     except Exception as e:      # noqa: BLE001 —— 比较本身失败 = 无法证明，不是通过
         out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", f"终态一致性检查未能完成：{type(e).__name__}: {str(e)[:160]}", "html"))
-    finally:
-        for dp in (dpn, dpr):
-            if dp is not None:
-                dp.close()
     return out

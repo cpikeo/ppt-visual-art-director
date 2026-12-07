@@ -1,4 +1,4 @@
-# 依赖与运行环境基准的唯一来源（v41）。其他文件（README / SKILL / ops）只引用本文件，不再重复版本号。
+# 依赖与运行环境基准的唯一来源（v42）。其他文件（README / SKILL / ops）只引用本文件，不再重复版本号。
 # 发行版本号、契约号的权威在 schemas/deck.schema.json（x-skill-version / x-contract-version）；本文件 version 必须与之相等（独立 QA lint 比对）。
 [build-system]
 requires = ["setuptools>=68"]
@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ppt-visual-art-director"
-version = "41.0.0"
+version = "42.0.0"
 description = "HTML 为唯一创作源的演示导出：可编辑 PPTX、图像型 PPTX、PDF。唯一画幅 16:9（1280×720）。"
 readme = "README.md"
 license = { text = "MIT" }

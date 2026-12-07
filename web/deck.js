@@ -31,7 +31,7 @@ mqRM.addEventListener?.('change', () => {
   if (slides[cur] && bar) ui();
   document.dispatchEvent(new CustomEvent('deck:motion', { detail: { reduced: RM, paused: mPaused, index: cur } }));
 });
-const CONTRACT = '41';   // 数据契约号：必须等于 schemas/deck.schema.json 的 x-contract-version（export.py --doctor 与 DeckPage 打开时核对）
+const CONTRACT = '42';   // 数据契约号：必须等于 schemas/deck.schema.json 的 x-contract-version（export.py --doctor 与 DeckPage 打开时核对）
 const E = { out: 'cubic-bezier(.16,1,.3,1)', io: 'cubic-bezier(.76,0,.24,1)', soft: 'cubic-bezier(.33,1,.68,1)', lin: 'linear' };
 const CLIP = { l: 'inset(0 100% 0 0)', r: 'inset(0 0 0 100%)', u: 'inset(100% 0 0 0)', d: 'inset(0 0 100% 0)' };
 const PRESET = {
@@ -148,6 +148,14 @@ function ctlOf(s) {
   return { pause: () => call('pause'), play: () => call('play'), replay: () => call('replay') };
 }
 /* v36 场景生命周期：registerMotion 注册后由运行时统一接管——离开页 → pause（停止 rAF/时间轴）｜进入页 → reduced-motion 或最终态走 freeze（缺省退回 pause），否则 replay｜标签页隐藏 → pause，恢复 → play（用户手动暂停与 reduced-motion 除外）。作者不要再自行监听 deck:slide 启停同一场景。 */
+/* v42：标签页隐藏 / 恢复不是离页 / 回页。旧实现隐藏 = lifeLeave（标记 left），恢复时无条件 play()——已处在 freeze 终态（回翻、Reduced Motion）的场景会被重新放出来继续渲染。
+   现在：隐藏只暂停并取消未完成的冻结；恢复时已冻结的页保持终态，被隐藏打断的冻结重新发起一次，其余才 play()。 */
+function lifeHide(s) { if (!s) return; const fr = FZ.get(s); if (fr && !fr.done && !fr.dead) cancelFreeze(s, 'tab-hidden'); MCall(s, 'pause'); }
+function lifeShow(s) {
+  if (!s) return; const fr = FZ.get(s);
+  if (fr) { if (fr.dead === 'tab-hidden' && !SETTLING.get(s)) { try { freezeScene(s, 'resume', { force: true }); } catch (e) { fail(e); } } return; }
+  if (MC.has(s) && !RM && !mPaused) MCall(s, 'play');
+}
 function lifeLeave(s) { if (s) { cancelFreeze(s, 'left-slide'); const fr = FZ.get(s); if (fr) fr.left = true; MCall(s, 'pause'); } }
 /* ---------- v41 统一冻结 / 收敛契约（deck.js 是唯一实现；schemas/deck.schema.json#/$defs/freeze_record 是唯一数据契约）----------
    v40 → v41 修复的根因：
@@ -163,7 +171,8 @@ let GEN = 0;
 const EPS = 1e-6, numOrNull = (v) => v != null && v !== '' && isFinite(+v) ? +v : null;
 const ackOf = (v) => typeof v === 'number' ? v : v && typeof v === 'object' && typeof v.t === 'number' ? v.t : null;
 const isoNow = () => new Date(performance.timeOrigin + performance.now()).toISOString();
-const frames = (n = 1) => new Promise((res) => { const k = () => (--n <= 0 ? res() : requestAnimationFrame(k)); requestAnimationFrame(k); });
+/* v42：隐藏标签页 rAF 不触发，旧实现会让 settle / whenIdle 永久挂起。每帧 250 ms 的上限只是防挂起的兜底，不是完成证据：兜底被触发时 probeScene 会因 document.hidden 返回 UNVERIFIED，不会冒充稳定。 */
+const frames = (n = 1, cap = 250) => new Promise((res) => { let left = n, fin = false; const end = () => { if (!fin) { fin = true; res(); } }; const k = () => (--left <= 0 ? end() : requestAnimationFrame(k)); requestAnimationFrame(k); setTimeout(end, cap * n); });
 const stat = (s) => { let o = FST.get(s); if (!o) FST.set(s, o = { freezes: 0, reused: 0, cancelled: 0, settles: 0, settle_reused: 0 }); return o; };
 function withTimeout(p, ms) { let to; return Promise.race([Promise.resolve(p), new Promise((_, rej) => { to = setTimeout(() => rej(new Error('timeout')), ms); })]).finally(() => clearTimeout(to)); }
 /* Canvas 上下文登记：只用于判断 WebGL 的 drawing buffer 是否可读（preserveDrawingBuffer）。deck.js 须早于作者脚本加载；之前创建的上下文类型未知，按采样结果判定。 */
@@ -201,7 +210,7 @@ function freezeOne(s, o, n, reason, idx, fr) {
   const ac = new AbortController();
   const rec = { id: o.id, implicit: o.implicit, want: null, source: null, t: null, acked: false, verified: false, conflict: false, code: null, why: null, via: 'none', hook: null, promise: 'none', settled: 'UNVERIFIED', render: 'UNVERIFIED', probe_reason: null, status: 'UNVERIFIED',
     reason, pending: null, finished: false, cancelled: null, timed_out: false, ac, task_id: `freeze:s${idx + 1}:${o.id}:g${fr.gen}`, gen: fr.gen, started_at: isoNow(), ended_at: null, duration_ms: null, timeout_ms: null, evidence: [],
-    controller: c ? 'registered' : ambiguous ? 'ambiguous' : 'none', _el: o.el, _t0: performance.now() };
+    controller: c ? 'registered' : ambiguous ? 'ambiguous' : 'none', fallback: null, _el: o.el, _t0: performance.now() };
   const bad = (code, why, conflict = false) => { rec.code = code; rec.why = why; rec.conflict = conflict; rec.acked = false; rec.verified = false; };
   const done = () => { rec.finished = true; };
   if (o.bad) { bad('scene-json-invalid', 'data-scene 不是合法 JSON：' + o.bad, true); done(); return rec; }
@@ -214,6 +223,7 @@ function freezeOne(s, o, n, reason, idx, fr) {
   const judge = (v, isHook) => {
     if (rec.promise === 'timeout' || rec.cancelled || fr.dead) return;      // 超时 / 取消 / 被取代之后的迟到回报不再翻案
     const a = ackOf(v); if (!isHook || a != null) rec.t = a;
+    if (v && typeof v === 'object' && v.fallback) rec.fallback = String(v.fallback);   // v42：WebGL 不可用等降级——回报 t 只表示“静态后备图代表该帧”，不是实时渲染证据
     if (isHook) rec.hook = 'settled';
     if (rec.want == null) { if (!rec.code) bad('freeze-t-undeclared', 'freeze.t 未声明：终态没有确定的时刻'); return; }
     if (a == null) { if (!isHook && !rec.code) bad('no-ack', 'freeze 没有回报所绘的 t：无法证明画面就是 freeze.t 帧'); return; }
@@ -229,6 +239,7 @@ function freezeOne(s, o, n, reason, idx, fr) {
   if (typeof H === 'function') list.push({ call: () => H.call(window.DKExport, idx, s, { ...ctx, freeze: { id: rec.id, want: rec.want, t: rec.t } }), ok: (v) => judge(v, true), err: (e) => { if (rec.cancelled || fr.dead) return; rec.hook = 'error: ' + (e && e.message); bad('hook-error', 'DKExport.settle 失败：' + (e && e.message), true); } });
   const run = (k = 0) => {
     for (; k < list.length; k++) {
+      if (rec.cancelled || fr.dead || rec.promise === 'timeout') return;      // v42：被取消 / 超时之后不再调用后续的 DKExport.settle（旧实现仍会调用并向已作废任务写入）
       const it = list[k]; let v; try { v = it.call(); } catch (e) { it.err(e); continue; }
       if (v && typeof v.then === 'function') { rec.promise = 'pending'; return v.then((r) => { if (rec.promise === 'pending') rec.promise = 'resolved'; it.ok(r); }, it.err).then(() => run(k + 1)); }
       if (rec.promise === 'none') rec.promise = 'sync'; it.ok(v);
@@ -254,6 +265,7 @@ function freezeScene(s, reason, o = {}) {
 /* 帧级采样窗口（按帧数，不是毫秒）：连续 3 个间隔 2 帧的采样；WebGL drawing buffer 不可读 / 空白 / 跨域污染 → 不是“稳定”，是 UNVERIFIED。 */
 async function probeScene(el) {
   const cvs = !el ? [] : el.matches('canvas') ? [el] : [...el.querySelectorAll('canvas')];
+  if (cvs.length && document.hidden) return { settled: 'UNVERIFIED', render: 'UNVERIFIED', reason: 'tab-hidden', evidence: ['probe:tab-hidden-no-frames'] };   // v42：后台标签页没有新帧，采样一致不代表稳定
   if (!cvs.length) return { settled: 'NOT_APPLICABLE', render: 'NOT_APPLICABLE', reason: null, evidence: ['probe:no-canvas'] };
   const sample = (cv) => {
     try {
@@ -278,6 +290,7 @@ function finalizeScene(r) {
   if (r.cancelled) { r.status = 'UNVERIFIED'; r.code = r.code || 'freeze-cancelled'; r.why = r.why || `冻结任务被取消（${r.cancelled}）：迟到回报已丢弃`; r.verified = false; return; }
   if (r.conflict || r.timed_out) r.status = 'BLOCK';
   else if (!r.acked) r.status = 'UNVERIFIED';
+  else if (r.fallback) { r.status = 'UNVERIFIED'; r.code = 'poster-fallback'; r.why = `场景以静态后备图（${r.fallback}）呈现：版面可用，但实时渲染没有被证明`; }
   else if (r.settled === 'UNSTABLE') { r.status = 'UNVERIFIED'; r.code = 'unstable-render'; r.why = '冻结之后画面仍在变化（帧间采样不一致）：场景没有真正停下'; }
   else if (r.settled === 'UNVERIFIED' || r.render === 'UNVERIFIED') { r.status = 'UNVERIFIED'; r.code = r.probe_reason || 'canvas-unreadable'; r.why = null; }
   else { r.status = 'PASS'; r.code = null; r.why = null; }
@@ -309,7 +322,7 @@ async function awaitFreeze(s, fr, ms) {
 function freezeSnapshot(s, frIn) {
   const fr = frIn || FZ.get(s); if (!fr) return null;       // frIn：任务只描述自己的那一代记录，不被后来的任务覆盖
 
-  const sc = fr.scenes.map((r) => ({ id: r.id, implicit: r.implicit, want: r.want, source: r.source, t: r.t, verified: r.verified, status: r.status, conflict: r.conflict, code: r.code, why: r.why, via: r.via, hook: r.hook, promise: r.promise, controller: r.controller,
+  const sc = fr.scenes.map((r) => ({ id: r.id, implicit: r.implicit, want: r.want, source: r.source, t: r.t, verified: r.verified, status: r.status, conflict: r.conflict, code: r.code, why: r.why, via: r.via, hook: r.hook, promise: r.promise, controller: r.controller, fallback: r.fallback,
     ack: r.cancelled ? 'CANCELLED' : r.timed_out ? 'TIMEOUT' : r.acked ? 'CONFIRMED' : /ack-mismatch/.test(r.code || '') ? 'MISMATCH' : 'MISSING', settled: r.settled, render: r.render, stable: r.settled === 'STABLE' ? true : r.settled === 'UNSTABLE' ? false : null,
     task: { id: r.task_id, gen: r.gen, started_at: r.started_at, ended_at: r.ended_at, duration_ms: r.duration_ms, timeout_ms: r.timeout_ms, cancelled: !!r.cancelled, cancel_reason: r.cancelled || null, timed_out: r.timed_out }, evidence: r.evidence.slice() }));
   const bad = sc.filter((x) => x.status !== 'PASS'), one = sc.length === 1 ? sc[0] : null;
@@ -373,6 +386,14 @@ function lifeEnter(s, final, defer) {
   PLAY.set(s, pl);
   MCall(s, 'replay').forEach((v) => { if (v && typeof v.then === 'function') { const x = { done: false }; pl.promises.push(x); v.then(() => { x.done = true; }, () => { x.done = true; }); } });
 }
+/* v42 资源释放：pagehide 与 Deck.disposeScenes(i) 对所有已注册控制器调用 dispose({reason})，并清除注册与冻结记录。 */
+function disposeSlide(s, reason) {
+  const m = MC.get(s); if (!m) return 0; let n = 0;
+  cancelFreeze(s, reason);
+  for (const [id, c] of [...m]) { try { c.pause(s, { sceneId: id === '*' ? null : id }); if (c.dispose) { c.dispose(s, { sceneId: id === '*' ? null : id, reason }); n++; } } catch (e) { fail(e); } }
+  MC.delete(s); FZ.delete(s); PLAY.delete(s); return n;
+}
+addEventListener('pagehide', () => { slides.forEach((s) => disposeSlide(s, 'pagehide')); });
 function motionCmd(k) {
   const c = ctlOf(slides[cur]); if (!c) return false;
   if (k === 'toggle') k = mPaused ? 'play' : 'pause';
@@ -381,14 +402,21 @@ function motionCmd(k) {
 function registerMotion(target, ctl, opts = {}) {
   const el = typeof target === 'number' ? null : target;
   const s = typeof target === 'number' ? slides[target] : el && el.closest ? el.closest('.slide') : null;
-  if (!s || !ctl || !['pause', 'play', 'replay'].every(k => typeof ctl[k] === 'function') || (ctl.freeze != null && typeof ctl.freeze !== 'function')) throw new TypeError('registerMotion(sceneElement|slide|index, {pause, play, replay[, freeze]}[, {scene:id}])：pause/play/replay 缺一不可，freeze 可选但强烈建议：freeze(slide, {t, sceneId}) 必须绘制 freeze.t 帧并返回所绘的 t（没有 freeze = 终态无法证明，导出报告 UNVERIFIED）');
+  if (!s || !ctl || !['pause', 'play', 'replay'].every(k => typeof ctl[k] === 'function') || (ctl.freeze != null && typeof ctl.freeze !== 'function') || (ctl.dispose != null && typeof ctl.dispose !== 'function')) throw new TypeError('registerMotion(sceneElement|slide|index, {pause, play, replay[, freeze]}[, {scene:id}])：pause/play/replay 缺一不可，freeze 可选但强烈建议：freeze(slide, {t, sceneId}) 必须绘制 freeze.t 帧并返回所绘的 t（没有 freeze = 终态无法证明，导出报告 UNVERIFIED）');
   let key = '*';
   const sl = sceneList(s), sceneEl = opts.scene ? null : el && el.closest ? el.closest('[data-scene]') : null;
   if (opts.scene != null) { const hit = sl.find((o) => o.id === String(opts.scene)); if (!hit) throw new TypeError(`registerMotion：本页没有场景 id=${opts.scene}（已有：${sl.map((o) => o.id).join(', ') || '无'}）`); key = hit.id; }
   else if (sceneEl) { const hit = sl.find((o) => o.el === sceneEl); if (hit) key = hit.id; }
-  const m = MC.get(s) || new Map(); MC.set(s, m); m.set(key, ctl);
+  const m = MC.get(s) || new Map(); MC.set(s, m);
+  const prev = m.get(key); if (prev && prev !== ctl) { try { prev.pause(s, { sceneId: key === '*' ? null : key }); if (prev.dispose) prev.dispose(s, { sceneId: key === '*' ? null : key, reason: 'replaced' }); } catch (e) { fail(e); } }   // v42：同一场景重复注册 = 旧控制器必须先释放，不允许两个实例同时持有 WebGL 上下文
+  m.set(key, ctl);
   if (slides[cur] === s) { if (!EXPORT) lifeEnter(s, false); ui(); }   // v41：Export Mode 的冻结只由 Deck.settle 发起
-  return () => { const mm = MC.get(s); if (mm) { mm.delete(key); if (!mm.size) MC.delete(s); } if (slides[cur] === s) ui(); };
+  return () => {      // v42：注销句柄只注销自己（旧实现按 key 删除，会误删之后替换进来的新控制器），并释放资源
+    const mm = MC.get(s); if (!mm || mm.get(key) !== ctl) return;
+    mm.delete(key); if (!mm.size) MC.delete(s);
+    try { ctl.pause(s, { sceneId: key === '*' ? null : key }); if (ctl.dispose) ctl.dispose(s, { sceneId: key === '*' ? null : key, reason: 'unregister' }); } catch (e) { fail(e); }
+    if (slides[cur] === s) ui();
+  };
 }
 
 function transition(from, to, dir, kind, instant) {
@@ -816,7 +844,7 @@ function designMode() {
   slides.forEach((s) => io.observe(s));
   window.Deck = { get count() { return slides.length; }, get page() { return { ...PAGE }; }, get index() { return vis; }, get errors() { return errors; }, get reducedMotion() { return RM; }, get mode() { return MODE; }, get contract() { return CONTRACT; },
     motion: { available: false }, registerMotion, show(i) { slides[i]?.scrollIntoView({ block: 'center' }); },
-    freezeState: (i) => slides[i] ? freezeSnapshot(slides[i]) : null, freezeStats: (i) => slides[i] ? { ...stat(slides[i]) } : null,
+    freezeState: (i) => slides[i] ? freezeSnapshot(slides[i]) : null, freezeStats: (i) => slides[i] ? { ...stat(slides[i]) } : null, disposeScenes: (i) => slides[i] ? disposeSlide(slides[i], 'api') : 0,
     settle: (i, o) => settleSlide(i, o), settleSlide: (i, o) => settleSlide(i, o), whenIdle: (i, o) => whenIdle(i ?? Math.max(vis, 0), o) };
   r.dataset.dkReady = '1';
   document.dispatchEvent(new CustomEvent('deck:ready'));
@@ -878,8 +906,8 @@ function build() {
   }
   addEventListener('error', fail);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { clearTimeout(idleT); wheel.acc = 0; lifeLeave(slides[cur]); return; }                      // 隐藏标签页：停止渲染循环
-    if (MC.has(slides[cur]) && !RM && !mPaused) MCall(slides[cur], 'play');
+    if (document.hidden) { clearTimeout(idleT); wheel.acc = 0; lifeHide(slides[cur]); return; }                      // 隐藏标签页：停止渲染循环
+    lifeShow(slides[cur]);
     resize(); trans.forEach(a => { try { a.finish(); } catch (_) {} }); wake();              // 标签页切回：恢复布局，转场收尾，工具栏短暂出现后再淡出
   });
   setInterval(clock, 1000);
@@ -901,7 +929,7 @@ function build() {
     show(i, o = {}) { return navigate(i, o); },
     /* v41：唯一的终态入口 settle(i, {timeout, force}) —— 导航(defer) → 字体/图片就绪 → 恰好一次 freezeScene → 等待终态 → 帧级探测 → 返回冻结记录（schemas freeze_record）。settleSlide = 别名。 */
     settle: (i, o) => settleSlide(i, o), settleSlide: (i, o) => settleSlide(i, o), whenIdle: (i, o) => whenIdle(i ?? cur, o),
-    freezeState: (i) => slides[i] ? freezeSnapshot(slides[i]) : null, freezeStats: (i) => slides[i] ? { ...stat(slides[i]) } : null,
+    freezeState: (i) => slides[i] ? freezeSnapshot(slides[i]) : null, freezeStats: (i) => slides[i] ? { ...stat(slides[i]) } : null, disposeScenes: (i) => slides[i] ? disposeSlide(slides[i], 'api') : 0,
   };
   document.dispatchEvent(new CustomEvent('deck:ready'));   // 作者脚本早于 build 运行时：在此事件里调用 Deck.registerMotion
 }

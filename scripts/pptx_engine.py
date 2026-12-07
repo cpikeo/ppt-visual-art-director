@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import math
 import io
 import json
 import os
@@ -472,6 +473,150 @@ def check_scenes(doc: dict) -> List[Finding]:
                 out.append(Finding("W-SCENE-POSTER", "UNVERIFIED", f"scene[{sid}] 的 poster 文件不存在：总览缩略图与 WebGL 缓冲不可读时没有静态后备", sc_label))
         elif not rec.get("poster_url"):
             out.append(Finding("W-SCENE-POSTER", "UNVERIFIED", f"scene[{sid}] 没有可解析的 poster", sc_label))
+        out += _check_scene_space(sc, sid, rec, sc_label, timed)
+    return out
+
+
+def _az(a, b):
+    """绕 Y 轴的方位角(°)：atan2(dx, dz)。与 web/scene.js cameraAt(orbit) 同一定义。"""
+    return math.degrees(math.atan2(a[0] - b[0], a[2] - b[2]))
+
+
+def _wrap(d):
+    return (d + 180.0) % 360.0 - 180.0
+
+
+def _file_of(url):
+    import urllib.parse
+    u = urllib.parse.urlparse(url or "")
+    return Path(urllib.parse.unquote(u.path)) if u.scheme == "file" else None
+
+
+def _check_scene_space(sc: dict, sid, rec: dict, where: str, timed: bool) -> List[Finding]:
+    """v42：空间 / 镜头 / 材质 / 预算的工程事实。只核对可测量的跨字段一致性与真实文件；构图、材质可信度、镜头叙事意义仍是 [人] 判断。
+    BLOCK = 声明与自身矛盾或引用不存在（运行时必然失败或降级）；NOTE/UNVERIFIED = 证据不足或需要人看。"""
+    out: List[Finding] = []
+    cam, mo, fz = sc.get("camera") or {}, sc.get("motion") or {}, sc.get("freeze") or {}
+    dur, ft = mo.get("duration_s"), fz.get("t")
+    # —— 镜头：焦距/FOV 一致、轨迹合法、幅度不超声明 ——
+    if cam.get("focal_mm") and cam.get("fov") and abs(2 * math.degrees(math.atan(12.0 / cam["focal_mm"])) - cam["fov"]) > 1.0:
+        out.append(Finding("E-SCENE-CAMERA", "BLOCK", f"scene[{sid}] camera.focal_mm={cam['focal_mm']} 换算的垂直 FOV={2 * math.degrees(math.atan(12.0 / cam['focal_mm'])):.1f}° 与 camera.fov={cam['fov']}° 不一致（同一镜头只能有一个解释）", where))
+    pos, tgt = cam.get("position"), cam.get("target")
+    if pos and tgt and math.dist(pos, tgt) < 1e-6:
+        out.append(Finding("E-SCENE-CAMERA", "BLOCK", f"scene[{sid}] camera.position 与 target 重合：镜头朝向无定义", where))
+    path = cam.get("path") or []
+    if path:
+        ts = [k["t"] for k in path]
+        if any(b <= a for a, b in zip(ts, ts[1:])):
+            out.append(Finding("E-SCENE-CAMERA", "BLOCK", f"scene[{sid}] camera.path 的 t 必须严格递增：{ts}", where))
+        else:
+            if dur and ts[-1] > dur + 1e-6:
+                out.append(Finding("E-SCENE-CAMERA", "BLOCK", f"scene[{sid}] camera.path 末帧 t={ts[-1]} 超出 motion.duration_s={dur}：镜头在动画结束后才到达终点", where))
+            if cam.get("motion") in (None, "static"):
+                out.append(Finding("E-SCENE-CAMERA", "BLOCK", f"scene[{sid}] 声明了 camera.path 但 camera.motion={cam.get('motion')!r}：运行时会运动，声明说不动", where))
+            tg = [k.get("target") or tgt or [0, 0, 0] for k in path]
+            ps = [k["position"] for k in path]
+            sweep = sum(abs(_wrap(_az(ps[i + 1], tg[i + 1]) - _az(ps[i], tg[i]))) for i in range(len(ps) - 1))
+            lim = cam.get("range_deg")
+            if lim is not None and sweep > lim + 0.5:
+                out.append(Finding("E-SCENE-CAMERA", "BLOCK", f"scene[{sid}] 镜头轨迹绕 target 的累计方位角 {sweep:.1f}° 超出声明的 range_deg={lim}°", where))
+            fv = [k.get("fov", cam.get("fov")) for k in path if k.get("fov", cam.get("fov")) is not None]
+            if fv and max(fv) - min(fv) > 40:
+                out.append(Finding("W-SCENE-CAMERA", "NOTE", f"scene[{sid}] 轨迹内 FOV 变化 {max(fv) - min(fv):.0f}°：透视突变，确认服务于信息揭示", where))
+            if timed and ft is not None and ts[-1] > ft + 1e-6:
+                out.append(Finding("W-SCENE-TERMINAL", "UNVERIFIED", f"scene[{sid}] freeze.t={ft} 早于 camera.path 末帧 t={ts[-1]}：静态终态的镜头没有走完轨迹", where))
+    elif cam.get("motion") not in (None, "static") and sc.get("renderer") in ("three", "webgl"):
+        out.append(Finding("W-SCENE-CAMERA", "NOTE", f"scene[{sid}] camera.motion={cam.get('motion')} 没有 camera.path：web/scene.js 只按 path 运镜，镜头不会运动（运动由作者自写则无法被核对）", where))
+    # —— 时间叙事节拍 ——
+    beats = mo.get("beats") or []
+    if beats:
+        bt = [b["t"] for b in beats]
+        if any(b < a for a, b in zip(bt, bt[1:])) or (dur and bt[-1] > dur + 1e-6):
+            out.append(Finding("E-SCENE-BEATS", "BLOCK", f"scene[{sid}] motion.beats 的 t 必须递增且不超过 duration_s：{bt}", where))
+        term = [b for b in beats if b["name"] == "terminal"]
+        if term and ft is not None and abs(term[-1]["t"] - ft) > 1e-6:
+            out.append(Finding("E-SCENE-BEATS", "BLOCK", f"scene[{sid}] terminal 节拍 t={term[-1]['t']} ≠ freeze.t={ft}：动态终态与静态终态不是同一帧", where))
+        if not term:
+            out.append(Finding("W-SCENE-BEATS", "NOTE", f"scene[{sid}] motion.beats 没有 terminal 节拍：终态没有被写成叙事的一部分", where))
+    # —— 空间构成 ——
+    comp = sc.get("composition") or {}
+    if timed and sc.get("renderer") in ("three", "webgl") and not comp:
+        out.append(Finding("W-SCENE-SPACE", "NOTE", f"scene[{sid}] 没有 composition：空间母题、消失点、视觉重心与文字区没有被写出来，无法与 2D 层互相核对", where))
+    layers = sc.get("layers") or []
+    if comp and not {"subject", "background"} <= set(layers):
+        out.append(Finding("W-SCENE-DEPTH", "NOTE", f"scene[{sid}] layers 缺少 subject / background：空间没有明确主体与环境层", where))
+    elif comp and len(layers) < 3:
+        out.append(Finding("W-SCENE-DEPTH", "NOTE", f"scene[{sid}] 只有 {len(layers)} 个空间层：纵深关系（前景 / 主体 / 中景 / 背景）不足", where))
+    tz, fp = comp.get("text_zone"), comp.get("focal_point")
+    if tz:
+        if tz[0] + tz[2] > 1 + 1e-6 or tz[1] + tz[3] > 1 + 1e-6:
+            out.append(Finding("E-SCENE", "BLOCK", f"scene[{sid}] composition.text_zone {tz} 超出画面", where))
+        elif fp and tz[0] <= fp[0] <= tz[0] + tz[2] and tz[1] <= fp[1] <= tz[1] + tz[3]:
+            out.append(Finding("W-SCENE-TEXT", "NOTE", f"scene[{sid}] 视觉重心 {fp} 落在文字区 {tz} 内：3D 主体与 2D 文字抢同一块空间（有意穿插须由人确认可读性）", where))
+    if comp.get("subject_height_ratio") is not None and comp["subject_height_ratio"] < 0.2:
+        out.append(Finding("W-SCENE-SPACE", "NOTE", f"scene[{sid}] subject_height_ratio={comp['subject_height_ratio']} < 0.2：主体过小，尺度对比不足", where))
+    # —— 材质 ——
+    mats = sc.get("material") or []
+    env_on = ((sc.get("lighting") or {}).get("env") or {}).get("kind") == "gradient"
+    for m in mats:
+        nm = m.get("target", m.get("surface"))
+        if (m.get("metallic") or 0) > 0.85 and not env_on:
+            out.append(Finding("W-SCENE-MATERIAL", "NOTE", f"scene[{sid}] 材质 {nm!r} 金属度 {m['metallic']} 但没有 lighting.env：金属没有可反射的环境，会发黑或发塑料感", where))
+        if 0.15 < (m.get("metallic") or 0) < 0.85:
+            out.append(Finding("W-SCENE-MATERIAL", "NOTE", f"scene[{sid}] 材质 {nm!r} 金属度 {m['metallic']} 处于非物理的中间值（PBR 中金属度应接近 0 或 1，中间值只用于过渡）", where))
+        if m.get("roughness") is not None and m["roughness"] < 0.05 and not m.get("transmission"):
+            out.append(Finding("W-SCENE-MATERIAL", "NOTE", f"scene[{sid}] 材质 {nm!r} roughness={m['roughness']} < 0.05：镜面过度，易出现塑料感与高光爆点", where))
+    if sum(1 for m in mats if (m.get("transmission") or 0) > 0) > 1:
+        out.append(Finding("W-SCENE-GLASS", "NOTE", f"scene[{sid}] 同一场景有多个透射材质：玻璃拟态滥用的信号", where))
+    # —— 预算与资源（真实文件） ——
+    bud, mb, bad = sc.get("budget") or {}, 0.0, False
+    for a in sc.get("assets") or []:
+        f = _file_of(((rec.get("asset_urls") or {}).get(a["id"])))
+        if f is None or not f.is_file():
+            out.append(Finding("E-SCENE-ASSET", "BLOCK", f"scene[{sid}] assets[{a['id']}] 文件不存在或不在 deck 目录内：{a['src']}（运行时只能降级为 poster）", where)); bad = True; continue
+        mb += f.stat().st_size / 1048576.0
+        if a["kind"] != "model" and bud.get("max_texture_px"):
+            try:
+                from PIL import Image
+                with Image.open(f) as im:
+                    if max(im.size) > bud["max_texture_px"]:
+                        out.append(Finding("E-SCENE-BUDGET", "BLOCK", f"scene[{sid}] 纹理 {a['id']} 边长 {max(im.size)} px 超出 budget.max_texture_px={bud['max_texture_px']}", where))
+            except Exception as e:      # noqa: BLE001
+                out.append(Finding("W-SCENE-ASSET", "UNVERIFIED", f"scene[{sid}] 纹理 {a['id']} 无法读取尺寸：{e}", where))
+    if bud.get("max_asset_mb") and mb > bud["max_asset_mb"] and not bad:
+        out.append(Finding("E-SCENE-BUDGET", "BLOCK", f"scene[{sid}] 资源合计 {mb:.2f} MB 超出 budget.max_asset_mb={bud['max_asset_mb']}", where))
+    if sc.get("assets") and not bud:
+        out.append(Finding("W-SCENE-BUDGET", "NOTE", f"scene[{sid}] 有 assets[] 但没有 budget：大型模型与高分辨率纹理没有性能预算", where))
+    pf = _file_of(rec.get("poster_url"))
+    if pf is not None and pf.is_file():
+        try:
+            from PIL import Image
+            with Image.open(pf) as im:
+                if abs(im.size[0] / im.size[1] - 16 / 9) > 0.02:
+                    out.append(Finding("W-SCENE-POSTER", "NOTE", f"scene[{sid}] poster 画幅 {im.size[0]}×{im.size[1]} 不是 16:9：降级时会被裁切", where))
+        except Exception as e:          # noqa: BLE001
+            out.append(Finding("W-SCENE-POSTER", "UNVERIFIED", f"scene[{sid}] poster 不是可解码的图片：{e}", where))
+    return out
+
+
+def check_scene_deck(items: List[tuple]) -> List[Finding]:
+    """v42 整稿级：跨场景的光源逻辑、玻璃材质预算与镜头语言。items = [(slide_index, scene_json)]。全部是 NOTE：它们提示“整稿是否像同一个空间”，判断仍是 [人]。"""
+    out: List[Finding] = []
+    keys = [(i, s["lighting"]["key"]) for i, s in items if (s.get("lighting") or {}).get("key", {}).get("dir")]
+    if len(keys) > 1:
+        az = [(i, math.degrees(math.atan2(k["dir"][0], k["dir"][2]))) for i, k in keys]
+        spread = max(abs(_wrap(a - b)) for _, a in az for _, b in az)
+        if spread > 75:
+            out.append(Finding("W-DECK-LIGHT", "NOTE", f"主光方位角跨场景相差 {spread:.0f}°（{', '.join(f'p{i + 1}:{a:.0f}°' for i, a in az)}）：整稿没有统一光源逻辑，除非叙事上有意切换光向", "deck"))
+    temps = [k["color_temp_k"] for _, k in keys if k.get("color_temp_k")]
+    if len(temps) > 1 and max(temps) - min(temps) > 2500:
+        out.append(Finding("W-DECK-LIGHT", "NOTE", f"主光色温跨场景相差 {max(temps) - min(temps)} K：色温需要有叙事理由", "deck"))
+    glass = [i for i, s in items if any((m.get("transmission") or 0) > 0 for m in s.get("material") or [])]
+    if len(glass) > 2:
+        out.append(Finding("W-SCENE-GLASS", "NOTE", f"{len(glass)} 个场景使用透射材质（页 {[g + 1 for g in glass]}）：玻璃拟态在整稿内应是例外", "deck"))
+    shots = [(s.get("camera") or {}).get("shot") for _, s in items]
+    if len(shots) >= 3 and len(set(shots)) == 1 and shots[0]:
+        out.append(Finding("W-DECK-CAMERA", "NOTE", f"全部 {len(shots)} 个场景都是同一景别 {shots[0]!r}：跨页没有景别与空间尺度的切换", "deck"))
     return out
 
 

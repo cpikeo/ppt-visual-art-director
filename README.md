@@ -1,4 +1,4 @@
-# PPT Visual Art Director · v41.0.0
+# PPT Visual Art Director · v42.0.0
 
 以 `deck.html` 为唯一创作源：同一份 HTML 既是可独立演示的完整作品，也是**可编辑 PPTX**、**图像型 PPTX** 与 **PDF** 的唯一来源。全项目唯一画幅 **16:9 · 1280×720**。方法论见 [SKILL.md](SKILL.md)，专项知识见 `references/`（8 份）。
 
@@ -52,9 +52,9 @@ Presentation Mode 的滚轮、触控板、键盘、触屏、总览、演讲者�
 ppt-visual-art-director/
 ├── SKILL.md  README.md  LICENSE  pyproject.toml
 ├── references/   craft · design · imagery · motion · ops · review · space-fusion · web（.md，共 8 份）
-├── schemas/      deck.schema.json（契约 41，兼容下限 33；版本与契约号的唯一权威）· asset_types.json
+├── schemas/      deck.schema.json（契约 42，兼容下限 33；版本与契约号的唯一权威）· asset_types.json
 ├── scripts/      export.py · browser.py · pptx_engine.py（Python 源文件仅此 3 个）
-└── web/          deck.js · deck.css · chart.js · extract.js · template.html
+└── web/          deck.js · scene.js · deck.css · chart.js · extract.js · template.html
 ```
 正式包不含 tests、qa、cases、fixtures、eval、benchmark、测试截图、报告、开发日志或导出产物。
 
@@ -112,3 +112,9 @@ ppt-visual-art-director/
 ## 尚未验证（UNVERIFIED）
 
 Microsoft PowerPoint 实机（Windows / macOS）、目标机字体替换、人工视觉签收与真实投影、真实触屏与触控板、Safari / Firefox / Edge、WebGL 缓冲在 `preserveDrawingBuffer=false` 下的稳定性探针（探针对不可读缓冲返回 null，不冒充 true）、`W-ORPHAN` 与 `W-CONTRAST` 在更多真实 Chromium 渲染下的阈值校准、含中文字体的 CJK 完整渲染对照（v40 的独立 QA 渲染机没有中文字体，QA 夹具使用拉丁字体）。v40 的独立 QA 已在真实 Chromium + 真实 PPTX/PDF 文件上运行（见包外 QA 报告）；QA 通过 ≠ 设计合格。
+
+## v42：3D 空间艺术指导（要点）
+- **3D 是空间叙事，不是装饰**：内容意义 → 空间概念 → 几何 → 构图透视 → 材质 → 光影 → 镜头 → 运动 → 信息融合。`data-scene` 增加 `composition`（空间母题、消失点、重心、文字区）、`camera.shot|focal_mm|path`、PBR `material`、`lighting.env|exposure|color_temp_k`、`budget`、`assets[]`、`motion.beats`；详见 `references/motion.md`、`space-fusion.md`、`web.md`。
+- **`web/scene.js`**：`data-scene` → Three.js 的唯一运行时（镜头轨迹 / 光 / PBR / 环境 / DPR / 预算 / 懒创建 / release / dispose / poster 降级），`draw(t)` 是 t 的纯函数。
+- **运行时修复**：冻结超时与取消后不再调用后续 `DKExport.settle`；rAF 不触发时 `settle` 不再挂起；标签页隐藏再恢复不再把已冻结终态重新播放；`registerMotion` 注销句柄不再误删新控制器，新增 `dispose` 与 `Deck.disposeScenes`；导出终态一致性检查同开两页时不再因后台页无帧而超时。
+- **机器 vs 人**：新增诊断码见 `references/ops.md`（`E-SCENE-CAMERA/BEATS/ASSET/BUDGET`、`W-SCENE-*`、`W-DECK-*`）；构图、材质可信度、光影统一、镜头与运动的叙事价值只由 [人] 签收（`review.md`）。PPTX / PDF 不含原生 3D 与动画；3D 区域为披露的局部栅格。

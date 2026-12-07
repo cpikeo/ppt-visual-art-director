@@ -310,7 +310,8 @@
     return [...S.querySelectorAll('[data-scene]')].map((el) => {
       let sc; try { sc = JSON.parse(el.getAttribute('data-scene')); } catch (e) { problems.push({ code: 'E-SCENE', status: 'BLOCK', detail: 'data-scene 不是合法 JSON：' + e.message }); return null; }
       const po = sc && typeof sc.poster === 'string' && sc.poster ? new URL(sc.poster, document.baseURI).href : null;
-      return { scene: sc, element: el.tagName.toLowerCase() + (el.id ? '#' + el.id : ''), poster_url: po, freeze_attr: el.dataset.freeze || null };
+      const au = {}; ((sc && Array.isArray(sc.assets)) ? sc.assets : []).forEach((x) => { if (x && x.id && typeof x.src === 'string') au[x.id] = new URL(x.src, document.baseURI).href; });   // v42：assets[] 解析为绝对地址，Python 核对真实文件与预算
+      return { scene: sc, element: el.tagName.toLowerCase() + (el.id ? '#' + el.id : ''), poster_url: po, asset_urls: au, freeze_attr: el.dataset.freeze || null };
     }).filter(Boolean);
   }
 

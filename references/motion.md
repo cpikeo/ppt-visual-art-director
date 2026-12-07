@@ -93,3 +93,11 @@ Reduced Motion 不是关掉 CSS transition：**整个动态系统进入静态终
 - **WebGL**：要让导出证明渲染结果，创建上下文时设 `preserveDrawingBuffer:true`（或在 `freeze` 内同步绘制并由 `DKExport.settle` 回报）；否则报告 `W-RENDER-UNVERIFIED`，这是如实披露，不是错误。
 - **Reduced Motion**：语义等价的静态终态——`freeze` 画出 `motion.to`，信息动画（数字、图表揭示）的最终数值与文字必须在终态里完整存在；只停止动画而丢失信息 = 不合格。机器核对：RM 终态与 Export 截图逐像素比较（`TERMINAL-CONSISTENT`）。
 - **叙事服从**：3D 的相机/视点（`camera`）、光（`lighting`）、材质（`material`）、深度层（`layers`）、运动路径（`motion.path`）与触发（`motion.trigger`）要能回答“它让哪条信息更清楚”；回答不了就改成静态。
+
+## v42 摄影级镜头 · PBR 光影 · 3D 动态叙事（字段 = `data-scene`，实现 = `web/scene.js`）
+**镜头（Camera Art Direction）**：先定景别再定运动。`shot`：wide 建立空间与尺度｜medium 交代关系｜close 看材质与工艺｜detail 证据细节。焦距感用 `focal_mm`（等效全画幅，35 mm ≈ 人眼叙事，85 mm 压缩透视、适合产品，≤24 mm 夸张纵深、慎用）；`fov` 与其必须一致。运动：`dolly` 推进/拉远（揭示主体或尺度）｜`pan` 平移（让次要信息进入）｜`orbit` 沿 target 方位角走弧（展示体量与遮挡关系，常规 ≤15°）｜`rack` 切换焦点。每个关键帧回答“它让哪条信息更清楚”；答不出 = 静态。跨页镜头语言：景别应有变化（全稿同一景别 `W-DECK-CAMERA`），推进/拉远方向在相邻页保持连续。
+**空间**：前景（遮挡与尺度参照）→ 主体层 → 中景 → 背景/环境层；主体偏离画面中心，留 ≥35% 负空间给 2D 文字区；消失点与视觉重心写进 `composition`。避免机械对称、随机漂浮物、通用科技网格。
+**材质（PBR）**：金属度接近 0 或 1（中间值只用于过渡，`W-SCENE-MATERIAL`）；金属必须有可反射的环境（`lighting.env`），否则发黑；`roughness<0.05` 且非玻璃 = 塑料感；`transmission` 只在确有玻璃的主题里用，一个场景至多一个；`emissive` 必须有物理依据并写 `reason`。材质语言整稿统一（同一类对象同一材质）。
+**光**：一个主光（`key`，方向 `dir` = 光线行进方向、`color_temp_k`），补光 ≤ 主光 40%，轮廓光只用于分离主体与背景；环境光用 `env: gradient` 给反射对象；接触阴影（`contact_shadow`）让物体落地。整稿主光方位角相差 > 75° 或色温相差 > 2500 K 需有叙事理由（`W-DECK-LIGHT`）。禁止无依据发光、阴影堆叠、玻璃拟态滥用。
+**动态叙事**：Transform｜Morph｜Reveal｜Assembly｜Disassembly｜Rotation｜Camera Path。装配/拆解表达“组成与因果”，揭示表达“层级”，旋转只在必须看到背面时。节拍 `beats`：enter → develop → climax → terminal；`terminal.t = freeze.t`。作者的 `update(t, state)` 必须是 t 的纯函数（无随机、无累积），这样自然终点 = Reduced Motion = Export 由构造成立。打断 = `jump-to-end`；Reduced Motion = 渲染 `freeze.t` 帧，信息（数字、标注）在终态完整存在。
+**不做**：无意义环绕｜持续漂浮｜为了“有 3D”而 3D｜在 3D 里排中文正文｜用粒子/辉光掩盖空间结构缺失。

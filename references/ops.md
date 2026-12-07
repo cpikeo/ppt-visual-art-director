@@ -118,3 +118,9 @@ v38 新增诊断码：`W-TYPE-SIZE`（文字实测 < 14 pt NOTE；< 12 pt UNVERI
 - **迁移（v40 → v41）**：`freeze_record.scenes[].stable` 仅为兼容别名；作者脚本无需改动即可运行，但 WebGL 场景会从“误 PASS”变为 UNVERIFIED，除非设 `preserveDrawingBuffer:true`；deck 旁的 `web/` 副本必须随 skill 更新。`schema_version` 范围 33–41。
 - **旧契约标记**：本文件中标题含 v39 / v40 的小节是历史记录；与 v41 冲突时以 v41 与 `schemas/deck.schema.json` 为准。
 - **独立 QA**（不在正式包内）：`python qa/run_qa.py --skill <skill 目录> --out <结果目录> [--baseline <旧版目录>]`。QA 只报告真实运行结果：PASS｜FAIL｜UNVERIFIED｜NOT_TESTED。PowerPoint 实机、真机触控、目标机字体永远不能由 Chromium 截图代替。
+
+## v42 新增诊断码
+BLOCK：`E-SCENE-CAMERA`（`focal_mm` 与 `fov` 矛盾｜`position`=`target`｜`path` t 不递增｜末帧超 `duration_s`｜声明 `path` 但 `motion` 为 static｜绕 target 累计方位角超 `range_deg`）｜`E-SCENE-BEATS`｜`E-SCENE-ASSET`（assets[] 文件不存在 / 越界）｜`E-SCENE-BUDGET`（资源 MB / 纹理边长超预算）。
+UNVERIFIED：`W-SCENE-FALLBACK`（冻结诊断 `poster-fallback`）｜`W-RENDER-UNVERIFIED`（新增诊断 `tab-hidden`）｜`W-SCENE-TERMINAL`（freeze.t 早于 camera.path 末帧）。
+NOTE：`W-SCENE-SPACE` `W-SCENE-DEPTH` `W-SCENE-TEXT` `W-SCENE-MATERIAL` `W-SCENE-GLASS` `W-SCENE-BUDGET` `W-SCENE-CAMERA`（无 path 的 camera.motion）`W-SCENE-BEATS`｜整稿：`W-DECK-LIGHT` `W-DECK-CAMERA`。
+契约 42 与 41 的差异只增不减（`CONTRACT_MIN` 仍为 33）：新增的 `data-scene` 字段全部可选，旧稿照常导出。

@@ -136,6 +136,7 @@ def run(args: argparse.Namespace) -> int:
             meta = dp.meta()
             F["html"] += dp.check_contract()                       # 非 16:9 → InputError（退出码 2）
             n = dp.slide_count()
+            scene_items: List[tuple] = []
             if n < 1:
                 raise InputError("E-STRUCTURE 没有找到 .slide 页面")
             for i in range(n):
@@ -144,6 +145,7 @@ def run(args: argparse.Namespace) -> int:
                 F["html"] += pe.validate_extract(doc)
                 F["html"] += pe.check_assets(doc)
                 F["html"] += pe.check_scenes(doc)
+                scene_items += [(i, r["scene"]) for r in (doc.get("scenes") or []) if r.get("scene")]
                 for p in doc["problems"]:
                     F["html"].append(Finding(p["code"], "BLOCK" if p["status"] == "BLOCK" else "NOTE", p["detail"], f"slide {i + 1}"))
                 for d in doc["disclosures"]:
@@ -178,6 +180,7 @@ def run(args: argparse.Namespace) -> int:
                               "stable": stable, "stable_attempts": dp.last_attempts, "screenshot_sha256": sha256_bytes(png), "native": doc["counters"]["native"], "raster": doc["counters"]["raster"], "fusion": fus_rec, "legibility": leg_rec,
                               "raster_regions": [{"layer_id": n["layer_id"], "reason": n["reason"], "box": [round(n["x"]), round(n["y"]), round(n["w"]), round(n["h"])]} for n in doc["nodes"] if n["kind"] == "raster"]})
             F["html"] += pe.check_story(meta, docs)
+            F["html"] += pe.check_scene_deck(scene_items)              # v42：整稿光源 / 材质 / 镜头语言
             serif_declared = any((f or "").lower() in pe._CJK_SERIF for d in docs for f in d.get("fonts", []))
             if serif_declared and not br.cjk_installed(dp.page)["serif"]:        # v37：渲染机没有任何中文衬线字体 → 截图/PDF/图像型 PPTX 里的衬线标题实际由回退字体绘制
                 F["html"].append(Finding("W-FONT-RENDER", "UNVERIFIED", "deck 声明了中文衬线字体，但渲染机没有任何已安装的中文衬线字体：HTML 截图、PDF 与图像型 PPTX 中的衬线实际由回退字体绘制，字重与字形不可信", "html"))

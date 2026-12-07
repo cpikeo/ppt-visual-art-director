@@ -1,7 +1,7 @@
 {
  "$comment": "PPT Visual Art Director 41.0.0 · contract 41。唯一权威来源：本文件顶层 x-skill-version / x-contract-version / x-contract-min（Python 在导入时读取；pyproject.toml、SKILL.md、README、web/deck.js 的 CONTRACT 只允许与之相等，由 export.py --doctor 的 lock_status 逐项比对，运行时再比对 Deck.contract）。契约 40 及更早的说明只作为历史，见 x-history。",
- "x-skill-version": "41.0.0",
- "x-contract-version": "41",
+ "x-skill-version": "42.0.0",
+ "x-contract-version": "42",
  "x-contract-min": 33,
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "$id": "https://github.com/cpikeo/ppt-visual-art-director/schemas/deck.schema.json",
@@ -176,6 +176,18 @@
       },
       "motion": {
        "type": "string"
+      },
+      "camera": {
+       "type": "string",
+       "description": "v42：镜头为什么这样（景别、焦距感、运动如何服务信息揭示）"
+      },
+      "light": {
+       "type": "string",
+       "description": "v42：主光方向 / 色温 / 反射逻辑为什么这样（整稿统一光源）"
+      },
+      "material": {
+       "type": "string",
+       "description": "v42：材质语言为什么这样（材料与主题的物理对应）"
       }
      },
      "additionalProperties": false,
@@ -784,6 +796,66 @@
        "minimum": 0,
        "maximum": 45,
        "description": "镜头运动幅度上限 45°：禁止无意义的大角度旋转"
+      },
+      "shot": {
+       "description": "景别：wide 远景｜medium 中景｜close 近景｜detail 特写（跨页镜头语言按此对照）",
+       "enum": [
+        "wide",
+        "medium",
+        "close",
+        "detail"
+       ]
+      },
+      "focal_mm": {
+       "description": "等效全画幅焦距(mm，按 36×24、画面高度换算)；与 fov 同时给出必须一致（±1°，公式见 web/scene.js fovFromFocal）",
+       "type": "number",
+       "minimum": 8,
+       "maximum": 300
+      },
+      "near": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "far": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "path": {
+       "description": "镜头轨迹关键帧（秒，单调递增，≥2 个）。web/scene.js 的 cameraAt(sc,t) 采样；motion=orbit 沿 target 方位角走弧线。Python 核对：t 递增、末帧 t ≤ motion.duration_s、绕 target 的累计方位角 ≤ range_deg、fov 变化 ≤ 40°",
+       "type": "array",
+       "minItems": 2,
+       "items": {
+        "type": "object",
+        "properties": {
+         "t": {
+          "type": "number",
+          "minimum": 0
+         },
+         "position": {
+          "$ref": "#/$defs/vec3"
+         },
+         "target": {
+          "$ref": "#/$defs/vec3"
+         },
+         "fov": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 120
+         },
+         "ease": {
+          "enum": [
+           "linear",
+           "in",
+           "out",
+           "io"
+          ]
+         }
+        },
+        "required": [
+         "t",
+         "position"
+        ]
+       }
       }
      }
     },
@@ -813,6 +885,58 @@
       },
       "contact_shadow": {
        "type": "boolean"
+      },
+      "exposure": {
+       "type": "number",
+       "minimum": 0.2,
+       "maximum": 3,
+       "description": "色调映射曝光（renderer.toneMappingExposure）"
+      },
+      "env": {
+       "description": "环境光：gradient = 程序化三段渐变（天顶/地平/地面）经 PMREM 作为反射环境；none = 无环境反射。HDRI 文件未实现，不在契约内",
+       "type": "object",
+       "properties": {
+        "kind": {
+         "enum": [
+          "gradient",
+          "none"
+         ]
+        },
+        "top": {
+         "type": "string",
+         "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "horizon": {
+         "type": "string",
+         "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "bottom": {
+         "type": "string",
+         "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "intensity": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 3
+        }
+       },
+       "required": [
+        "kind"
+       ]
+      },
+      "shadow_softness": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 12
+      },
+      "contact_shadow_opacity": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
+      },
+      "ground_y": {
+       "type": "number",
+       "description": "接触阴影地面高度（场景单位）"
       }
      }
     },
@@ -832,6 +956,72 @@
         "type": "number",
         "minimum": 0,
         "maximum": 1
+       },
+       "base_color": {
+        "type": "string",
+        "pattern": "^#[0-9a-fA-F]{6}$"
+       },
+       "metallic": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "opacity": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "transmission": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "description": "透射（玻璃类）；> 0 视为玻璃材质，整稿滥用 = W-SCENE-GLASS"
+       },
+       "thickness": {
+        "type": "number",
+        "minimum": 0
+       },
+       "ior": {
+        "type": "number",
+        "minimum": 1,
+        "maximum": 2.5
+       },
+       "clearcoat": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "clearcoat_roughness": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "env_reflection": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 3,
+        "description": "envMapIntensity"
+       },
+       "emissive": {
+        "description": "自发光必须有物理依据（光源、屏幕、灯带…）：reason 必填，没有依据就不发光",
+        "type": "object",
+        "properties": {
+         "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+         },
+         "intensity": {
+          "type": "number",
+          "minimum": 0
+         },
+         "reason": {
+          "type": "string",
+          "minLength": 4
+         }
+        },
+        "required": [
+         "reason"
+        ]
        }
       },
       "required": [
@@ -913,6 +1103,34 @@
       "fallback": {
        "type": "string",
        "description": "WebGL/资源失败时的降级（通常 = poster）"
+      },
+      "beats": {
+       "description": "时间叙事节拍：enter 进入｜develop 发展｜climax 高潮｜terminal 终态。Python 核对：t 递增且 ≤ duration_s；terminal.t = freeze.t（静态终态与动态终态同一帧）",
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "enum": [
+           "enter",
+           "develop",
+           "climax",
+           "terminal"
+          ]
+         },
+         "t": {
+          "type": "number",
+          "minimum": 0
+         },
+         "note": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "name",
+         "t"
+        ]
+       }
       }
      },
      "required": [
@@ -942,6 +1160,121 @@
      "type": "string",
      "minLength": 1,
      "description": "静态后备图（总览缩略图与 WebGL 缓冲不可读时使用；相对 deck 的路径）"
+    },
+    "composition": {
+     "description": "v42 空间构成（机器只核对形状与跨字段一致性；构图好坏是 [人] 判断）。archetype = 空间构成母题；vanishing_point = 透视消失点；focal_point = 视觉重心；text_zone = 2D 文字/数据占用区 [x,y,w,h]；subject_height_ratio = 主体占画面高度比例；negative_space = 作者声明的负空间占比",
+     "type": "object",
+     "properties": {
+      "archetype": {
+       "enum": [
+        "monument",
+        "architectural",
+        "section",
+        "ring",
+        "suspended",
+        "layered",
+        "depth-perspective"
+       ]
+      },
+      "vanishing_point": {
+       "$ref": "#/$defs/vec2"
+      },
+      "focal_point": {
+       "$ref": "#/$defs/vec2"
+      },
+      "text_zone": {
+       "type": "array",
+       "items": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "minItems": 4,
+       "maxItems": 4
+      },
+      "subject_height_ratio": {
+       "type": "number",
+       "exclusiveMinimum": 0,
+       "maximum": 1.5
+      },
+      "negative_space": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 0.85
+      }
+     },
+     "required": [
+      "archetype"
+     ]
+    },
+    "background": {
+     "type": "object",
+     "properties": {
+      "color": {
+       "type": "string",
+       "pattern": "^#[0-9a-fA-F]{6}$"
+      }
+     }
+    },
+    "budget": {
+     "description": "v42 性能与资源预算。max_triangles 由 web/scene.js 在 build 后实测（data-scene-budget=over:… 并在 stats.over_budget）；max_asset_mb / max_texture_px 由 Python 按 assets[] 文件实测；dpr_max 上限 2，由运行时 setPixelRatio 执行",
+     "type": "object",
+     "properties": {
+      "max_triangles": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "max_texture_px": {
+       "type": "integer",
+       "minimum": 16
+      },
+      "max_asset_mb": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "dpr_max": {
+       "type": "number",
+       "minimum": 1,
+       "maximum": 2
+      },
+      "power": {
+       "enum": [
+        "default",
+        "high-performance",
+        "low-power"
+       ]
+      }
+     }
+    },
+    "assets": {
+     "description": "场景资源引用（相对 deck 目录，不联网）。运行时 ctx.texture(id) 按 id 加载一次，release/dispose 时释放",
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "minLength": 1
+       },
+       "kind": {
+        "enum": [
+         "color-texture",
+         "data-texture",
+         "model"
+        ]
+       },
+       "src": {
+        "type": "string",
+        "minLength": 1
+       }
+      },
+      "required": [
+       "id",
+       "kind",
+       "src"
+      ]
+     },
+     "uniqueItems": false
     }
    },
    "required": [
@@ -966,11 +1299,17 @@
     },
     "note": {
      "type": "string"
+    },
+    "color_temp_k": {
+     "description": "色温(K)；color 缺省时由它推导（web/scene.js kelvin）。整稿主光色温跨场景差异 > 2500 K = W-DECK-LIGHT",
+     "type": "number",
+     "minimum": 1500,
+     "maximum": 12000
     }
    }
   },
   "freeze_diagnosis": {
-   "description": "v41 逐场景冻结诊断码的唯一枚举（web/deck.js 产生；scripts/browser.py DIAG 映射为 Finding 与状态）。BLOCK：scene-json-invalid · duplicate-scene-id · freeze-t-declaration-conflict · ack-mismatch · hook-ack-mismatch · freeze-threw · hook-error · freeze-timeout；UNVERIFIED：freeze-t-undeclared · no-controller · ambiguous-controller · pause-is-not-freeze · no-ack · unstable-render · freeze-cancelled · webgl-buffer-unreadable · canvas-blank · canvas-unreadable",
+   "description": "v42 逐场景冻结诊断码的唯一枚举（web/deck.js 产生；scripts/browser.py DIAG 映射为 Finding 与状态）。BLOCK：scene-json-invalid · duplicate-scene-id · freeze-t-declaration-conflict · ack-mismatch · hook-ack-mismatch · freeze-threw · hook-error · freeze-timeout；UNVERIFIED：freeze-t-undeclared · no-controller · ambiguous-controller · pause-is-not-freeze · no-ack · unstable-render · freeze-cancelled · webgl-buffer-unreadable · canvas-blank · canvas-unreadable · poster-fallback（场景以真实 poster 降级呈现，实时渲染未被证明）· tab-hidden（后台标签页没有新帧，无法探测稳定性）",
    "enum": [
     "scene-json-invalid",
     "duplicate-scene-id",
@@ -989,7 +1328,9 @@
     "freeze-cancelled",
     "webgl-buffer-unreadable",
     "canvas-blank",
-    "canvas-unreadable"
+    "canvas-unreadable",
+    "poster-fallback",
+    "tab-hidden"
    ]
   },
   "scene_record": {
@@ -1013,6 +1354,13 @@
       "string",
       "null"
      ]
+    },
+    "asset_urls": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     },
+     "description": "v42：assets[].id → 解析后的绝对地址"
     }
    },
    "required": [
@@ -2020,6 +2368,13 @@
       "type": "string"
      },
      "description": "证据来源，如 ack:registerMotion.freeze｜probe:canvas-frames(3x2)"
+    },
+    "fallback": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "v42：场景回报的降级方式（如 poster）；非空时 status 至多 UNVERIFIED"
     }
    },
    "required": [
@@ -2300,6 +2655,17 @@
     "cols",
     "cells"
    ]
+  },
+  "vec2": {
+   "description": "画面归一化二维坐标：[x,y]，左上 [0,0]，右下 [1,1]",
+   "type": "array",
+   "items": {
+    "type": "number",
+    "minimum": 0,
+    "maximum": 1
+   },
+   "minItems": 2,
+   "maxItems": 2
   }
  },
  "x-versions": {
