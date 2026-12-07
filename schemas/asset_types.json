@@ -1,5 +1,5 @@
 {
- "_note": "图片资产简报契约的唯一出处（contract 40）。require = 必须由作者写、系统推导不出的字段（'a|b' 表示任一即可）；derive = 系统可由画框/登记来源自动决定的字段——写了不告警，不写不要求。aspect_ratio 描述的是素材画框，不是演示画幅（演示画幅全局只有 16:9）。",
+ "_note": "图片资产简报契约的唯一出处（contract 41）。require = 必须由作者写、系统推导不出的字段（'a|b' 表示任一即可）；derive = 系统可由画框/登记来源自动决定的字段——写了不告警，不写不要求。aspect_ratio 描述的是素材画框，不是演示画幅（演示画幅全局只有 16:9）。",
  "fields": [
   "asset_type",
   "visual_role",
@@ -118,5 +118,5 @@
   "quiet_zone",
   "reject"
  ],
- "contract_version": "40"
+ "contract_version": "41"
 }

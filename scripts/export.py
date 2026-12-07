@@ -139,25 +139,24 @@ def run(args: argparse.Namespace) -> int:
             if n < 1:
                 raise InputError("E-STRUCTURE 没有找到 .slide 页面")
             for i in range(n):
-                st = dp.freeze(i)
-                F["html"] += dp.freeze_findings(st)
+                st = dp.freeze(i)                      # v41：每页恰好一次冻结；PDF 与其他格式复用这份快照
                 doc = dp.extract(i)
                 F["html"] += pe.validate_extract(doc)
                 F["html"] += pe.check_assets(doc)
                 F["html"] += pe.check_scenes(doc)
                 for p in doc["problems"]:
                     F["html"].append(Finding(p["code"], "BLOCK" if p["status"] == "BLOCK" else "NOTE", p["detail"], f"slide {i + 1}"))
-                for d in doc["counters"]["dynamic"]:
-                    proven = bool((st.get("freeze") or {}).get("verified")) and bool(d["freeze"])     # v39：声明策略 ≠ 证明终态；只有冻结回报的 t = freeze.t 才算
-                    F["html"].append(Finding("W-DYNAMIC", "NOTE" if proven else "UNVERIFIED",
-                                             f"{d['kind']}{'#' + d['id'] if d['id'] else ''} " + (f"静态化策略：{d['freeze']}（终态已由冻结回报证明）" if proven else (f"已声明 data-freeze={d['freeze']!r}，但终态未被证明（见 W-FREEZE-UNPROVEN）" if d["freeze"] else "未声明 data-freeze：终态画面无法证明与指定状态一致")), f"slide {i + 1}"))
                 for d in doc["disclosures"]:
                     disclosures.setdefault(d["code"], set()).add(d["detail"])
                 rasters.update({(i, k): v for k, v in dp.raster_layers(i, doc).items()})
                 dp.page.evaluate("DKExtract.clear()")
-                if (st.get("freeze") or {}).get("needs"):
-                    dp.page.wait_for_timeout(450)         # v39：冻结之后渲染循环必须真的停了——等待后画面仍须逐字节稳定，否则 W-UNSTABLE
-                png, stable = dp.stable_screenshot(i)
+                png, stable = dp.stable_screenshot(i)       # v41：不再固定等待 450 ms——终态由 Deck.settle 的帧级探测与 Deck.whenIdle 证明，此处连续 3 张截图一致是第三重证据
+                F["html"] += dp.freeze_findings(st, stable)
+                for d in doc["counters"]["dynamic"]:
+                    proven = ((st.get("freeze") or {}).get("status") == "PASS") and bool(d["freeze"])     # v39：声明策略 ≠ 证明终态；只有冻结回报的 t = freeze.t 才算
+                    F["html"].append(Finding("W-DYNAMIC", "NOTE" if proven else "UNVERIFIED",
+                                             f"{d['kind']}{'#' + d['id'] if d['id'] else ''} " + (f"静态化策略：{d['freeze']}（终态已由冻结回报证明）" if proven else (f"已声明 data-freeze={d['freeze']!r}，但终态未被证明（见 W-FREEZE-UNPROVEN）" if d["freeze"] else "未声明 data-freeze：终态画面无法证明与指定状态一致")), f"slide {i + 1}"))
+
                 F["html"] += pe.verify_png(png, f"slide {i + 1}")
                 fus_f, fus_rec = pe.check_fusion(doc, png)
                 F["html"] += fus_f
@@ -183,6 +182,8 @@ def run(args: argparse.Namespace) -> int:
             if serif_declared and not br.cjk_installed(dp.page)["serif"]:        # v37：渲染机没有任何中文衬线字体 → 截图/PDF/图像型 PPTX 里的衬线标题实际由回退字体绘制
                 F["html"].append(Finding("W-FONT-RENDER", "UNVERIFIED", "deck 声明了中文衬线字体，但渲染机没有任何已安装的中文衬线字体：HTML 截图、PDF 与图像型 PPTX 中的衬线实际由回退字体绘制，字重与字形不可信", "html"))
             pdf_bytes = dp.pdf() if "pdf" in tasks else None
+            if pdf_bytes is not None:
+                F["pdf"].append(Finding("PDF-FREEZE-REUSE", "PASS" if dp.pdf_new_freezes == 0 else "NOTE", f"PDF 复用 {len(dp.frozen)} 页已缓存的冻结快照；PDF 阶段新增冻结 {dp.pdf_new_freezes} 次（目标 0）", "pdf", {"pdf_new_freezes": dp.pdf_new_freezes, "reused_snapshots": len(dp.frozen)}))
             F["html"] += dp.runtime_findings()
         finally:
             dp.close()

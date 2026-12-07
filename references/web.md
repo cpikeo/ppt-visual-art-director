@@ -79,14 +79,23 @@
 - **freeze.t**：`data-scene.freeze.t` ＞ 场景元素 `data-freeze-t`；矛盾 = BLOCK；页级 `data-freeze-t`（不在场景元素上）只对本页 ≤1 个场景生效。
 - **每个场景的证据**：`Deck.freezeState(i).scenes[] = {id, want, source, t, promise, stable, via, controller, code, verified}`；整页 `verified` = 所有场景 verified。
 - **`DKExport.settle(i, slide, ctx)`**：对每个场景各调用一次（`ctx.sceneId` / `ctx.scene`）；回报只记在该场景名下。
-- **稳定性探针**：冻结完成后对场景内 canvas 两次采样（间隔 ≥140 ms）；画面变化 = `unstable-render`；非 canvas 或缓冲不可读 = `stable:null`（不可测，不当作 true；截图逐字节稳定检查仍在 Python 侧）。
+- **稳定性探针（已被 v41 取代，历史说明）**：v40 对 canvas 两次采样（间隔 ≥140 ms），不可读时 `stable:null` 仍可能 PASS——这是缺陷，v41 改为 `settled` / `render` 两个独立状态，见下方「v41」。
 - **object-position**：支持关键字（1–4 值）、`%`、`px`、`calc()`；无法解析 = `W-OBJPOS-UNPARSED`（披露）。不支持的 CSS（`filter`、`mix-blend-mode`、`clip-path`、`mask`、`backdrop-filter`、`text-shadow`）按既有规则局部栅格化或 `W-FX` 披露，不静默丢失。
 - **表格**：单元格字号 HTML = PPTX；信息性文字 ≥ 14 pt，低于时 `W-TYPE-SIZE` 带“表格：”前缀披露；对比度取单元格填充叠加真实像素。
 
 ## v39 统一冻结契约（取代 v38 的分散写法）
-- **一条路径**：`freezeScene(slide)` 是唯一实现。Reduced Motion、回翻、`Deck.show(i)`、Export Mode（`Deck.settleSlide(i)`）都调用它；它依次执行 `registerMotion.freeze(slide, ctx)`、再调用 `window.DKExport.settle(i, slide, ctx)`（作者适配器，两者任意存在一个即可）。`ctx = {t, reason, mode, reduced, slide, scene}`，`t` 来自 `data-scene.freeze.t`（或 `data-freeze-t`）。
+- **一条路径（v41 修订）**：`freezeScene(slide)` 是唯一实现；唯一的导出入口是 `Deck.settle(i)`（`Deck.settleSlide` 为别名）。Reduced Motion、回翻调用同一实现；Export Mode 的 `go()` 以 `defer` 导航，由 `Deck.settle` 在字体/图片就绪之后**恰好冻结一次**（v40 的 `show()` + `settleSlide()` 会让 `registerMotion.freeze` 被调用 2–3 次，且第一次早于字体/图片就绪）。
 - **回报才算证明**：freeze / settle 必须返回所绘的 `t`（number 或 `{t}`，可为 Promise）。`|回报 − freeze.t| ≤ 1e-6` → `verified:true`（`FREEZE-PROVEN` PASS）；不一致 → `E-FREEZE-CONFLICT` BLOCK；无回报 / 只有 `pause` / 没有 `registerMotion` / freeze.t 未声明 → `W-FREEZE-UNPROVEN` UNVERIFIED。`data-freeze` 只是策略名，不是证明（`W-DYNAMIC` 只有在已证明时才是 NOTE，否则 UNVERIFIED）。
 - **被作者接管的页**不再被导出器的全局 GSAP 扫描改写；未接管的页：有限时间轴 `progress(1)`，无限循环停在 t=0 并报 `W-LOOP-FROZEN`。
-- **冻结后必须真的停止**：导出器等待 450 ms 后再取 3 张逐字节一致的截图（`W-UNSTABLE` 否则）。
+- **冻结后必须真的停止（v41 修订）**：不再固定等待 450 ms。页内用帧级采样窗口（3 个采样、间隔 2 帧）判定 `settled`，`Deck.whenIdle(i)` 判定页面静止，export.py 再要求连续 3 张逐字节一致的截图（`W-UNSTABLE` 否则）。
 - **终态一致性**（`check_terminal_consistency`）：对有动态内容的页，真实浏览器分别取 Reduced Motion 终态、自然播放终态（含逐步 `data-step`、等待 `data-m` 与 `motion.duration_s` 结束），与 Export 截图比较（平均差 ≤ 2.0，差异 > 24 级像素 ≤ 0.2%）。无限循环 / 无时长的场景 → `W-TERMINAL-PLAYBACK` UNVERIFIED。
 - 兼容：v38 的 `registerMotion` 三函数写法仍可运行，但会被如实标为 UNVERIFIED；`freeze(slide)` 的第一个参数仍是 slide，新增第二个参数 ctx。
+
+
+## v41 冻结 / 收敛协议（当前契约；数据形状以 `schemas/deck.schema.json#/$defs/freeze_record` 为准）
+- **入口**：`Deck.settle(i, {timeout, force})` → 导航（defer）→ `document.fonts.ready` + `img.decode()` → 恰好一次 `freezeScene` → 等待终态 → 帧级探测 → 返回 `freeze_record`。同一页未离开时再次调用复用既有记录（`stats.reused++`）；`force:true` 才会取消旧任务并重新冻结。`Deck.freezeStats(i)` 返回 `{freezes, reused, cancelled, settles, settle_reused}`，导出时 `freezes` 必须为 1（否则 `E-FREEZE-DUP` BLOCK）。
+- **三个独立状态**（逐场景）：`ack`（动画/冻结已收到完成确认：回报 t = freeze.t → CONFIRMED）≠ `settled`（终态已稳定：STABLE｜UNSTABLE｜UNVERIFIED｜NOT_APPLICABLE）≠ `render`（渲染结果可被验证：VERIFIABLE｜UNVERIFIED｜NOT_APPLICABLE）。`status = PASS` 需要 CONFIRMED 且 STABLE|NOT_APPLICABLE 且 VERIFIABLE|NOT_APPLICABLE。WebGL drawing buffer 不可读（未设 `preserveDrawingBuffer:true`）、Canvas 空白、跨域污染 → UNVERIFIED（`webgl-buffer-unreadable` / `canvas-blank` / `canvas-unreadable`），**绝不是 PASS**。DOM/SVG 场景没有 canvas → `NOT_APPLICABLE`（由整页截图稳定性取证）。
+- **任务身份与取消**：每次冻结领取全局单调的 `gen` 和 `AbortController`；`freeze(slide, ctx)` 的 `ctx.signal` / `ctx.gen` / `ctx.taskId` 可用。离页、被取代、超时都会 abort；迟到回报被丢弃（`ack=CANCELLED|TIMEOUT` 不会被翻案）。控制器应在耗时步骤之后检查 `ctx.signal.aborted` 并放弃绘制。每个场景记录 `task{id,gen,started_at,ended_at,duration_ms,timeout_ms,cancelled,timed_out}` 与 `evidence[]`。
+- **页面静止**：`Deck.whenIdle(i, {timeout})` → `{state: IDLE｜INDETERMINATE｜TIMEOUT｜NOT_APPLICABLE, remaining[], evidence[]}`。等待的是转场、有限 WAAPI、`replay()` 返回的 Promise、`motion.duration_s` 声明时长、字体、图片与未决冻结；无限循环场景 = INDETERMINATE（不是 IDLE）。`registerMotion.replay()` 可返回 Promise 表示自然播放完成。
+- **版本握手**：`Deck.contract` = deck.js 的 `CONTRACT`，必须等于 schema `x-contract-version`；deck 旁边的旧 `web/` 副本会在打开时以 `E-RUNTIME` 拒绝。
+- **报告**：`FREEZE-PROVEN`（PASS 仅当 status=PASS）｜`W-RENDER-UNVERIFIED`｜`W-FREEZE-CANCELLED`｜`FREEZE-ONCE` / `E-FREEZE-DUP`｜`E-IDLE-TIMEOUT`｜`PDF-FREEZE-REUSE`。HTML 中的 CSS/Canvas/SVG 创作能力不因导出而受限：无法原生映射的元素按 `RASTER-DISCLOSURE` 局部栅格化。

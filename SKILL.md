@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
 description: 做/评审演示（汇报、路演、发布、融资、品牌、产品、学术、展览）：先定受众、洞察、叙事与原创视觉概念，再做艺术指导（空间关系、构图、色彩推导、光影、材质、图片叙事、数据图表、动态），以 HTML 为唯一创作源，导出可编辑 PPTX、图像型 PPTX 与 PDF。唯一画幅 16:9（1280×720）。不做纯文案、Word，也不改既有 PPTX（可读其内容当素材重做）。
-version: 40.0.0
+version: 41.0.0
 ---
 
 # PPT 视觉艺术指导
@@ -64,7 +64,7 @@ THINK 想清四卡与空间概念并淘汰候选 → BUILD **样页先行**（�
 ## 五、HTML 与三种模式（详见 `web.md`；演示运行时契约见 `web.md` 一′）
 Design Mode `?design`｜Presentation Mode（完整动态演示）｜Export Mode `?export`（确定性静态终态）。GSAP、Three.js/WebGL、Canvas、视频、高级 CSS 都可用，导出不约束创作；**PPTX/PDF 导出的是静态终态，不等于 HTML 原生动画；原生 PowerPoint 动画导出 = 不支持（没有实现，也没有声明）**。每个动作的 Purpose / Trigger / Timing / Interruption / Reduced Motion / Fallback 见 `motion.md` 十。库、**字体**与素材放 deck 目录内，导出期不联网。Presentation Mode 是完整演示：滚轮/触控板/键盘/触屏/总览/演讲者/全屏/URL 历史/动效控制共用一个导航入口。canvas/video/iframe 声明 `data-freeze`，否则导出报告 UNVERIFIED。三维场景把空间、材质、光线、镜头、运动与冻结写成 `data-scene`（契约见 `web.md` 三′、`motion.md` 九），工具栏 ⇩ / 键 `D` 打开下载面板（需 `serve`）。**场景生命周期（v36）**：Canvas/WebGL/GSAP 场景用 `Deck.registerMotion(slide,{pause,play,replay[,freeze]})` 注册后，由运行时统一接管——离页即停、标签页隐藏即停、回翻与 reduced-motion 进入 `freeze` 终态；Design Mode 同样提供 `Deck` 并派发 `deck:ready`。无限循环动画默认不允许：场景应在终态停止渲染。
 
-**v40 逐场景冻结契约（动态终态的唯一路径）**：每个 `data-scene` 有唯一 `id`，冻结状态**按 id 独立记录**，一个场景的回报不证明另一个场景。`freeze.t` 优先级：`data-scene.freeze.t` ＞ 场景元素 `data-freeze-t`；两者同时声明且不一致 = `E-FREEZE-DECL` BLOCK；页级 `data-freeze-t` 只对本页 ≤1 个场景回退。`Deck.registerMotion(sceneElement,{pause,play,replay,freeze})`（多场景页必须逐个场景注册；页级注册在多场景页只得 `ambiguous-controller`）；`freeze(slide,{t,sceneId})` 必须**绘制 freeze.t 帧并回报所绘的 t**（number 或 `{t}`，可为 Promise）。每个场景分别核验：目标 t、回报 t、Promise 状态（resolved｜rejected｜timeout）、渲染稳定性；诊断分开：回报不一致 `E-FREEZE-CONFLICT`、冻结失败 `E-FREEZE-FAILED`、超时 `E-FREEZE-TIMEOUT`（均 BLOCK）；无控制器/只有 pause/无回报/freeze.t 未声明/冻结后仍在变化 → UNVERIFIED。**任一场景无法证明终态，整页不得宣称冻结验证通过**（`FREEZE-PAGE`）。自然播放、Reduced Motion、回翻、Design、Export 都走同一个 `freezeScene`。导出前仍用真实浏览器核对“自然播放终态 ≡ Reduced Motion 终态 ≡ Export 截图”。运行入口 `Deck.settleSlide(i)` 返回 `scenes[]` 逐场景证据。
+**v40 逐场景冻结契约（动态终态的唯一路径；v41 在其上增加三态与 `Deck.settle` 单入口，冲突处以 `references/web.md` 的「v41」小节为准）**：每个 `data-scene` 有唯一 `id`，冻结状态**按 id 独立记录**，一个场景的回报不证明另一个场景。`freeze.t` 优先级：`data-scene.freeze.t` ＞ 场景元素 `data-freeze-t`；两者同时声明且不一致 = `E-FREEZE-DECL` BLOCK；页级 `data-freeze-t` 只对本页 ≤1 个场景回退。`Deck.registerMotion(sceneElement,{pause,play,replay,freeze})`（多场景页必须逐个场景注册；页级注册在多场景页只得 `ambiguous-controller`）；`freeze(slide,{t,sceneId})` 必须**绘制 freeze.t 帧并回报所绘的 t**（number 或 `{t}`，可为 Promise）。每个场景分别核验：目标 t、回报 t、Promise 状态（resolved｜rejected｜timeout）、渲染稳定性；诊断分开：回报不一致 `E-FREEZE-CONFLICT`、冻结失败 `E-FREEZE-FAILED`、超时 `E-FREEZE-TIMEOUT`（均 BLOCK）；无控制器/只有 pause/无回报/freeze.t 未声明/冻结后仍在变化 → UNVERIFIED。**任一场景无法证明终态，整页不得宣称冻结验证通过**（`FREEZE-PAGE`）。自然播放、Reduced Motion、回翻、Design、Export 都走同一个 `freezeScene`。导出前仍用真实浏览器核对“自然播放终态 ≡ Reduced Motion 终态 ≡ Export 截图”。运行入口 `Deck.settleSlide(i)` 返回 `scenes[]` 逐场景证据。
 
 ## 六、命令（唯一入口）
 ```bash
@@ -85,7 +85,13 @@ python scripts/export.py serve deck.html --out dist [--host 127.0.0.1 --port 876
 | 图片简报字段 | `schemas/asset_types.json` |
 | 图表取色与轴范围 | `web/chart.js`（解析结果写入 DOM，PPTX 消费，不复算） |
 | 页面元素 → 节点表 | `web/extract.js` |
-| 版本号 | `pptx_engine.__version__`（= SKILL.md = README = pyproject = web 头注释） |
+| 版本号 | 唯一权威 `schemas/deck.schema.json` 的 `x-skill-version`；SKILL.md / README / pyproject 必须相等（`export.py --doctor` 比对）；契约号还要与 `web/deck.js` 的 `CONTRACT` 相等 |
 | 运行时行为（滚轮所有权、键盘、点击、历史、总览、动效控制、场景生命周期、下载面板） | `web/deck.js`；说明在 `web.md` 一′ |
 | 契约号与兼容下限 | `pptx_engine.CONTRACT_VERSION`（= Schema `x-contract-version` = `asset_types.json.contract_version`）/ `CONTRACT_MIN`；发行前按 `ops.md`「发行前核对清单」人工核对 |
 | 设计判断 | 本文件 + `references/`。**只有代码里存在的检查才有诊断码**；文档里未标码的要求都是 [人] 判断 |
+
+## v41 要点（以代码与 Schema 为准）
+- **冻结只有一个入口**：`Deck.settle(i)`；每页恰好冻结 1 次，PDF 与其他格式共享同一份终态快照。完成语义用事实（freeze Promise、帧级探测、`Deck.whenIdle`），不用固定延迟。
+- **状态三态**：ack（已收到完成确认）≠ settled（终态稳定）≠ render（结果可被验证）。WebGL 缓冲不可读、Canvas 空白、PowerPoint 实机未验证一律 UNVERIFIED；无意义的检查才是 NOT_APPLICABLE。机器负责事实，构图、节奏、色彩关系与图像质量由 AI 判断、人签收。
+- **表格与可编辑 PPTX**：逐单元格取样背景、逐表/逐格/逐 run 回读 OOXML；错误定位到 页·表·格·run·字段。
+- **设计补强**：字体角色与中英文混排见 `craft.md`；图像职责与 HTML↔PPTX 差异见 `imagery.md`；色彩职责与图表见 `design.md`；动画/3D 生命周期见 `motion.md`。

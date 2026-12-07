@@ -31,6 +31,7 @@ mqRM.addEventListener?.('change', () => {
   if (slides[cur] && bar) ui();
   document.dispatchEvent(new CustomEvent('deck:motion', { detail: { reduced: RM, paused: mPaused, index: cur } }));
 });
+const CONTRACT = '41';   // 数据契约号：必须等于 schemas/deck.schema.json 的 x-contract-version（export.py --doctor 与 DeckPage 打开时核对）
 const E = { out: 'cubic-bezier(.16,1,.3,1)', io: 'cubic-bezier(.76,0,.24,1)', soft: 'cubic-bezier(.33,1,.68,1)', lin: 'linear' };
 const CLIP = { l: 'inset(0 100% 0 0)', r: 'inset(0 0 0 100%)', u: 'inset(100% 0 0 0)', d: 'inset(0 0 100% 0)' };
 const PRESET = {
@@ -132,7 +133,7 @@ function prepSteps(s, upTo) {
    只有“真实可控”才出现按钮：① 本页有运行时 data-m 动画（WAAPI，可暂停/恢复/重播）；② 作者通过 Deck.registerMotion 注册了 {pause, play, replay} 三个函数
    （GSAP: tl.pause()/tl.play()/tl.restart()；Canvas/Three.js: 自己的循环开关）。两者都没有、或处于 reduced-motion / stillness → 不显示。 */
 const MC = new Map(); let mPaused = false;   // v40：slide → Map(sceneId|'*' → 控制器)
-function MCall(s, k) { const m = MC.get(s); if (m) for (const [id, c] of m) { try { c[k](s, { sceneId: id === '*' ? null : id }); } catch (e) { fail(e); } } }
+function MCall(s, k) { const out = [], m = MC.get(s); if (m) for (const [id, c] of m) { try { out.push(c[k](s, { sceneId: id === '*' ? null : id })); } catch (e) { fail(e); } } return out; }
 const own = (s) => s.getAnimations({ subtree: true }).filter(a => a.effect && a.effect.target !== s);   // 转场动画挂在 slide 自身，不属于页内动效
 const NATIVE = {
   pause: (s) => own(s).forEach(a => { try { a.pause(); } catch (_) {} }),
@@ -147,21 +148,36 @@ function ctlOf(s) {
   return { pause: () => call('pause'), play: () => call('play'), replay: () => call('replay') };
 }
 /* v36 场景生命周期：registerMotion 注册后由运行时统一接管——离开页 → pause（停止 rAF/时间轴）｜进入页 → reduced-motion 或最终态走 freeze（缺省退回 pause），否则 replay｜标签页隐藏 → pause，恢复 → play（用户手动暂停与 reduced-motion 除外）。作者不要再自行监听 deck:slide 启停同一场景。 */
-function lifeLeave(s) { if (s) MCall(s, 'pause'); }
-/* ---------- v40 统一冻结契约（逐场景独立 · freeze.t · registerMotion.freeze · DKExport.settle · Reduced Motion · Export · Design 同一条路径）----------
-   v39 的缺陷：sceneInfo() 只读第一个 data-scene，MC 一页只有一个控制器——第二个场景从不被冻结，却可能被第一个场景的回报“证明”。
-   v40 规则：
-   ① 每个 [data-scene] 有唯一 id（scene.id › data-scene-id › 元素 id › 自动 scene-{页}-{序}）；重复 id = duplicate-scene-id（BLOCK）。冻结状态按 id 独立记录，互不代证。
-   ② freeze.t 优先级：data-scene JSON 的 freeze.t ＞ 场景元素 data-freeze-t；两者同时声明且不一致 = freeze-t-declaration-conflict（BLOCK）。
-      页级 data-freeze-t（不在场景元素上）只对“本页恰有 ≤1 个场景”回退生效；多场景页忽略它（不允许一个声明覆盖多个场景）。
-   ③ registerMotion(sceneElement | slide, ctl[, {scene:id}])：控制器绑定到场景 id。多场景页用页级注册（无法指明场景）→ 生命周期仍被调用，但不能证明任何场景（ambiguous-controller）。
-   ④ 每个场景分别记录：want（声明的 t）· source · t（场景回报实际绘制的 t）· promise（none|sync|pending|resolved|rejected|timeout）· stable（连续两次采样画面一致；非 canvas 为 null=不可测）· code（准确诊断）。
-   ⑤ 页级 verified = 所有场景 verified===true；任一场景无法证明 → 整页 false。freezeState(i).scenes[] 带逐场景证据。
-   ⑥ 诊断码：scene-json-invalid · duplicate-scene-id · freeze-t-declaration-conflict · freeze-t-undeclared · no-controller · ambiguous-controller · pause-is-not-freeze · no-ack · ack-mismatch · hook-ack-mismatch · freeze-threw · hook-error · freeze-timeout · unstable-render。
-   ⑦ Reduced Motion、回翻、Deck.show、Design、Export Mode 全部走 freezeScene——同一实现。DKExport.settle(i, slide, ctx) 仍是适配器：对每个场景各调用一次（ctx.sceneId / ctx.scene），回报只记在该场景名下。 */
-const FZ = new WeakMap();
+function lifeLeave(s) { if (s) { cancelFreeze(s, 'left-slide'); const fr = FZ.get(s); if (fr) fr.left = true; MCall(s, 'pause'); } }
+/* ---------- v41 统一冻结 / 收敛契约（deck.js 是唯一实现；schemas/deck.schema.json#/$defs/freeze_record 是唯一数据契约）----------
+   v40 → v41 修复的根因：
+   ① 重复冻结：go() 内的 lifeEnter、导出器的 show(i)、settleSlide() 内部再 show(i)，同一页同一场景被 registerMotion.freeze 调用 2–3 次，且第一次发生在字体/图片就绪之前。
+      v41：Deck.settle(i) 是唯一入口（settleSlide 为别名）：导航（defer，不冻结）→ 等字体/图片 → 恰好一次 freezeScene → 等待终态 → 探测。同一页未离开时再次 settle 复用既有记录（stats.reused++）。
+   ② 固定延迟：140ms / 700ms 之类的“假定完成”改为可 await 的事实：freeze Promise、帧级采样窗口（按帧数而非毫秒）、Deck.whenIdle(i)（转场/WAAPI/replay Promise/声明时长/字体/图片全部到终态）。
+   ③ Canvas 稳定性 null 仍 PASS：v41 把“动画已收到完成确认(ack)”“终态已稳定(settled)”“渲染结果可被验证(render)”拆成三个独立状态，任何一个不是 CONFIRMED/STABLE/VERIFIABLE（或 NOT_APPLICABLE）都不是 PASS。
+   ④ 旧任务覆盖新任务：每次冻结领取全局单调的 gen 与 AbortController（ctx.signal）；离页 / 被更新的冻结取代 / 超时 → abort，迟到的回报被丢弃（记为 cancelled，不翻案）。
+   规则（沿用 v40）：每个 [data-scene] 有唯一 id；freeze.t 优先级 data-scene.freeze.t ＞ data-freeze-t；registerMotion(sceneElement|slide, ctl[, {scene:id}])；回报才算证明（freeze / DKExport.settle 必须返回所绘的 t）。
+   诊断码见 schemas/deck.schema.json#/$defs/freeze_diagnosis。 */
+const FZ = new WeakMap(), FST = new WeakMap(), SETTLING = new WeakMap(), PLAY = new WeakMap();
+let GEN = 0;
 const EPS = 1e-6, numOrNull = (v) => v != null && v !== '' && isFinite(+v) ? +v : null;
 const ackOf = (v) => typeof v === 'number' ? v : v && typeof v === 'object' && typeof v.t === 'number' ? v.t : null;
+const isoNow = () => new Date(performance.timeOrigin + performance.now()).toISOString();
+const frames = (n = 1) => new Promise((res) => { const k = () => (--n <= 0 ? res() : requestAnimationFrame(k)); requestAnimationFrame(k); });
+const stat = (s) => { let o = FST.get(s); if (!o) FST.set(s, o = { freezes: 0, reused: 0, cancelled: 0, settles: 0, settle_reused: 0 }); return o; };
+function withTimeout(p, ms) { let to; return Promise.race([Promise.resolve(p), new Promise((_, rej) => { to = setTimeout(() => rej(new Error('timeout')), ms); })]).finally(() => clearTimeout(to)); }
+/* Canvas 上下文登记：只用于判断 WebGL 的 drawing buffer 是否可读（preserveDrawingBuffer）。deck.js 须早于作者脚本加载；之前创建的上下文类型未知，按采样结果判定。 */
+const CTXT = new WeakMap();
+if (!HTMLCanvasElement.prototype.__dkPatched) {
+  const g0 = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...a) { const c = g0.call(this, type, ...a); if (c && !CTXT.has(this)) CTXT.set(this, { type: String(type), pdb: !!(a[0] && a[0].preserveDrawingBuffer === true) }); return c; };
+  HTMLCanvasElement.prototype.__dkPatched = true;
+}
+function cancelFreeze(s, why) {
+  const fr = FZ.get(s); if (!fr || fr.done || fr.dead) return;
+  fr.dead = why; stat(s).cancelled++;
+  fr.scenes.forEach((r) => { if (!r.finished) { r.cancelled = why; try { r.ac.abort(); } catch (_) {} } });
+}
 function sceneList(s) {
   const idx = slides.indexOf(s), seen = new Map(), out = [];
   $$('[data-scene]', s).forEach((el, k) => {
@@ -180,33 +196,37 @@ function ctlFor(s, o, n) {
   if (m.has('*')) return n <= 1 ? { c: m.get('*') } : { c: null, ambiguous: true };
   return { c: null };
 }
-function freezeOne(s, o, n, reason, idx) {
+function freezeOne(s, o, n, reason, idx, fr) {
   const { c, ambiguous } = ctlFor(s, o, n);
-  const rec = { id: o.id, implicit: o.implicit, want: null, source: null, t: null, verified: false, conflict: false, code: null, why: null, via: 'none', hook: null, promise: 'none', stable: null, reason, pending: null, controller: c ? 'registered' : ambiguous ? 'ambiguous' : 'none', _el: o.el };
-  const bad = (code, why, conflict = false) => { rec.code = code; rec.why = why; rec.conflict = conflict; rec.verified = false; };
-  if (o.bad) { bad('scene-json-invalid', 'data-scene 不是合法 JSON：' + o.bad, true); return rec; }
-  if (o.dup) { bad('duplicate-scene-id', `场景 id ${o.id} 在本页重复：冻结状态无法按 id 独立管理`, true); return rec; }
-  if (o.fj != null && o.fa != null && Math.abs(o.fj - o.fa) > EPS) { bad('freeze-t-declaration-conflict', `freeze.t=${o.fj} 与 data-freeze-t=${o.fa} 同时声明且不一致`, true); rec.want = o.fj; rec.source = 'freeze.t'; return rec; }
+  const ac = new AbortController();
+  const rec = { id: o.id, implicit: o.implicit, want: null, source: null, t: null, acked: false, verified: false, conflict: false, code: null, why: null, via: 'none', hook: null, promise: 'none', settled: 'UNVERIFIED', render: 'UNVERIFIED', probe_reason: null, status: 'UNVERIFIED',
+    reason, pending: null, finished: false, cancelled: null, timed_out: false, ac, task_id: `freeze:s${idx + 1}:${o.id}:g${fr.gen}`, gen: fr.gen, started_at: isoNow(), ended_at: null, duration_ms: null, timeout_ms: null, evidence: [],
+    controller: c ? 'registered' : ambiguous ? 'ambiguous' : 'none', _el: o.el, _t0: performance.now() };
+  const bad = (code, why, conflict = false) => { rec.code = code; rec.why = why; rec.conflict = conflict; rec.acked = false; rec.verified = false; };
+  const done = () => { rec.finished = true; };
+  if (o.bad) { bad('scene-json-invalid', 'data-scene 不是合法 JSON：' + o.bad, true); done(); return rec; }
+  if (o.dup) { bad('duplicate-scene-id', `场景 id ${o.id} 在本页重复：冻结状态无法按 id 独立管理`, true); done(); return rec; }
+  if (o.fj != null && o.fa != null && Math.abs(o.fj - o.fa) > EPS) { bad('freeze-t-declaration-conflict', `freeze.t=${o.fj} 与 data-freeze-t=${o.fa} 同时声明且不一致`, true); rec.want = o.fj; rec.source = 'freeze.t'; done(); return rec; }
   if (o.fj != null) { rec.want = o.fj; rec.source = 'freeze.t'; }
   else if (o.fa != null) { rec.want = o.fa; rec.source = 'data-freeze-t(scene)'; }
   else if (n <= 1 && slideFallbackT(s) != null) { rec.want = slideFallbackT(s); rec.source = 'data-freeze-t(slide)'; }
-  const ctx = { t: rec.want, reason, mode: MODE, reduced: RM, slide: s, scene: o.scene, sceneId: o.id, sceneEl: o.el };
+  const ctx = { t: rec.want, reason, mode: MODE, reduced: RM, slide: s, scene: o.scene, sceneId: o.id, sceneEl: o.el, signal: ac.signal, gen: fr.gen, taskId: rec.task_id };
   const judge = (v, isHook) => {
-    if (rec.promise === 'timeout') return;                         // 超时之后的迟到回报不再翻案
+    if (rec.promise === 'timeout' || rec.cancelled || fr.dead) return;      // 超时 / 取消 / 被取代之后的迟到回报不再翻案
     const a = ackOf(v); if (!isHook || a != null) rec.t = a;
     if (isHook) rec.hook = 'settled';
     if (rec.want == null) { if (!rec.code) bad('freeze-t-undeclared', 'freeze.t 未声明：终态没有确定的时刻'); return; }
     if (a == null) { if (!isHook && !rec.code) bad('no-ack', 'freeze 没有回报所绘的 t：无法证明画面就是 freeze.t 帧'); return; }
     if (Math.abs(a - rec.want) > EPS) { bad(isHook ? 'hook-ack-mismatch' : 'ack-mismatch', `声明 freeze.t=${rec.want}，场景回报实际绘制 t=${a}`, true); return; }
-    if (!rec.conflict) { if (isHook && (rec.via === 'none' || rec.via === 'pause')) rec.via = 'DKExport.settle'; rec.verified = true; rec.code = null; rec.why = null; }
+    if (!rec.conflict) { if (isHook && (rec.via === 'none' || rec.via === 'pause')) rec.via = 'DKExport.settle'; rec.acked = true; rec.code = null; rec.why = null; rec.evidence.push('ack:' + rec.via); }
   };
   const list = [];
-  if (c && typeof c.freeze === 'function') { rec.via = 'registerMotion.freeze'; list.push({ call: () => c.freeze(s, ctx), ok: (v) => judge(v, false), err: (e) => { rec.promise = 'rejected'; bad('freeze-threw', 'freeze 抛出异常：' + (e && e.message), true); fail(e); } }); }
+  if (c && typeof c.freeze === 'function') { rec.via = 'registerMotion.freeze'; list.push({ call: () => c.freeze(s, ctx), ok: (v) => judge(v, false), err: (e) => { if (rec.cancelled || fr.dead) return; rec.promise = 'rejected'; bad('freeze-threw', 'freeze 抛出异常：' + (e && e.message), true); fail(e); } }); }
   else if (c) { try { c.pause(s, ctx); } catch (e) { fail(e); } rec.via = 'pause'; bad('pause-is-not-freeze', '控制器只有 pause：暂停当前帧不是指定终态'); }
   else if (ambiguous) bad('ambiguous-controller', '多场景页只有页级控制器：无法指明它冻结的是哪个场景，不能证明任何一个');
   else bad('no-controller', '该场景没有 registerMotion 控制器：运行时无从冻结');
   const H = window.DKExport && window.DKExport.settle;
-  if (typeof H === 'function') list.push({ call: () => H.call(window.DKExport, idx, s, { ...ctx, freeze: { ...rec, pending: null, _el: undefined } }), ok: (v) => judge(v, true), err: (e) => { rec.hook = 'error: ' + (e && e.message); bad('hook-error', 'DKExport.settle 失败：' + (e && e.message), true); } });
+  if (typeof H === 'function') list.push({ call: () => H.call(window.DKExport, idx, s, { ...ctx, freeze: { id: rec.id, want: rec.want, t: rec.t } }), ok: (v) => judge(v, true), err: (e) => { if (rec.cancelled || fr.dead) return; rec.hook = 'error: ' + (e && e.message); bad('hook-error', 'DKExport.settle 失败：' + (e && e.message), true); } });
   const run = (k = 0) => {
     for (; k < list.length; k++) {
       const it = list[k]; let v; try { v = it.call(); } catch (e) { it.err(e); continue; }
@@ -214,57 +234,144 @@ function freezeOne(s, o, n, reason, idx) {
       if (rec.promise === 'none') rec.promise = 'sync'; it.ok(v);
     }
   };
-  const p = run(); if (p && typeof p.then === 'function') rec.pending = p;
+  const p = run(); if (p && typeof p.then === 'function') rec.pending = p; else done();
+  if (rec.pending) rec.pending.then(done, done);
   return rec;
 }
-function freezeScene(s, reason) {
+function freezeScene(s, reason, o = {}) {
+  const old = FZ.get(s);
+  if (old && !old.dead && !old.left && !o.force && old.mode === MODE && old.rm === RM) { stat(s).reused++; return old; }   // 幂等：同一页、同一模式、未离开 = 不重复冻结
+  if (old) cancelFreeze(s, 'superseded');
   const idx = slides.indexOf(s); let list = sceneList(s);
-  const needs = !!(MC.has(s) || list.length || $('canvas,video,iframe', s)), fr = { needs, reason, scenes: [] };
-  FZ.set(s, fr);
-  if (!needs) return fr;
+  const needs = !!(MC.has(s) || list.length || $('canvas,video,iframe', s));
+  const fr = { needs, reason, gen: ++GEN, ac: null, mode: MODE, rm: RM, started_at: isoNow(), ended_at: null, duration_ms: null, timeout_ms: o.timeout || null, scenes: [], dead: null, left: false, done: false, assets: null, t0: performance.now() };
+  FZ.set(s, fr); stat(s).freezes++;
+  if (!needs) { fr.done = true; fr.ended_at = isoNow(); fr.duration_ms = 0; return fr; }
   if (!list.length) list = [{ id: `slide-${idx + 1}`, el: null, scene: null, bad: null, fj: null, fa: null, implicit: true, dup: false }];
-  fr.scenes = list.map((o) => freezeOne(s, o, list.length, reason, idx));
+  fr.scenes = list.map((o2) => freezeOne(s, o2, list.length, reason, idx, fr));
   return fr;
 }
-async function probeStable(el) {
-  const cvs = !el ? [] : el.matches('canvas') ? [el] : [...el.querySelectorAll('canvas')]; if (!cvs.length) return null;
-  const sample = () => cvs.map((cv) => { try { const c = document.createElement('canvas'); c.width = 32; c.height = 18; const g = c.getContext('2d'); g.drawImage(cv, 0, 0, 32, 18); const d = g.getImageData(0, 0, 32, 18).data; let h = 2166136261; for (let k = 0; k < d.length; k++) { h ^= d[k]; h = Math.imul(h, 16777619); } return h >>> 0; } catch (_) { return null; } });
-  const a = sample(); if (a.some((x) => x == null)) return null;
-  await new Promise((r) => setTimeout(r, 140)); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  const b = sample(); return b.every((x, k) => x === a[k]);
+/* 帧级采样窗口（按帧数，不是毫秒）：连续 3 个间隔 2 帧的采样；WebGL drawing buffer 不可读 / 空白 / 跨域污染 → 不是“稳定”，是 UNVERIFIED。 */
+async function probeScene(el) {
+  const cvs = !el ? [] : el.matches('canvas') ? [el] : [...el.querySelectorAll('canvas')];
+  if (!cvs.length) return { settled: 'NOT_APPLICABLE', render: 'NOT_APPLICABLE', reason: null, evidence: ['probe:no-canvas'] };
+  const sample = (cv) => {
+    try {
+      const c = document.createElement('canvas'); c.width = 32; c.height = 18; const g = c.getContext('2d'); g.drawImage(cv, 0, 0, 32, 18);
+      const d = g.getImageData(0, 0, 32, 18).data; let h = 2166136261, a = 0;
+      for (let k = 0; k < d.length; k++) { h ^= d[k]; h = Math.imul(h, 16777619); if (k % 4 === 3) a += d[k]; }
+      return { h: h >>> 0, blank: a === 0 };
+    } catch (_) { return null; }
+  };
+  const snap = () => cvs.map(sample);
+  const shots = [snap()]; for (let k = 0; k < 2; k++) { await frames(2); shots.push(snap()); }
+  const info = cvs.map((cv) => CTXT.get(cv) || null), webgl = info.some((x) => x && /webgl/.test(x.type)), pdb = info.filter((x) => x && /webgl/.test(x.type)).every((x) => x.pdb);
+  const ev = ['probe:canvas-frames(3x2)'];
+  if (shots.some((r) => r.some((x) => x == null))) return { settled: 'UNVERIFIED', render: 'UNVERIFIED', reason: 'canvas-unreadable', evidence: ev };
+  const blank = shots[0].some((x) => x.blank);
+  if (blank) return { settled: 'UNVERIFIED', render: 'UNVERIFIED', reason: webgl && !pdb ? 'webgl-buffer-unreadable' : 'canvas-blank', evidence: ev };
+  const same = shots.every((r) => r.every((x, k) => x.h === shots[0][k].h));
+  return { settled: same ? 'STABLE' : 'UNSTABLE', render: 'VERIFIABLE', reason: same ? null : 'unstable-render', evidence: ev };
 }
-async function settleAfter(s, i, ms = 8000) {
-  const fr = FZ.get(s) || freezeScene(s, 'settle');
+function finalizeScene(r) {
+  r.ended_at = isoNow(); r.duration_ms = Math.round(performance.now() - r._t0);
+  if (r.cancelled) { r.status = 'UNVERIFIED'; r.code = r.code || 'freeze-cancelled'; r.why = r.why || `冻结任务被取消（${r.cancelled}）：迟到回报已丢弃`; r.verified = false; return; }
+  if (r.conflict || r.timed_out) r.status = 'BLOCK';
+  else if (!r.acked) r.status = 'UNVERIFIED';
+  else if (r.settled === 'UNSTABLE') { r.status = 'UNVERIFIED'; r.code = 'unstable-render'; r.why = '冻结之后画面仍在变化（帧间采样不一致）：场景没有真正停下'; }
+  else if (r.settled === 'UNVERIFIED' || r.render === 'UNVERIFIED') { r.status = 'UNVERIFIED'; r.code = r.probe_reason || 'canvas-unreadable'; r.why = null; }
+  else { r.status = 'PASS'; r.code = null; r.why = null; }
+  r.verified = r.status === 'PASS';
+}
+async function assetsReady(s, ms) {
+  const out = { fonts: null, images: { total: 0, failed: [] }, waited_ms: 0 }, t0 = performance.now();
+  try { await withTimeout(document.fonts.ready, ms); out.fonts = [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/["']/g, '')); } catch (_) { out.fonts = 'timeout'; }
+  const imgs = [...s.querySelectorAll('img')]; out.images.total = imgs.length;
+  await Promise.all(imgs.map(async (im) => { try { await withTimeout(im.decode(), ms); } catch (_) { if (!(im.complete && im.naturalWidth)) out.images.failed.push((im.currentSrc || im.src || '').slice(-80)); } }));
+  out.waited_ms = Math.round(performance.now() - t0); return out;
+}
+async function awaitFreeze(s, fr, ms) {
+  fr.timeout_ms = ms;
   await Promise.all(fr.scenes.map(async (r) => {
-    if (!r.pending) return;
-    let to;
-    try { await Promise.race([r.pending, new Promise((_, rej) => { to = setTimeout(() => rej(new Error('timeout')), ms); })]); }
-    catch (e) { r.promise = 'timeout'; r.verified = false; r.code = 'freeze-timeout'; r.why = `freeze Promise 未在 ${ms} ms 内完成（该场景终态不可信）`; }
-    finally { clearTimeout(to); }
+    r.timeout_ms = ms; if (!r.pending || r.finished) return;
+    try { await withTimeout(r.pending, ms); }
+    catch (e) { if (!r.cancelled) { r.promise = 'timeout'; r.timed_out = true; r.acked = false; r.code = 'freeze-timeout'; r.why = `freeze Promise 未在 ${ms} ms 内完成（该场景终态不可信）`; try { r.ac.abort(); } catch (_) {} } }
   }));
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  if (!fr.dead) await frames(2);
   await Promise.all(fr.scenes.map(async (r) => {
-    if (!r.verified) return;
-    r.stable = await probeStable(r._el);
-    if (r.stable === false) { r.verified = false; r.code = 'unstable-render'; r.why = '冻结之后画面仍在变化（连续两次采样不一致）：场景没有真正停下'; }
+    if (fr.dead || r.cancelled) return;
+    if (r.acked) { const p = await probeScene(r._el); r.settled = p.settled; r.render = p.render; r.probe_reason = p.reason; r.evidence.push(...p.evidence); }
+    else { r.settled = 'UNVERIFIED'; r.render = 'UNVERIFIED'; }
   }));
-  return freezeSnapshot(s);
+  fr.scenes.forEach(finalizeScene);
+  if (!fr.done) { fr.done = true; fr.ended_at = isoNow(); fr.duration_ms = Math.round(performance.now() - fr.t0); }
 }
-function freezeSnapshot(s) {
-  const fr = FZ.get(s); if (!fr) return null;
-  const sc = fr.scenes.map((r) => ({ id: r.id, implicit: r.implicit, want: r.want, source: r.source, t: r.t, verified: r.verified, conflict: r.conflict, code: r.code, why: r.why, via: r.via, hook: r.hook, promise: r.promise, stable: r.stable, controller: r.controller }));
-  const badOnes = sc.filter((x) => !x.verified), one = sc.length === 1 ? sc[0] : null;
-  return { needs: fr.needs, reason: fr.reason, reduced: RM, mode: MODE, count: sc.length, scenes: sc,
-    verified: !fr.needs ? null : sc.length > 0 && badOnes.length === 0,
-    conflict: sc.some((x) => x.conflict), codes: [...new Set(badOnes.map((x) => x.code).filter(Boolean))], why: badOnes[0]?.why ?? null,
-    owned: sc.some((x) => x.via === 'registerMotion.freeze' || x.via === 'DKExport.settle'),
-    via: sc.length > 1 ? 'multi-scene' : sc[0]?.via ?? 'none', want: one?.want ?? null, t: one?.t ?? null, hook: sc.find((x) => x.hook)?.hook ?? null };
+function freezeSnapshot(s, frIn) {
+  const fr = frIn || FZ.get(s); if (!fr) return null;       // frIn：任务只描述自己的那一代记录，不被后来的任务覆盖
+
+  const sc = fr.scenes.map((r) => ({ id: r.id, implicit: r.implicit, want: r.want, source: r.source, t: r.t, verified: r.verified, status: r.status, conflict: r.conflict, code: r.code, why: r.why, via: r.via, hook: r.hook, promise: r.promise, controller: r.controller,
+    ack: r.cancelled ? 'CANCELLED' : r.timed_out ? 'TIMEOUT' : r.acked ? 'CONFIRMED' : /ack-mismatch/.test(r.code || '') ? 'MISMATCH' : 'MISSING', settled: r.settled, render: r.render, stable: r.settled === 'STABLE' ? true : r.settled === 'UNSTABLE' ? false : null,
+    task: { id: r.task_id, gen: r.gen, started_at: r.started_at, ended_at: r.ended_at, duration_ms: r.duration_ms, timeout_ms: r.timeout_ms, cancelled: !!r.cancelled, cancel_reason: r.cancelled || null, timed_out: r.timed_out }, evidence: r.evidence.slice() }));
+  const bad = sc.filter((x) => x.status !== 'PASS'), one = sc.length === 1 ? sc[0] : null;
+  const status = !fr.needs ? 'NOT_APPLICABLE' : !sc.length ? 'UNVERIFIED' : sc.some((x) => x.status === 'BLOCK') ? 'BLOCK' : bad.length ? 'UNVERIFIED' : 'PASS';
+  return { needs: fr.needs, reason: fr.reason, reduced: RM, mode: MODE, gen: fr.gen, done: fr.done, cancelled: fr.dead, started_at: fr.started_at, ended_at: fr.ended_at, duration_ms: fr.duration_ms, timeout_ms: fr.timeout_ms, count: sc.length, scenes: sc, status,
+    verified: !fr.needs ? null : status === 'PASS', conflict: sc.some((x) => x.conflict), codes: [...new Set(bad.map((x) => x.code).filter(Boolean))], why: bad[0]?.why ?? null, assets: fr.assets, stats: { ...stat(s) },
+    owned: sc.some((x) => x.via === 'registerMotion.freeze' || x.via === 'DKExport.settle'), via: sc.length > 1 ? 'multi-scene' : sc[0]?.via ?? 'none', want: one?.want ?? null, t: one?.t ?? null, hook: sc.find((x) => x.hook)?.hook ?? null };
 }
-function lifeEnter(s, final) {
+/* 唯一终态入口。o = { timeout, force }。返回 freezeSnapshot（带 assets / stats / 逐场景 task）。 */
+function settleSlide(i, o = {}) {
+  const s = slides[i]; if (!s) return Promise.resolve(null);
+  const st = stat(s); st.settles++;
+  const running = SETTLING.get(s);
+  if (running && !o.force) { st.settle_reused++; return running; }
+  if (running && o.force) cancelFreeze(s, 'superseded-by-settle');
+  const ms = o.timeout || 8000, token = ++GEN;
+  const p = (async () => {
+    const cached = FZ.get(s), valid = cached && !cached.dead && !cached.left && cached.mode === MODE && cached.rm === RM && cached.done && (DESIGN || cur === i);
+    if (valid && !o.force) { st.reused++; return freezeSnapshot(s); }
+    if (DESIGN) slides[i].scrollIntoView({ block: 'center' }); else navigate(i, { defer: true });
+    const assets = await assetsReady(s, ms);
+    if (SETTLING.get(s) !== p) { return { ...(freezeSnapshot(s) || {}), superseded: true, status: 'UNVERIFIED', cancelled: 'superseded-by-settle', assets }; }
+    const fr = freezeScene(s, DESIGN ? 'design' : 'settle', { force: true, timeout: ms }); fr.assets = assets; fr.token = token;
+    await awaitFreeze(s, fr, ms);
+    return freezeSnapshot(s, fr);
+  })().finally(() => { if (SETTLING.get(s) === p) SETTLING.delete(s); });
+  SETTLING.set(s, p); return p;
+}
+/* 可 await 的“页面已静止”：转场 / WAAPI / replay Promise / 声明时长 / 字体 / 图片 / 未决冻结全部到终态。无限循环 → INDETERMINATE（不是 IDLE）。 */
+async function whenIdle(i, o = {}) {
+  const s = slides[i]; const ms = o.timeout || 15000, t0 = performance.now(), res = { index: i, state: 'IDLE', waited_ms: 0, remaining: [], evidence: [] };
+  if (!s) { res.state = 'NOT_APPLICABLE'; return res; }
+  let calm = 0; const ev = new Set();
+  while (calm < 2) {
+    const rem = [];
+    if (performance.now() < busyUntil) rem.push('transition');
+    if (s.getAnimations({ subtree: true }).some((a) => { try { return a.playState === 'running' && a.effect.getComputedTiming().iterations !== Infinity; } catch (_) { return false; } })) rem.push('animation');
+    const pl = PLAY.get(s);
+    if (pl) { if (pl.loop) ev.add('loop-scene'); if (pl.promises.some((x) => !x.done)) rem.push('replay-promise'); if (pl.until && performance.now() < pl.until) { rem.push('declared-duration'); ev.add('declared-duration'); } }
+    const fr = FZ.get(s); if (fr && !fr.done && !fr.dead && fr.scenes.some((r) => r.pending && !r.finished)) rem.push('freeze-pending');
+    if (document.fonts && document.fonts.status === 'loading') rem.push('fonts');
+    if ([...s.querySelectorAll('img')].some((im) => !im.complete)) rem.push('images');
+    if ($$('[data-m]', s).some((e) => e.dataset.mstate === 'revealing')) rem.push('revealing');
+    if (!rem.length) calm++; else calm = 0;
+    res.remaining = rem;
+    if (performance.now() - t0 > ms) { res.state = 'TIMEOUT'; break; }
+    await frames(1);
+  }
+  res.waited_ms = Math.round(performance.now() - t0); res.evidence = [...ev];
+  const pl = PLAY.get(s); if (res.state === 'IDLE' && pl && pl.loop) res.state = 'INDETERMINATE';
+  if (res.state === 'IDLE') res.remaining = [];
+  return res;
+}
+function lifeEnter(s, final, defer) {
   if (!s) return;
+  if (defer) { cancelFreeze(s, 're-enter'); FZ.delete(s); PLAY.delete(s); return; }       // 由 Deck.settle 负责恰好一次的冻结（资源就绪之后）
   if (RM || final) { try { freezeScene(s, RM ? 'reduced-motion' : 'final'); } catch (e) { fail(e); } return; }
-  FZ.delete(s);
-  MCall(s, 'replay');
+  cancelFreeze(s, 'replay'); FZ.delete(s);
+  const pl = { until: 0, loop: false, promises: [] };
+  sceneList(s).forEach((o) => { const m = (o.scene && o.scene.motion) || {}; if (m.loop) pl.loop = true; if (+m.duration_s > 0) pl.until = Math.max(pl.until, performance.now() + m.duration_s * 1000); });
+  PLAY.set(s, pl);
+  MCall(s, 'replay').forEach((v) => { if (v && typeof v.then === 'function') { const x = { done: false }; pl.promises.push(x); v.then(() => { x.done = true; }, () => { x.done = true; }); } });
 }
 function motionCmd(k) {
   const c = ctlOf(slides[cur]); if (!c) return false;
@@ -280,7 +387,7 @@ function registerMotion(target, ctl, opts = {}) {
   if (opts.scene != null) { const hit = sl.find((o) => o.id === String(opts.scene)); if (!hit) throw new TypeError(`registerMotion：本页没有场景 id=${opts.scene}（已有：${sl.map((o) => o.id).join(', ') || '无'}）`); key = hit.id; }
   else if (sceneEl) { const hit = sl.find((o) => o.el === sceneEl); if (hit) key = hit.id; }
   const m = MC.get(s) || new Map(); MC.set(s, m); m.set(key, ctl);
-  if (slides[cur] === s) { lifeEnter(s, false); ui(); }
+  if (slides[cur] === s) { if (!EXPORT) lifeEnter(s, false); ui(); }   // v41：Export Mode 的冻结只由 Deck.settle 发起
   return () => { const mm = MC.get(s); if (mm) { mm.delete(key); if (!mm.size) MC.delete(s); } if (slides[cur] === s) ui(); };
 }
 
@@ -320,7 +427,7 @@ function go(i, o = {}) {
   transition(first ? null : from, to, dir, to.dataset.transition || document.documentElement.dataset.transition || 'push', o.instant || first && true);
   slides.forEach((s, k) => { s.inert = k !== i; s.setAttribute('aria-hidden', k !== i); });
   if (!o.final && !back) enterMotion(to);
-  lifeEnter(to, !!(o.final || back));   // 回翻 / Deck.show 给终态 = freeze
+  lifeEnter(to, !!(o.final || back), !!o.defer);   // 回翻 / Deck.show 给终态 = freeze；o.defer = 由 Deck.settle 在资源就绪后统一冻结（v41：恰好一次）
   mPaused = false; ui();
   if (!EXPORT) try {   // 历史：用户翻页 = pushState（前进/后退可恢复）；首次/Deck.show = replaceState；来自 popstate 的恢复 = 不写历史（不会循环）
     const h = '#' + (i + 1), how = o.hist || (first || o.instant ? 'replace' : 'push');
@@ -329,6 +436,8 @@ function go(i, o = {}) {
   } catch (_) {}
   document.dispatchEvent(new CustomEvent('deck:slide', { detail: { index: i, step } }));
 }
+/* 导航到第 i 页的终态（instant + final）；defer = 不在此处冻结。Deck.show / Deck.settle 共用。 */
+function navigate(i, o = {}) { go(i, { instant: true, final: true, force: true, hist: 'replace', defer: !!o.defer }); slides.forEach((s, k) => { if (k !== i) s.classList.remove('is-active', 'is-leaving'); }); settle(slides[i]); return i; }
 function next() {
   if (step < maxStep[cur]) { step++; reveal(slides[cur], step); ui(); }
   else if (cur < slides.length - 1) go(cur + 1, { dir: 1 });
@@ -705,9 +814,10 @@ function designMode() {
     if (en.isIntersecting) { settle(s); enterMotion(s); vis = slides.indexOf(s); lifeEnter(s, false); } else lifeLeave(s);
   }), { threshold: .55 });
   slides.forEach((s) => io.observe(s));
-  window.Deck = { get count() { return slides.length; }, get page() { return { ...PAGE }; }, get index() { return vis; }, get errors() { return errors; }, get reducedMotion() { return RM; }, get mode() { return MODE; },
+  window.Deck = { get count() { return slides.length; }, get page() { return { ...PAGE }; }, get index() { return vis; }, get errors() { return errors; }, get reducedMotion() { return RM; }, get mode() { return MODE; }, get contract() { return CONTRACT; },
     motion: { available: false }, registerMotion, show(i) { slides[i]?.scrollIntoView({ block: 'center' }); },
-    freezeState: (i) => slides[i] ? freezeSnapshot(slides[i]) : null, async settleSlide(i, o = {}) { const s = slides[i]; if (!s) return null; freezeScene(s, 'design'); return settleAfter(s, i, o.timeout); } };
+    freezeState: (i) => slides[i] ? freezeSnapshot(slides[i]) : null, freezeStats: (i) => slides[i] ? { ...stat(slides[i]) } : null,
+    settle: (i, o) => settleSlide(i, o), settleSlide: (i, o) => settleSlide(i, o), whenIdle: (i, o) => whenIdle(i ?? Math.max(vis, 0), o) };
   r.dataset.dkReady = '1';
   document.dispatchEvent(new CustomEvent('deck:ready'));
 }
@@ -776,22 +886,22 @@ function build() {
   resize();
   const h = parseInt(location.hash.slice(1), 10), saved = +((() => { try { return EXPORT ? 0 : localStorage.getItem('dk:' + location.pathname); } catch (_) { return 0; } })() || 0);
   const start = EXPORT ? 0 : (h ? h - 1 : saved);
-  (document.fonts?.ready || Promise.resolve()).then(() => { resize(); go(start, { instant: true, force: true, hist: 'replace' }); document.documentElement.dataset.dkReady = '1'; if (!EXPORT) wake(); });
+  (document.fonts?.ready || Promise.resolve()).then(() => { resize(); go(start, { instant: true, force: true, hist: 'replace', defer: EXPORT }); document.documentElement.dataset.dkReady = '1'; if (!EXPORT) wake(); });
   window.Deck = {
     get count() { return slides.length; }, get page() { return { ...PAGE }; }, get index() { return cur; }, get errors() { return errors; }, get maxStep() { return maxStep.slice(); }, get immersive() { return isImmersive(); },
     get chromeHidden() { return bar.classList.contains('is-idle'); }, get busy() { return performance.now() < busyUntil; }, get step() { return step; },
     /* 当前页动效状态计数（审计与无障碍读取）：hidden 不计，pending = 等待下一次点击揭示 */
     get motionStates() { const o = {}; $$('[data-m]', slides[cur] || document).forEach(e => { const k = e.dataset.mstate || 'visible'; o[k] = (o[k] || 0) + 1; }); return o; },
-    get overviewOpen() { return isOpen(overview); }, get paused() { return mPaused; }, get reducedMotion() { return RM; }, get mode() { return MODE; },
+    get overviewOpen() { return isOpen(overview); }, get paused() { return mPaused; }, get reducedMotion() { return RM; }, get mode() { return MODE; }, get contract() { return CONTRACT; },
     /* 动效控制：available 仅在本页确有可控动效时为 true；registerMotion 为作者自写 GSAP/Canvas/Three.js 的真实控制接口 */
     motion: { get available() { return !!ctlOf(slides[cur]); }, pause: () => motionCmd('pause'), play: () => motionCmd('play'), replay: () => motionCmd('replay') }, registerMotion,
     download: { open: () => toggleDl(true), close: () => toggleDl(false), export: (id) => dlExport(id), get state() { return DL.sess ? DL.sess.formats.map((f) => ({ id: f.id, status: f.status, verdict: f.verdict || null })) : null; } },
     go, next: () => nav(1, 'api'), prev: () => nav(-1, 'api'), nav, fullscreen,
     /* export/QA: show slide i instantly in its final state (all builds visible, no motion) */
-    show(i) { go(i, { instant: true, final: true, force: true, hist: 'replace' }); slides.forEach((s, k) => { if (k !== i) s.classList.remove('is-active', 'is-leaving'); }); settle(slides[i]); return i; },
-    /* v39：唯一的终态入口——show(i) → freezeScene（与 Reduced Motion 同一实现）→ 等待 freeze Promise → DKExport.settle 适配器 → 返回可核验的冻结记录（verified true｜false｜null=本页无需冻结） */
-    freezeState: (i) => slides[i] ? freezeSnapshot(slides[i]) : null,
-    async settleSlide(i, o = {}) { this.show(i); return settleAfter(slides[i], i, o.timeout); },
+    show(i, o = {}) { return navigate(i, o); },
+    /* v41：唯一的终态入口 settle(i, {timeout, force}) —— 导航(defer) → 字体/图片就绪 → 恰好一次 freezeScene → 等待终态 → 帧级探测 → 返回冻结记录（schemas freeze_record）。settleSlide = 别名。 */
+    settle: (i, o) => settleSlide(i, o), settleSlide: (i, o) => settleSlide(i, o), whenIdle: (i, o) => whenIdle(i ?? cur, o),
+    freezeState: (i) => slides[i] ? freezeSnapshot(slides[i]) : null, freezeStats: (i) => slides[i] ? { ...stat(slides[i]) } : null,
   };
   document.dispatchEvent(new CustomEvent('deck:ready'));   // 作者脚本早于 build 运行时：在此事件里调用 Deck.registerMotion
 }

@@ -79,3 +79,17 @@ Reduced Motion 不是关掉 CSS transition：**整个动态系统进入静态终
 
 ## v39 动态终态（补充十一）
 同一视觉母题在三个时刻必须是同一帧：**自然播放结束**、**Reduced Motion**、**Export Mode 截图**。写法：场景声明 `freeze.t = motion.duration_s`（`W-SCENE-TERMINAL`：freeze.t 早于动画终点 = 定格在中间状态）、`motion.reduced = "freeze"`（`none` 触发 `W-SCENE-REDUCED`）；用纯函数 `draw(t)` 绘制，`freeze(slide, {t})` 调用 `draw(t)` 后停止循环并 **return {t}**。暂停不等于终态。证据与判定见 `web.md`「v39 统一冻结契约」。
+
+
+## v41 动画与 3D 场景生命周期（统一接口）
+| 阶段 | 运行时行为 | 作者义务 |
+| --- | --- | --- |
+| 进入 | 非 RM：`replay()`（可返回 Promise = 自然播放完成）；RM / 终态：走 `freeze` | 在 `deck:ready` 里 `registerMotion(sceneEl, ctl, {scene:id})`，逐场景注册 |
+| 运行 / 暂停 / 恢复 | 离页、标签页隐藏 → `pause()`；回到前台 → `play()`（用户手动暂停与 RM 除外） | 离页必须停 rAF；WebGL/Canvas/SVG/DOM/GSAP 都只暴露 `pause/play/replay/freeze` 四个函数 |
+| 重播 | `replay()`；上一代冻结任务被 abort | 重新从 t=0 开始，不能依赖旧状态 |
+| 冻结 | `freeze(slide, ctx)`：同步或 async，**绘制 `ctx.t` 帧并返回所绘的 t**；`ctx.signal` 被 abort 后必须放弃绘制 | 终态 = `motion.to` 描述的完整可读状态；`freeze.t` ≥ `duration_s` |
+| 销毁 / 失败回退 | 注册函数返回注销句柄；`freeze` 抛错 → BLOCK；WebGL 不可用 → 回退 `poster` | `motion.fallback` 写明降级；poster 必须真实存在 |
+- **三个状态不得混用**：ack（已收到完成确认）≠ settled（终态已稳定）≠ render（结果可被验证）。固定延迟不是完成证据。
+- **WebGL**：要让导出证明渲染结果，创建上下文时设 `preserveDrawingBuffer:true`（或在 `freeze` 内同步绘制并由 `DKExport.settle` 回报）；否则报告 `W-RENDER-UNVERIFIED`，这是如实披露，不是错误。
+- **Reduced Motion**：语义等价的静态终态——`freeze` 画出 `motion.to`，信息动画（数字、图表揭示）的最终数值与文字必须在终态里完整存在；只停止动画而丢失信息 = 不合格。机器核对：RM 终态与 Export 截图逐像素比较（`TERMINAL-CONSISTENT`）。
+- **叙事服从**：3D 的相机/视点（`camera`）、光（`lighting`）、材质（`material`）、深度层（`layers`）、运动路径（`motion.path`）与触发（`motion.trigger`）要能回答“它让哪条信息更清楚”；回答不了就改成静态。

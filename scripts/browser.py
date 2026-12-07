@@ -4,16 +4,15 @@
 唯一浏览器驱动：Playwright（Chromium）。浏览器内执行的脚本在 web/（deck.js / chart.js / extract.js），是页面内脚本，不是第二套服务端运行时。
 本模块不决定输出路径、不写磁盘：返回 bytes / dict / Finding，由 export.py 落盘。
 
-Export Mode（?export）确定性协议（freeze）：
-  1. Deck.show(i)            切到第 i 页的终态（所有 data-step 可见、无转场、无入场动效）
-  2. 等待字体 / 图片解码     document.fonts.ready + img.decode()；任一失败记录为 BLOCK
-  3. 统一冻结（v40 逐场景）   Deck.settleSlide(i)：show(i) → 每个 data-scene 各自 registerMotion.freeze(slide,{t,sceneId}) → DKExport.settle 适配器（同一条路径，也是 Reduced Motion 的路径）。
-                             终态 = freeze.t 的那一帧；必须回报所绘的 t；没有回报 / 只有 pause / freeze.t 未声明 = UNVERIFIED，t 不一致 = BLOCK
-  4. GSAP                    仅对未被作者冻结接管的页：有限时间轴 progress(1)；无限循环时间轴停在 t=0（记录，UNVERIFIED）
-  5. Web Animations / CSS    有限动画 finish()；无限动画 currentTime=0 并暂停（记录）
-  6. 视频                    暂停并 seek 到 data-export-t（缺省 0），等待 seeked
-  7. 两帧 rAF 后读状态；同一页连续两次截图哈希一致 = 稳定（PASS），否则 UNVERIFIED
-  无法可靠静态化的元素（canvas / video / iframe 未声明 data-freeze）→ UNVERIFIED，写入报告，不静默输出。
+Export Mode（?export）确定性协议（v41 · 每页恰好一次冻结）：
+  入口只有一个：Deck.settle(i, {timeout})（Deck.settleSlide 为别名）。浏览器侧 web/deck.js 依次完成：
+  1. 导航到第 i 页终态（defer：此刻不冻结——v40 在字体/图片就绪之前就冻结，且 show() 被调用 2–3 次导致 registerMotion.freeze 被重复调用）
+  2. 等待 document.fonts.ready 与 img.decode()；失败 = BLOCK（E-FONT / E-IMAGE）
+  3. 恰好一次 freezeScene：每个 data-scene 各自 registerMotion.freeze(slide, ctx{t, sceneId, signal, gen}) → DKExport.settle 适配器；回报所绘 t = freeze.t 才是“完成确认(ack)”
+  4. 等待终态：freeze Promise（带超时与 AbortSignal）→ 帧级采样探测 Canvas（settled：STABLE｜UNSTABLE｜UNVERIFIED｜NOT_APPLICABLE；render：VERIFIABLE｜UNVERIFIED｜NOT_APPLICABLE）
+  5. 本模块再处理 GSAP / WAAPI / 视频（仅对未被作者冻结接管的页），最后 Deck.whenIdle(i) 确认转场、动画、字体、图片全部静止
+  6. 同一页连续 3 次截图哈希一致 = 画面稳定（export.py）；PDF 复用这里已经缓存的冻结结果，不再重新导航/冻结
+  三个状态互相独立：ack ≠ settled ≠ render。PASS 需要 ack=CONFIRMED 且 settled∈{STABLE,NOT_APPLICABLE} 且 render∈{VERIFIABLE,NOT_APPLICABLE}；WebGL drawing buffer 不可读、Canvas 空白或被污染 = UNVERIFIED，绝不是 PASS。
 """
 from __future__ import annotations
 
@@ -23,7 +22,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from pptx_engine import CANVAS_H, CANVAS_W, ROOT, Finding, InputError, validate_meta, validate_slide_size
+from pptx_engine import CANVAS_H, CANVAS_W, CONTRACT_VERSION, ROOT, Finding, InputError, validate_meta, validate_slide_size
 
 WEB_DIR = ROOT / "web"
 EXTRACT_JS = (WEB_DIR / "extract.js").read_text("utf-8")
@@ -37,15 +36,12 @@ window.__DK_EXPORT = true;
 
 FREEZE_JS = """
 async ([i, timeoutMs]) => {
-  const out = { index: i, fonts: null, images: { total: 0, failed: [] }, hook: null, freeze: null, gsap: null, animations: { finished: 0, paused_infinite: 0 }, videos: [], motion: {} };
+  const out = { index: i, fonts: null, images: { total: 0, failed: [] }, hook: null, freeze: null, gsap: null, animations: { finished: 0, paused_infinite: 0 }, videos: [], motion: {}, idle: null };
   const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-  if (!window.Deck || !Deck.settleSlide) throw new Error('window.Deck.settleSlide missing（需要 v40 web/deck.js）');
-  Deck.show(i);
+  if (!window.Deck || !Deck.settle) throw new Error('window.Deck.settle missing（需要 v41 web/deck.js）');
   const slide = document.querySelectorAll('.slide')[i];
-  try { await withTimeout(document.fonts.ready, timeoutMs); out.fonts = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/["']/g, '')); } catch (e) { out.fonts = 'timeout'; }
-  const imgs = [...slide.querySelectorAll('img')]; out.images.total = imgs.length;
-  await Promise.all(imgs.map(async (im) => { try { await withTimeout(im.decode(), timeoutMs); } catch (e) { if (!(im.complete && im.naturalWidth)) out.images.failed.push((im.currentSrc || im.src || '').slice(-80)); } }));
-  out.freeze = await Deck.settleSlide(i, { timeout: timeoutMs });     // 字体与图片就绪之后冻结：Canvas 文字与贴图才是终态
+  out.freeze = await Deck.settle(i, { timeout: timeoutMs });     // 唯一入口：导航 → 字体/图片 → 恰好一次冻结 → 终态探测
+  const a = out.freeze && out.freeze.assets; if (a) { out.fonts = a.fonts; out.images = a.images; }
   out.hook = out.freeze && out.freeze.hook;
   const owned = out.freeze && out.freeze.needs && out.freeze.owned;
   if (window.gsap && !owned) {       // 被作者 freeze 接管的页不再被全局 GSAP 扫描改写（否则会覆盖 freeze.t 帧）
@@ -64,7 +60,7 @@ async ([i, timeoutMs]) => {
     try { await withTimeout(new Promise((res) => { if (v.readyState >= 2 && Math.abs(v.currentTime - t) < 0.01) return res(); v.addEventListener('seeked', res, { once: true }); v.currentTime = t; }), timeoutMs); out.videos.push({ t, ok: true }); }
     catch (e) { out.videos.push({ t, ok: false }); }
   }
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  out.idle = await Deck.whenIdle(i, { timeout: timeoutMs });      // 可 await 的“已静止”：不再用固定帧数/毫秒假定完成
   out.motion = Deck.motionStates;
   return out;
 }
@@ -139,6 +135,9 @@ class DeckPage:
         self.blocked: List[str] = []
         self.console: List[Dict[str, str]] = []
         self.failed: List[str] = []
+        self.frozen: Dict[int, Dict[str, Any]] = {}      # v41：页终态快照（所有输出格式共享）
+        self.reused_freezes = 0
+        self.pdf_new_freezes = 0
         self.ctx = s.browser.new_context(viewport={"width": viewport[0], "height": viewport[1]}, device_scale_factor=s.scale,
                                          reduced_motion="reduce" if (mode == "export" if rm is None else rm) else "no-preference", locale="zh-CN", color_scheme="light")
         self.ctx.add_init_script(INIT_SCRIPT) if mode == "export" else None
@@ -156,6 +155,10 @@ class DeckPage:
             raise InputError("E-RUNTIME 页面未就绪：须加载 web/deck.js（Web Runtime），且至少有一个 .slide。" + (f" 控制台：{self.console[0]['text']}" if self.console else "")) from e
         if self.page.evaluate("document.documentElement.dataset.dkReady") == "reject":
             raise InputError(self.page.evaluate("document.documentElement.dataset.dkReject"))
+        rt = self.page.evaluate("window.Deck && Deck.contract")
+        if str(rt) != str(CONTRACT_VERSION):
+            self.ctx.close()
+            raise InputError(f"E-RUNTIME deck 加载的 web/deck.js 契约号 {rt!r} ≠ 本工具契约 {CONTRACT_VERSION}（deck 旁边是旧版 web/ 副本？用 skill 自带的 web/ 覆盖，或删除副本让运行时回落到 skill 的 web/）")
         self.page.evaluate("document.fonts.ready.then(() => 1)")
         self.page.add_script_tag(content=EXTRACT_JS)
 
@@ -214,8 +217,14 @@ class DeckPage:
         return out
 
     # ── 定格 / 提取 / 截图 / PDF ──
-    def freeze(self, i: int, timeout_ms: int = 8000) -> Dict[str, Any]:
-        return self.page.evaluate(FREEZE_JS, [i, timeout_ms])
+    def freeze(self, i: int, timeout_ms: int = 8000, force: bool = False) -> Dict[str, Any]:
+        """每页只冻结一次：结果缓存在 self.frozen；PDF / 其他格式复用同一份终态快照（force=True 才重新执行）。"""
+        if not force and i in self.frozen:
+            self.reused_freezes += 1
+            return self.frozen[i]
+        st = self.page.evaluate(FREEZE_JS, [i, timeout_ms])
+        self.frozen[i] = st
+        return st
 
     # v40：逐场景诊断。code 由 web/deck.js 的 freezeOne 产生；此表是 code → (Finding 码, 状态, 说明) 的唯一映射。
     # BLOCK = 明确的工程错误（产物不发布）；UNVERIFIED = 证据不足（永远不是 PASS）。
@@ -234,9 +243,14 @@ class DeckPage:
         "pause-is-not-freeze": ("W-FREEZE-UNPROVEN", "UNVERIFIED", "控制器只有 pause：暂停当前帧不是指定终态"),
         "no-ack": ("W-FREEZE-UNPROVEN", "UNVERIFIED", "freeze / settle 没有回报所绘的 t：无法证明画面就是 freeze.t 帧"),
         "unstable-render": ("W-UNSTABLE-SCENE", "UNVERIFIED", "冻结之后画面仍在变化：渲染循环没有真正停止"),
+        "freeze-cancelled": ("W-FREEZE-CANCELLED", "UNVERIFIED", "冻结任务被取消或被更新的任务取代：迟到的回报已被丢弃，此结果不能当作终态证明"),
+        "webgl-buffer-unreadable": ("W-RENDER-UNVERIFIED", "UNVERIFIED", "WebGL drawing buffer 不可读（未设 preserveDrawingBuffer:true 或已被合成清空）：已收到完成确认，但渲染结果无法由页内探测验证"),
+        "canvas-blank": ("W-RENDER-UNVERIFIED", "UNVERIFIED", "Canvas 完全透明/空白：无法证明已绘制 freeze.t 帧"),
+        "canvas-unreadable": ("W-RENDER-UNVERIFIED", "UNVERIFIED", "Canvas 像素不可读（跨域污染或尺寸为 0）：稳定性与渲染结果不可探测"),
     }
 
-    def freeze_findings(self, st: Dict[str, Any]) -> List[Finding]:
+    def freeze_findings(self, st: Dict[str, Any], shot_stable: Optional[bool] = None) -> List[Finding]:
+        """逐场景三态（ack / settled / render）→ Finding。shot_stable = export.py 的整页截图连续一致结果，只作为补充证据，不把 UNVERIFIED 升级为 PASS。"""
         sc, out = f"slide {st['index'] + 1}", []
         if st["images"]["failed"]:
             out.append(Finding("E-IMAGE", "BLOCK", f"图片未解码：{st['images']['failed']}", sc))
@@ -245,26 +259,38 @@ class DeckPage:
         fz = st.get("freeze") or {}
         scenes = fz.get("scenes") or []
         proven = 0
+        shot = {True: "整页截图连续一致", False: "整页截图不一致", None: "未做整页截图比对"}[shot_stable]
         for r in scenes:
             where = f"{sc} · scene {r['id']}"
-            ev = {"scene": {k: r.get(k) for k in ("id", "want", "source", "t", "promise", "stable", "via", "controller", "code")}}
-            if r.get("verified") is True:
+            ev = {"scene": {k: r.get(k) for k in ("id", "want", "source", "t", "promise", "via", "controller", "code", "status", "ack", "settled", "render", "task", "evidence")}, "shot_stable": shot_stable}
+            if r.get("status") == "PASS":
                 proven += 1
-                stab = {True: "画面稳定", False: "画面不稳定", None: "稳定性不可测（非 canvas）"}[r.get("stable")]
-                out.append(Finding("FREEZE-PROVEN", "PASS", f"场景 {r['id']} 终态已证明：{r.get('via')} 回报 t={r.get('t')} = freeze.t={r.get('want')}（来源 {r.get('source')}，promise={r.get('promise')}，{stab}，reduced={fz.get('reduced')}）", where, ev))
+                out.append(Finding("FREEZE-PROVEN", "PASS", f"场景 {r['id']} 终态已证明：ack={r['ack']}（{r.get('via')} 回报 t={r.get('t')} = freeze.t={r.get('want')}，来源 {r.get('source')}）· settled={r['settled']} · render={r['render']} · {shot}；reduced={fz.get('reduced')}；任务 {r['task']['id']} {r['task']['duration_ms']} ms", where, ev))
                 continue
             code = r.get("code") or "unknown"
             fcode, status, why = self.DIAG.get(code, ("W-FREEZE-UNPROVEN", "UNVERIFIED", code))
-            detail = f"场景 {r['id']}：{why}" + (f"（{r['why']}）" if r.get("why") else "") + f"；want={r.get('want')} 回报 t={r.get('t')} promise={r.get('promise')}"
+            if r.get("status") == "BLOCK":
+                status = "BLOCK"
+            detail = f"场景 {r['id']}：{why}" + (f"（{r['why']}）" if r.get("why") else "") + f"；ack={r.get('ack')} settled={r.get('settled')} render={r.get('render')} want={r.get('want')} 回报 t={r.get('t')} promise={r.get('promise')}；{shot}"
             if status == "UNVERIFIED":
-                detail += "。此页的 HTML 截图 / PDF / 图像型 PPTX 只代表当前画面"
+                detail += "。此页的 HTML 截图 / PDF / 图像型 PPTX 只代表当前画面，不代表已证明的终态"
             out.append(Finding(fcode, status, detail, where, ev))
         if fz.get("needs") and scenes:
             n = len(scenes)
+            stats = fz.get("stats") or {}
             if proven == n:
-                out.append(Finding("FREEZE-PAGE", "PASS", f"整页冻结验证通过：{n}/{n} 个场景各自证明了终态", sc, {"freeze": {"count": n}}))
+                out.append(Finding("FREEZE-PAGE", "PASS", f"整页冻结验证通过：{n}/{n} 个场景各自证明了终态（gen={fz.get('gen')}，{fz.get('duration_ms')} ms）", sc, {"freeze": {"count": n, "gen": fz.get("gen"), "stats": stats}}))
             else:
-                out.append(Finding("FREEZE-PAGE", "NOTE", f"整页不宣称冻结验证通过：仅 {proven}/{n} 个场景证明了终态（任一场景无法证明 → 整页不通过）", sc, {"freeze": {"count": n, "proven": proven}}))
+                out.append(Finding("FREEZE-PAGE", "NOTE", f"整页不宣称冻结验证通过：仅 {proven}/{n} 个场景证明了终态（任一场景无法证明 → 整页不通过）", sc, {"freeze": {"count": n, "proven": proven, "stats": stats}}))
+            if stats.get("freezes", 0) > 1:
+                out.append(Finding("E-FREEZE-DUP", "BLOCK", f"同一页被冻结 {stats['freezes']} 次（应恰好 1 次）：导航/冻结入口重复，registerMotion.freeze 会被重复调用", sc, {"stats": stats}))
+            else:
+                out.append(Finding("FREEZE-ONCE", "PASS", f"本页冻结 {stats.get('freezes', 0)} 次，复用 {stats.get('reused', 0)} 次，取消 {stats.get('cancelled', 0)} 次", sc, {"stats": stats}))
+        idle = st.get("idle") or {}
+        if idle.get("state") == "TIMEOUT":
+            out.append(Finding("E-IDLE-TIMEOUT", "BLOCK", f"页面在限定时间内没有静止：{idle.get('remaining')}", sc, {"idle": idle}))
+        elif idle.get("state") == "INDETERMINATE":
+            out.append(Finding("W-LOOP-FROZEN", "UNVERIFIED", "存在无限循环场景：静止状态不可判定，终态画面只代表 freeze.t 帧", sc, {"idle": idle}))
         if any(not v["ok"] for v in st["videos"]):
             out.append(Finding("E-VIDEO", "BLOCK", "视频未能 seek 到指定帧", sc))
         bad = {k: v for k, v in st["motion"].items() if k in ("revealing", "pending")}
@@ -316,11 +342,14 @@ class DeckPage:
                 h.evaluate("e => e.remove()")
         return out
 
-    def pdf(self) -> bytes:
-        """Chromium 打印渲染：每个 .slide 一页，@page 1280×720 px（= 960×540 pt）。文字保持可搜索。"""
+    def pdf(self, timeout_ms: int = 8000) -> bytes:
+        """Chromium 打印渲染：每个 .slide 一页，@page 1280×720 px（= 960×540 pt）。文字保持可搜索。
+        v41：不再重新导航/冻结——复用 freeze() 缓存的每页终态；只有尚未冻结的页才会补冻一次（self.pdf_new_freezes 记录）。"""
         n = self.slide_count()
-        for i in range(n):
-            self.freeze(i)
+        missing = [i for i in range(n) if i not in self.frozen]
+        for i in missing:
+            self.freeze(i, timeout_ms)
+        self.pdf_new_freezes = len(missing)
         self.page.emulate_media(media="print")
         try:
             return self.page.pdf(width=f"{CANVAS_W}px", height=f"{CANVAS_H}px", print_background=True, prefer_css_page_size=True,
@@ -401,10 +430,24 @@ def lock_status(chromium: Optional[str] = None) -> Dict[str, Any]:
         if chromium != rt.group(1):
             out["mismatches"].append(f"chromium: 锁定 {rt.group(1)}，实际 {chromium}")
     try:
-        sv = json.loads((root / "schemas" / "deck.schema.json").read_text("utf-8"))["x-skill-version"]
-        pv = _re.search(r'^version\s*=\s*"([^"]+)"', text, _re.M).group(1)  # type: ignore[union-attr]
-        if sv != pv:
-            out["mismatches"].append(f"版本漂移：schema x-skill-version={sv} ≠ pyproject version={pv}")
+        sch = json.loads((root / "schemas" / "deck.schema.json").read_text("utf-8"))
+        sv, sc = sch["x-skill-version"], str(sch["x-contract-version"])
+        out["checked"]["authority"] = {"skill": sv, "contract": sc}
+        seen = {"pyproject.toml": _re.search(r'^version\s*=\s*"([^"]+)"', text, _re.M).group(1)}  # type: ignore[union-attr]
+        for name, rx in (("SKILL.md", r"^version:\s*(\S+)"), ("README.md", r"^# PPT Visual Art Director · v(\S+)")):
+            try:
+                m = _re.search(rx, (root / name).read_text("utf-8"), _re.M)
+                seen[name] = m.group(1) if m else None
+            except OSError:
+                seen[name] = None
+        for name, got in seen.items():
+            out["checked"][name] = {"want": sv, "got": got}
+            if got != sv:
+                out["mismatches"].append(f"版本漂移：schema x-skill-version={sv} ≠ {name} {got}")
+        m = _re.search(r"const CONTRACT = '([^']+)'", (root / "web" / "deck.js").read_text("utf-8"))
+        out["checked"]["web/deck.js CONTRACT"] = {"want": sc, "got": m.group(1) if m else None}
+        if not m or m.group(1) != sc:
+            out["mismatches"].append(f"契约漂移：schema x-contract-version={sc} ≠ web/deck.js CONTRACT={m.group(1) if m else None}")
     except Exception as e:  # noqa: BLE001
         out["mismatches"].append(f"版本权威比对失败：{e}")
     out["ok"] = not out["mismatches"]
@@ -450,25 +493,30 @@ def check_terminal_consistency(s: Session, html: Path, roots: List[Path], export
             if not (p["needs"] or p["dm"]) or p["motion"] == "stillness" and not p["needs"]:
                 continue
             sc, rec = f"slide {i + 1}", {"rm": None, "playback": None}
-            # ① Reduced Motion：同一冻结路径，终态
+            # ① Reduced Motion：同一冻结路径，终态。等待的是事实（Deck.whenIdle：冻结 Promise / 转场 / 动画 / 字体 / 图片全部到终态），不是固定毫秒
             dpr.page.evaluate("(i) => Deck.go(i, { instant: true, final: true, force: true })", i)
-            dpr.page.wait_for_timeout(700)
+            idle_r = dpr.page.evaluate("(i) => Deck.whenIdle(i, { timeout: 15000 })", i)
+            rec["idle_rm"] = idle_r
+            if idle_r["state"] == "TIMEOUT":
+                out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", f"Reduced Motion 终态在 15 s 内没有静止：{idle_r['remaining']}", sc, rec))
+                continue
             rec["rm"] = _diff(export_pngs[i], dpr.screenshot(i))
-            # ② 自然播放：真实触发进入动效 + 真实翻到最后一个构建步骤，等待播放结束
+            # ② 自然播放：真实触发进入动效 + 真实翻到最后一个构建步骤，逐步等待“静止”事实
             if p["needs"] and (p["loop"] or p["dur"] <= 0 and not p["dm"]):
                 out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", "场景无限循环或未声明 motion.duration_s：播放终点不确定，无法证明“播放终态 = 定格终态”", sc, rec))
                 continue
             dpn.page.evaluate("(i) => Deck.go(i, { instant: true, force: true })", i)
+            idle_n = None
             for _ in range(dpn.page.evaluate("(i) => Deck.maxStep[i] || 0", i)):
-                dpn.page.wait_for_timeout(1000); dpn.page.evaluate("Deck.next()")
-            dpn.page.wait_for_timeout(int(min(12.0, p["dur"] + 0.8) * 1000))
-            for _ in range(24):
-                if not any(k in dpn.page.evaluate("Deck.motionStates") for k in ("revealing", "pending")):
-                    break
-                dpn.page.wait_for_timeout(500)
-            dpn.page.wait_for_timeout(400)
+                idle_n = dpn.page.evaluate("(i) => Deck.whenIdle(i, { timeout: 15000 })", i)
+                dpn.page.evaluate("Deck.next()")
+            idle_n = dpn.page.evaluate("(i) => Deck.whenIdle(i, { timeout: 20000 })", i)
+            rec["idle_playback"] = idle_n
+            if idle_n["state"] != "IDLE":
+                out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", f"自然播放没有到达可证明的静止终点：state={idle_n['state']} remaining={idle_n['remaining']}（INDETERMINATE = 无限循环；TIMEOUT = 超时）", sc, rec))
+                continue
             rec["playback"] = _diff(export_pngs[i], dpn.screenshot(i))
-            bad = {k: v for k, v in rec.items() if v and (v["mean"] > TERMINAL_MEAN_MAX or v["frac"] > TERMINAL_FRAC_MAX)}
+            bad = {k: v for k, v in rec.items() if k in ("rm", "playback") and v and (v["mean"] > TERMINAL_MEAN_MAX or v["frac"] > TERMINAL_FRAC_MAX)}
             if bad:
                 out.append(Finding("W-TERMINAL-DIFF", "UNVERIFIED", f"终态不一致：{ {k: v for k, v in bad.items()} }（与 Export 截图比较；mean ≤ {TERMINAL_MEAN_MAX}、差异像素 ≤ {TERMINAL_FRAC_MAX:.1%}）。生成式随机内容请固定种子", sc, rec))
             else:

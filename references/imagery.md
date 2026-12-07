@@ -54,3 +54,9 @@
 | 材质 | 来源于主题的真实材质、纹理、反射、粗糙度 | 材质在跨页间连续，不是每页换一种质感 |
 | 空间 | 焦点、景深、环境关系、负空间与文字安全区 | 文字落在照片自带的安静区，不靠蒙版 |
 **职责先于画面**：每张只承担 解释｜证明｜展示｜营造｜叙事 之一。**证明类必须是真实素材**，生成图登记为证据 = `E-ASSET`（BLOCK）。生成简报写结构化字段（`asset_types.json` 的 15 个字段：主体 `subject`、概念 `concept`、构图 `composition`、焦点 `focal_point`、负空间 `negative_space`、光 `lighting`、材质 `material`、景别与镜头 `camera_language`、文字安全区 `text_safe_area`…），不是堆叠 cinematic / luxury / editorial。**空间割裂先改素材、取景、尺度、光影与材质，不用蒙版、模糊、浓重渐变掩盖。** 机器只报告 `W-SEAM`/`W-BLEED`/`W-ASSET`/`W-RIGHTS` 这些可测量或可登记的事实；整组是否连贯是 [人] 判断。
+
+
+## v41 图像职责与 HTML ↔ PPTX 表达差异
+- **五种图像职责**（`data-asset.role` / `data-x-role` 声明）：Background（建立空间与色温，不承载信息）｜Hero（唯一视觉主体，景别与主体选择服务于 `data-claim`）｜Editorial（证据/案例照片，不得被滤镜伪装成数据）｜Illustration（概念，不得充当证据）｜Atmosphere（光、材质、景深，低对比、可被文字覆盖）。同一 deck 保持一个图像世界观：主光方向、色温、颗粒、景深逻辑一致；生成图 `used_as_evidence:true` 会被拒绝。
+- **融合**：图像与文字/背景靠渐变遮罩、色温对齐、共享主光融合；避免贴片边缘（`W-SEAM`）。对比度必须取真实像素：文字落在图像上时，机器按**文字所在单元格/文本盒自己的像素**取样，不用整页或整表的代表色。
+- **HTML → PPTX 映射**：`object-fit:cover/contain` + `object-position` → 原生图片 + `srcRect` 裁切（QA T21 验证）；`opacity` → 图片 alpha；CSS `mask` / `mix-blend-mode` / `backdrop-filter` / 复杂伪元素 → 局部栅格化并写入 `RASTER-DISCLOSURE`；Canvas/WebGL → 终态截图作为图片（`W-DYNAMIC`）。可编辑 PPTX 不会整页栅格化；图像型 PPTX 则整页即图。

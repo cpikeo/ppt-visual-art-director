@@ -103,3 +103,18 @@ v38 新增诊断码：`W-TYPE-SIZE`（文字实测 < 14 pt NOTE；< 12 pt UNVERI
 | `W-SCENE-TERMINAL` | UNVERIFIED | freeze.t 早于 motion.duration_s |
 | `W-SCENE-REDUCED` | NOTE | motion.reduced = none |
 迁移：v38 deck 无需改动即可导出（契约兼容下限不变，`schema_version` 范围 33–39）；使用 `registerMotion` 的场景请补 `freeze` 并 `return {t}`，否则报告会由 PASS 变为 UNVERIFIED——这是对 v38 “声明 data-freeze 即 NOTE” 误判的更正。独立 QA（案例、对照、证据）放在 Skill 包之外，不属于正式包。
+
+
+## v41 变更与诊断码（当前）
+| 领域 | v40 | v41 |
+| --- | --- | --- |
+| 冻结次数 | `go()`、`show()`、`settleSlide()` 各冻结一次，每页 2–3 次；PDF 再冻结一遍 | `Deck.settle` 唯一入口，每页恰好 1 次；PDF 复用快照（`PDF-FREEZE-REUSE`） |
+| 完成语义 | 固定 140 / 450 / 700 ms；`stable:null` 仍可 PASS | 帧级探测 + `Deck.whenIdle`；`ack / settled / render` 三态；不可测 = UNVERIFIED / NOT_APPLICABLE |
+| 异步任务 | 无任务 ID，迟到回报可能翻案 | `gen` + `AbortSignal` + 超时/取消记录，迟到回报丢弃 |
+| 表格验证 | 整表中位色背景；回读只比整页最小字号 | 逐单元格取样（`fill-opaque` / `pixel-cell-padding` / `pixel-cell`）；逐表/逐格/逐 run 回读（`E-TABLE-CELL`、`TABLE-READBACK`） |
+| 版本权威 | schema ↔ pyproject | schema ↔ pyproject ↔ SKILL.md ↔ README ↔ deck.js `CONTRACT`（`--doctor` 与运行时握手） |
+- **状态口径补充**：`NOT_APPLICABLE` = 检查对该对象没有意义（不是 PASS，也不是 UNVERIFIED）；聚合与降级规则见 schema `x-status-semantics`。
+- **新增诊断码**：`FREEZE-ONCE`｜`E-FREEZE-DUP`(BLOCK)｜`W-RENDER-UNVERIFIED`｜`W-FREEZE-CANCELLED`｜`E-IDLE-TIMEOUT`(BLOCK)｜`PDF-FREEZE-REUSE`｜`TABLE-READBACK`｜`E-TABLE-CELL`(BLOCK，定位到 slide · table id · cell rXcY · run · 字段)。
+- **迁移（v40 → v41）**：`freeze_record.scenes[].stable` 仅为兼容别名；作者脚本无需改动即可运行，但 WebGL 场景会从“误 PASS”变为 UNVERIFIED，除非设 `preserveDrawingBuffer:true`；deck 旁的 `web/` 副本必须随 skill 更新。`schema_version` 范围 33–41。
+- **旧契约标记**：本文件中标题含 v39 / v40 的小节是历史记录；与 v41 冲突时以 v41 与 `schemas/deck.schema.json` 为准。
+- **独立 QA**（不在正式包内）：`python qa/run_qa.py --skill <skill 目录> --out <结果目录> [--baseline <旧版目录>]`。QA 只报告真实运行结果：PASS｜FAIL｜UNVERIFIED｜NOT_TESTED。PowerPoint 实机、真机触控、目标机字体永远不能由 Chromium 截图代替。

@@ -328,6 +328,8 @@ def check_legibility(doc: dict, png: bytes) -> Tuple[List[Finding], dict]:
     min_pt: Optional[float] = None
     tmin_pt: Optional[float] = None
     tbl_small = tbl_low = 0
+    tbl_k = 0
+    cell_rows: List[dict] = []
 
     def backdrop(n: dict) -> Optional[Tuple[float, float, float]]:
         box = tuple(int(round(v * k)) for v in (max(0, n["x"]), max(0, n["y"]), min(CANVAS_W, n["x"] + n["w"]), min(CANVAS_H, n["y"] + n["h"])))
@@ -339,6 +341,26 @@ def check_legibility(doc: dict, png: bytes) -> Tuple[List[Finding], dict]:
 
     def hex_rgb(h: str) -> Tuple[float, float, float]:
         h = h.lstrip("#"); return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+    def cell_backdrop(box: dict, pad: List[float]) -> Tuple[Optional[Tuple[float, float, float]], str]:
+        """单元格自己的真实像素（见 table 分支说明）。"""
+        x0, y0, x1, y1 = (max(0.0, box["x"]), max(0.0, box["y"]), min(float(CANVAS_W), box["x"] + box["w"]), min(float(CANVAS_H), box["y"] + box["h"]))
+        if x1 - x0 < 4 or y1 - y0 < 4:
+            return None, "pixel-cell"
+        g = min(pad) if pad else 0
+        px: List[Tuple[int, int, int]] = []
+        if g >= 4:
+            ins, th = 2.0, max(1.0, g - 3.0)
+            strips = [(x0 + ins, y0 + ins, x1 - ins, y0 + ins + th), (x0 + ins, y1 - ins - th, x1 - ins, y1 - ins),
+                      (x0 + ins, y0 + ins, x0 + ins + th, y1 - ins), (x1 - ins - th, y0 + ins, x1 - ins, y1 - ins)]
+            for sx0, sy0, sx1, sy1 in strips:
+                bx = tuple(int(round(v * k)) for v in (sx0, sy0, sx1, sy1))
+                if bx[2] - bx[0] >= 1 and bx[3] - bx[1] >= 1:
+                    px += list(im.crop(bx).getdata())
+        src = "pixel-cell-padding"
+        if len(px) < 8:
+            c = im.crop(tuple(int(round(v * k)) for v in (x0, y0, x1, y1))); c.thumbnail((32, 32)); px = list(c.getdata()); src = "pixel-cell"
+        return tuple(sorted(p_[ch] for p_ in px)[len(px) // 2] for ch in range(3)), src  # type: ignore[return-value]
 
     for n in doc["nodes"]:
         if n["kind"] == "text":
@@ -360,29 +382,38 @@ def check_legibility(doc: dict, png: bytes) -> Tuple[List[Finding], dict]:
                     if ratio < (CONTRAST_LARGE if big else CONTRAST_TEXT):
                         low.append((ratio, f"{txt}（{ratio:.1f}:1，{pt:.0f}pt）"))
         elif n["kind"] == "table":
-            # v40：table 节点与普通文字同标准——逐格实测字号（pt）与对比度；背景取单元格自身填充（含 alpha 叠在真实像素上），无填充则取真实截图像素
-            tbl_bg = backdrop(n)
+            # v41：逐单元格取样。v40 对整张表取一个中位色（背景不均、斑马纹、半透明格会得出虚假结论）；
+            # 现在每个单元格只采它自己的像素：不透明填充 = 已知真值（fill-opaque）；否则取单元格内边距带（通常无文字）的像素中位数（pixel-cell-padding），
+            # 内边距太小则退回整格中位数（pixel-cell）。截图已含半透明填充，所以不再把 fill 二次叠加到像素上。
+            tid = table_id(doc["index"], tbl_k); tbl_k += 1
+            xs_, ys_ = n["xs"], n["ys"]
             for c in n.get("cells", []):
                 cruns = [r for para in c["paragraphs"] for r in para["runs"] if str(r.get("t", "")).strip()]
                 if not cruns:
                     continue
-                cbg = tbl_bg
-                if c.get("fill") and re.fullmatch(r"#?[0-9A-Fa-f]{6}", str(c["fill"]["color"])) and tbl_bg is not None:
-                    fa = float(c["fill"].get("alpha", 1) or 1); fc = hex_rgb(c["fill"]["color"])
-                    cbg = tuple(fc[i] * fa + tbl_bg[i] * (1 - fa) for i in range(3))
-                for r in cruns:
+                r0, c0 = c["r"], c["c"]
+                if r0 < 0 or c0 < 0 or r0 + c["rs"] > len(ys_) - 1 or c0 + c["cs"] > len(xs_) - 1:
+                    continue
+                box = {"x": xs_[c0], "y": ys_[r0], "w": xs_[c0 + c["cs"]] - xs_[c0], "h": ys_[r0 + c["rs"]] - ys_[r0]}
+                opaque = bool(c.get("fill")) and float(c["fill"].get("alpha", 1) or 1) >= 0.999 and re.fullmatch(r"#?[0-9A-Fa-f]{6}", str(c["fill"]["color"]))
+                if opaque:
+                    cbg, src = hex_rgb(c["fill"]["color"]), "fill-opaque"
+                else:
+                    cbg, src = cell_backdrop(box, c.get("pad") or [0, 0, 0, 0])
+                for ri, r in enumerate(cruns):
                     pt = r["size_px"] * 0.75
                     min_pt = pt if min_pt is None else min(min_pt, pt)
                     tmin_pt = pt if tmin_pt is None else min(tmin_pt, pt)
-                    txt = "表格：" + str(r["t"]).strip()[:12]
+                    txt = f"表格 {tid} r{r0}c{c0}：" + str(r["t"]).strip()[:12]
                     if pt < MIN_INFO_PT - 0.05:
                         small.append((pt, txt)); tbl_small += 1
                     if cbg is not None and r.get("color") and re.fullmatch(r"#?[0-9A-Fa-f]{6}", str(r["color"])):
-                        a = float(r.get("alpha", 1) or 1); fg = hex_rgb(r["color"]); eff = tuple(fg[i] * a + cbg[i] * (1 - a) for i in range(3))
+                        a_ = float(r.get("alpha", 1) or 1); fg = hex_rgb(r["color"]); eff = tuple(fg[i] * a_ + cbg[i] * (1 - a_) for i in range(3))
                         ratio = _contrast(eff, cbg)  # type: ignore[arg-type]
                         big = pt >= 24 or (pt >= 18.5 and r.get("bold"))
+                        cell_rows.append({"table": tid, "r": r0, "c": c0, "run": ri, "pt": round(pt, 2), "ratio": round(ratio, 2), "bg_source": src})
                         if ratio < (CONTRAST_LARGE if big else CONTRAST_TEXT):
-                            low.append((ratio, f"{txt}（{ratio:.1f}:1，{pt:.0f}pt）")); tbl_low += 1
+                            low.append((ratio, f"{txt}（{ratio:.1f}:1，{pt:.0f}pt，背景来源 {src}）")); tbl_low += 1
         elif n["kind"] == "chart" and n.get("resolved"):
             html_pt = CHART_LABEL_VB * (n["w"] / CHART_VB_W) * 0.75
             min_pt = html_pt if min_pt is None else min(min_pt, html_pt)
@@ -403,7 +434,7 @@ def check_legibility(doc: dict, png: bytes) -> Tuple[List[Finding], dict]:
         low.sort(key=lambda x: x[0])
         out.append(Finding("W-CONTRAST", "NOTE", f"{len(low)} 处文字与其下真实像素的对比度低于阈值（文字 {CONTRAST_TEXT}:1 / 大字 {CONTRAST_LARGE}:1）：{[x[1] for x in low[:4]]}。采样为文字盒内像素中位数，近似；投影下的可读性仍须 [人] 看真实渲染", label))
     rec = {"min_pt": round(min_pt, 1) if min_pt is not None else None, "below_14pt": len(small), "low_contrast": len(low),
-           "table_min_pt": round(tmin_pt, 1) if tmin_pt is not None else None, "table_below_14pt": tbl_small, "table_low_contrast": tbl_low}
+           "table_min_pt": round(tmin_pt, 1) if tmin_pt is not None else None, "table_below_14pt": tbl_small, "table_low_contrast": tbl_low, "table_cells": cell_rows}
     return out, rec
 
 
@@ -664,7 +695,28 @@ def _add_picture(slide, data: bytes, n: dict, label: str, crop: Optional[dict] =
     _name(pic, label)
 
 
-def _add_table(slide, n: dict, fonts_seen: dict, ea_override: Optional[str]) -> None:
+def table_id(slide_index: int, k: int) -> str:
+    """v41 稳定标识：s{页号}-t{表序}（按 DOM 提取顺序）。HTML 提取、PPTX 对象名（dk-table:{id}）与回读报告使用同一个 id。"""
+    return f"s{slide_index + 1}-t{k + 1}"
+
+
+def table_spec(n: dict, tid: str, ea_override: Optional[str]) -> dict:
+    """HTML 侧期望：逐单元格、逐文本 run 的文字 / 字号 / 颜色 / 粗体 / 字体 / 填充 / 合并。回读时与 OOXML 逐项比较。"""
+    cells = []
+    for c in n["cells"]:
+        runs = []
+        for para in c["paragraphs"]:
+            for r in para["runs"]:
+                if r.get("br") or not str(r.get("t", "")).strip():
+                    continue
+                latin, ea, _ = pick_fonts(r.get("fonts") or [], ea_override)
+                runs.append({"t": str(r["t"]), "pt": round(r["size_px"] * 0.75, 2), "color": str(r["color"]).lstrip("#").upper(), "bold": bool(r.get("bold")), "latin": latin, "ea": ea})
+        fill = c.get("fill")
+        cells.append({"r": c["r"], "c": c["c"], "rs": c["rs"], "cs": c["cs"], "fill": ({"color": str(fill["color"]).lstrip("#").upper(), "alpha": float(fill.get("alpha", 1) or 1)} if fill else None), "runs": runs})
+    return {"id": tid, "rows": len(n["ys"]) - 1, "cols": len(n["xs"]) - 1, "cells": cells}
+
+
+def _add_table(slide, n: dict, fonts_seen: dict, ea_override: Optional[str], tid: str = "") -> None:
     from pptx.dml.color import RGBColor
     from pptx.enum.text import MSO_ANCHOR
     from pptx.util import Emu, Pt
@@ -709,7 +761,7 @@ def _add_table(slide, n: dict, fonts_seen: dict, ea_override: Optional[str]) -> 
             else:
                 ln.set("w", "0"); _lxml().SubElement(ln, _qn("a:noFill"))
             tcPr.insert(k, ln)
-    _name(gf, "dk-table")
+    _name(gf, f"dk-table:{tid}" if tid else "dk-table")
 
 
 def _mix(a: str, b: str, t: float) -> str:
@@ -791,6 +843,7 @@ def build_editable(meta: dict, docs: List[dict], rasters: Dict[Tuple[int, int], 
         slide = prs.slides.add_slide(blank)
         cnt = {"text": 0, "shape": 0, "image": 0, "raster": 0, "table": 0, "chart": 0}
         tmin: List[float] = []
+        tspecs: List[dict] = []
         for n in doc["nodes"]:
             k = n["kind"]
             if k == "shape":
@@ -802,7 +855,8 @@ def build_editable(meta: dict, docs: List[dict], rasters: Dict[Tuple[int, int], 
             elif k == "raster":
                 _add_picture(slide, rasters[(doc["index"], n["layer_id"])], n, f"dk-raster:{n['reason']}")
             elif k == "table":
-                _add_table(slide, n, fonts, ea_font)
+                tid = table_id(doc["index"], len(tspecs)); tspecs.append(table_spec(n, tid, ea_font))
+                _add_table(slide, n, fonts, ea_font, tid)
                 tpx = [r["size_px"] for c in n["cells"] for para in c["paragraphs"] for r in para["runs"] if not r.get("br") and str(r.get("t", "")).strip()]
                 if tpx:
                     tmin.append(round(min(tpx) * 0.75, 2))
@@ -811,7 +865,7 @@ def build_editable(meta: dict, docs: List[dict], rasters: Dict[Tuple[int, int], 
             cnt[k] += 1
         if doc.get("notes"):
             slide.notes_slide.notes_text_frame.text = doc["notes"]
-        stats.append({"slide": doc["index"] + 1, "title": doc.get("title", ""), **cnt, **({"table_min_pt": min(tmin)} if tmin else {})})
+        stats.append({"slide": doc["index"] + 1, "title": doc.get("title", ""), **cnt, **({"table_min_pt": min(tmin)} if tmin else {}), "tables": tspecs})
     return finalize(prs, meta), {"slides": stats, "fonts": sorted(fonts.values(), key=lambda f: f["css"])}
 
 
@@ -897,6 +951,83 @@ def verify_png(png: bytes, scope: str = "") -> List[Finding]:
     return f or [Finding("CANVAS-PNG", "PASS", f"{w}×{h} = 16:9", scope)]
 
 
+def readback_tables(root, slide_index: int, specs: List[dict]) -> Tuple[List[Finding], Dict[str, int]]:
+    """逐表 / 逐格 / 逐 run 回读 OOXML，与 table_spec（HTML 期望）比较。错误定位到 slide · table id · cell r/c · run 序号 · 字段。"""
+    A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    P_ = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+    out: List[Finding] = []
+    st = {"tables": 0, "cells": 0, "runs": 0, "mismatches": 0}
+    sc = f"slide {slide_index + 1}"
+    frames_ = {e.find(f".//{P_}cNvPr").get("name"): e for e in root.iter(f"{P_}graphicFrame")}
+    names = {k.split(":", 1)[1] for k in frames_ if k.startswith("dk-table:")}
+    for spec in specs:
+        st["tables"] += 1
+        gf = frames_.get(f"dk-table:{spec['id']}")
+        if gf is None:
+            st["mismatches"] += 1
+            out.append(Finding("E-TABLE-CELL", "BLOCK", f"table {spec['id']}：PPTX 中找不到对应的原生表格对象（dk-table:{spec['id']}）", sc)); continue
+        trs = gf.findall(f".//{A}tr")
+        grid = [tr.findall(f"{A}tc") for tr in trs]
+        if len(grid) != spec["rows"] or any(len(r) != spec["cols"] for r in grid):
+            st["mismatches"] += 1
+            out.append(Finding("E-TABLE-CELL", "BLOCK", f"table {spec['id']}：网格 HTML {spec['rows']}×{spec['cols']} ≠ PPTX {len(grid)}×{len(grid[0]) if grid else 0}", sc))
+            continue
+        for cs_ in spec["cells"]:
+            st["cells"] += 1
+            r, c = cs_["r"], cs_["c"]
+            if not (0 <= r < spec["rows"] and 0 <= c < spec["cols"]):
+                continue
+            tc = grid[r][c]; where = f"{sc} · table {spec['id']} · cell r{r}c{c}"
+            errs: List[str] = []
+            if cs_["cs"] > 1 and tc.get("gridSpan") != str(cs_["cs"]):
+                errs.append(f"gridSpan HTML {cs_['cs']} ≠ PPTX {tc.get('gridSpan')}")
+            if cs_["rs"] > 1 and tc.get("rowSpan") != str(cs_["rs"]):
+                errs.append(f"rowSpan HTML {cs_['rs']} ≠ PPTX {tc.get('rowSpan')}")
+            runs = [rr for p_ in tc.findall(f".//{A}p") for rr in p_.findall(f"{A}r")]
+            if len(runs) != len(cs_["runs"]):
+                errs.append(f"文本 run 数 HTML {len(cs_['runs'])} ≠ PPTX {len(runs)}")
+            for k, (er, rr) in enumerate(zip(cs_["runs"], runs)):
+                st["runs"] += 1
+                rp = rr.find(f"{A}rPr"); t = rr.findtext(f"{A}t") or ""
+                bits: List[str] = []
+                if t != er["t"]:
+                    bits.append(f"text {er['t']!r}→{t!r}")
+                sz = int(rp.get("sz")) / 100 if rp is not None and rp.get("sz") else None
+                if sz is None or abs(sz - er["pt"]) > 0.06:
+                    bits.append(f"size HTML {er['pt']} pt ≠ PPTX {sz} pt")
+                col = rp.find(f"{A}solidFill/{A}srgbClr") if rp is not None else None
+                if col is None or (col.get("val") or "").upper() != er["color"]:
+                    bits.append(f"color HTML #{er['color']} ≠ PPTX #{(col.get('val') if col is not None else None)}")
+                if (rp is not None and rp.get("b") == "1") != er["bold"]:
+                    bits.append(f"bold HTML {er['bold']} ≠ PPTX {rp.get('b') if rp is not None else None}")
+                la = rp.find(f"{A}latin") if rp is not None else None; ea = rp.find(f"{A}ea") if rp is not None else None
+                if la is None or la.get("typeface") != er["latin"]:
+                    bits.append(f"latin font {er['latin']!r}→{la.get('typeface') if la is not None else None!r}")
+                if ea is None or ea.get("typeface") != er["ea"]:
+                    bits.append(f"ea font {er['ea']!r}→{ea.get('typeface') if ea is not None else None!r}")
+                if bits:
+                    errs.append(f"run {k}：" + "；".join(bits))
+            tcpr = tc.find(f"{A}tcPr"); sf = tcpr.find(f"{A}solidFill") if tcpr is not None else None
+            if cs_["fill"]:
+                clr = sf.find(f"{A}srgbClr") if sf is not None else None
+                if clr is None or (clr.get("val") or "").upper() != cs_["fill"]["color"]:
+                    errs.append(f"fill HTML #{cs_['fill']['color']} ≠ PPTX #{clr.get('val') if clr is not None else None}")
+                else:
+                    al = clr.find(f"{A}alpha"); got = int(al.get("val")) / 1000 / 100 if al is not None else 1.0
+                    if abs(got - cs_["fill"]["alpha"]) > 0.011:
+                        errs.append(f"fill alpha HTML {cs_['fill']['alpha']} ≠ PPTX {got}")
+            elif sf is not None:
+                errs.append("HTML 单元格无填充，PPTX 却有 solidFill")
+            for e in errs:
+                st["mismatches"] += 1
+                out.append(Finding("E-TABLE-CELL", "BLOCK", f"{e}", where))
+    stray = names - {sp["id"] for sp in specs}
+    for sid in sorted(stray):
+        st["mismatches"] += 1
+        out.append(Finding("E-TABLE-CELL", "BLOCK", f"table {sid}：PPTX 里有 HTML 提取表中不存在的表格对象", sc))
+    return out[:40], st
+
+
 def verify_pptx(data: bytes, mode: str, expected_slides: int, stats: Optional[List[dict]] = None) -> List[Finding]:
     """结构验证（不等于 PowerPoint 实机验证——后者永远是 UNVERIFIED，除非提供实机渲染证据）。
     mode = editable | image。"""
@@ -939,6 +1070,7 @@ def verify_pptx(data: bytes, mode: str, expected_slides: int, stats: Optional[Li
     if len(slides) != expected_slides:
         f.append(Finding("E-PAGES", "BLOCK", f"页数 {len(slides)} ≠ HTML 页数 {expected_slides}", "pptx"))
     ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main", "p": "http://schemas.openxmlformats.org/presentationml/2006/main"}
+    tb_total: Dict[str, int] = {}
     for i, sn in enumerate(slides):
         root = etree.fromstring(z.read(sn)); sc = f"slide {i + 1}"
         names_ = [e.get("name", "") for e in root.iter("{%s}cNvPr" % ns["p"])]
@@ -964,17 +1096,17 @@ def verify_pptx(data: bytes, mode: str, expected_slides: int, stats: Optional[Li
                 f.append(Finding("E-FAKE-EDITABLE", "BLOCK", "整页单图冒充可编辑页", sc))
             if full and any(n.startswith("dk-page-image") for n in names_):
                 f.append(Finding("E-FAKE-EDITABLE", "BLOCK", "可编辑 PPTX 含整页图片", sc))
-            # v40：表格字号回读——PPTX 里真实写入的 a:tbl 文字最小 pt 必须等于 HTML 实测值（table_min_pt），不一致 = HTML/PPTX 字号漂移
-            exp = (stats[i].get("table_min_pt") if stats and i < len(stats) else None)
-            szs = [int(r.get("sz")) for tbl in root.iter("{%s}tbl" % ns["a"]) for r in tbl.iter("{%s}rPr" % ns["a"]) if r.get("sz")]
-            if exp is not None:
-                got = min(szs) / 100 if szs else None
-                if got is None or abs(got - exp) > 0.06:
-                    f.append(Finding("E-TABLE-FONT", "BLOCK", f"表格字号 HTML {exp} pt ≠ PPTX {got} pt", sc))
+            # v41：表格回读——逐表、逐单元格、逐文本 run 与 HTML 期望比较（v40 只比较整页最小字号这一个汇总值，单格漂移会被掩盖）
+            tf, tstat = readback_tables(root, i, (stats[i].get("tables") if stats and i < len(stats) else None) or [])
+            f += tf
+            tb_total = {k: tb_total.get(k, 0) + v for k, v in tstat.items()}
     if mode == "editable":
         total = {k: sum(s.get(k, 0) for s in (stats or [])) for k in ("text", "shape", "image", "raster", "table", "chart")}
         f.append(Finding("EDITABLE-OBJECTS", "PASS" if total["text"] + total["shape"] + total["table"] + total["chart"] > 0 else "BLOCK",
                          f"原生对象 text={total['text']} shape={total['shape']} table={total['table']} chart={total['chart']} image={total['image']}；局部图像 raster={total['raster']}", "pptx", total))
+    if mode == "editable" and tb_total.get("tables"):
+        bad_n = tb_total.get("mismatches", 0)
+        f.append(Finding("TABLE-READBACK", "BLOCK" if bad_n else "PASS", f"OOXML 回读：{tb_total['tables']} 张表 / {tb_total['cells']} 个单元格 / {tb_total['runs']} 个文本 run 与 HTML 提取逐项比较，不一致 {bad_n} 处", "pptx", dict(tb_total)))
     if not blocked(f):
         f.append(Finding("OOXML-STRUCTURE", "PASS", f"{len(slides)} 页，zip/XML/关系完整", "pptx"))
     f.append(Finding("POWERPOINT-RENDER", "UNVERIFIED", "未在 Microsoft PowerPoint 实机打开验证（其他软件的结果不能替代）", "pptx"))

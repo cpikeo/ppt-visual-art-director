@@ -1,4 +1,4 @@
-# PPT Visual Art Director · v40.0.0
+# PPT Visual Art Director · v41.0.0
 
 以 `deck.html` 为唯一创作源：同一份 HTML 既是可独立演示的完整作品，也是**可编辑 PPTX**、**图像型 PPTX** 与 **PDF** 的唯一来源。全项目唯一画幅 **16:9 · 1280×720**。方法论见 [SKILL.md](SKILL.md)，专项知识见 `references/`（8 份）。
 
@@ -52,13 +52,24 @@ Presentation Mode 的滚轮、触控板、键盘、触屏、总览、演讲者�
 ppt-visual-art-director/
 ├── SKILL.md  README.md  LICENSE  pyproject.toml
 ├── references/   craft · design · imagery · motion · ops · review · space-fusion · web（.md，共 8 份）
-├── schemas/      deck.schema.json（契约 40，兼容下限 33；版本与契约号的唯一权威）· asset_types.json
+├── schemas/      deck.schema.json（契约 41，兼容下限 33；版本与契约号的唯一权威）· asset_types.json
 ├── scripts/      export.py · browser.py · pptx_engine.py（Python 源文件仅此 3 个）
 └── web/          deck.js · deck.css · chart.js · extract.js · template.html
 ```
 正式包不含 tests、qa、cases、fixtures、eval、benchmark、测试截图、报告、开发日志或导出产物。
 
-## v39 → v40 变更摘要
+## v40 → v41 变更摘要
+| 领域 | v40 | v41 |
+| --- | --- | --- |
+| 冻结 | 每页 2–3 次，早于字体/图片就绪；PDF 再冻结 | `Deck.settle` 单入口，每页 1 次；PDF 复用快照 |
+| 完成语义 | 固定 140/450/700 ms；Canvas 稳定性 null 仍 PASS | 帧级探测 + `Deck.whenIdle`；ack / settled / render 三态；WebGL 不可读 = UNVERIFIED |
+| 异步任务 | 无 ID、无取消 | `gen` + `AbortSignal` + 超时/取消记录，迟到回报丢弃 |
+| 表格 | 整表中位色；回读只比最小字号 | 逐单元格取样；逐表/逐格/逐 run OOXML 回读 |
+| 版本权威 | schema ↔ pyproject | schema ↔ pyproject ↔ SKILL ↔ README ↔ deck.js，运行时握手 |
+
+独立 QA 不在正式包内；见 `references/ops.md` 的「v41 变更」。
+
+## （历史）v39 → v40 变更摘要
 
 | 领域 | v39 | v40 |
 | --- | --- | --- |
