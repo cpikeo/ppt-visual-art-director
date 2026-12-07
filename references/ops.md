@@ -72,6 +72,26 @@ v38 新增诊断码：`W-TYPE-SIZE`（文字实测 < 14 pt NOTE；< 12 pt UNVERI
 ## 发行前核对清单（人工，不属于正式包）
 正式包不含任何验证脚本。发行前对真实文件树核对：Python 源文件 = 3 个｜`references/` = 8 份｜版本号一致（`pptx_engine.__version__` = SKILL.md = README.md = pyproject.toml = `web/*` 头注释 = Schema `$comment`）｜契约号一致（`CONTRACT_VERSION` = `x-contract-version` = `asset_types.json.contract_version`）｜文档里引用的每个路径都真实存在｜没有 tests/qa/cases/fixtures/eval/benchmark 目录与截图、报告、导出产物。核对的是文件事实；PowerPoint 实机、目标机字体、投影效果仍是 [人] 与 UNVERIFIED。
 
+## v40 变更与诊断码
+| 码 | 状态 | 含义 |
+| --- | --- | --- |
+| `FREEZE-PROVEN` | PASS | 某一个场景（scope 含 `scene {id}`）回报的 t = freeze.t，promise 已完成，画面稳定或不可测 |
+| `FREEZE-PAGE` | PASS / NOTE | 整页所有场景都证明 = PASS；否则 NOTE“整页不宣称通过”（真正的失败由逐场景 Finding 承担） |
+| `E-FREEZE-CONFLICT` | BLOCK | 场景回报的 t 与 freeze.t 矛盾（含 DKExport.settle 回报） |
+| `E-FREEZE-FAILED` | BLOCK | 控制器 freeze 抛出异常或 Promise 被拒绝 |
+| `E-FREEZE-TIMEOUT` | BLOCK | freeze 的 Promise 在限定时间内未完成 |
+| `E-FREEZE-DECL` | BLOCK | `freeze.t` 与场景元素 `data-freeze-t` 同时声明且不一致 |
+| `E-SCENE-ID` | BLOCK | 场景 id 重复，或 `data-scene` 不是合法 JSON |
+| `W-FREEZE-UNPROVEN` | UNVERIFIED | 无控制器｜多场景页只有页级控制器｜只有 pause｜无回报｜freeze.t 未声明 |
+| `W-UNSTABLE-SCENE` | UNVERIFIED | 冻结后 canvas 画面仍在变化 |
+| `W-OBJPOS-UNPARSED` | UNVERIFIED | `object-position` 无法解析，已按 50% 50% 回退（披露，不静默） |
+| `E-TABLE-FONT` | BLOCK | 表格字号 HTML ≠ PPTX（OOXML 回读） |
+| `E-PUBLISH` / `E-WRITE` | BLOCK | 暂存或提交失败：不发布任何正式产物，已落盘文件被撤销 |
+
+**发布协议**：构建 → 验证 → 暂存（`.stage-<pid>/`：产物、截图、报告、SHA256SUMS）→ 统一提交。任何 BLOCK 或必要写入失败：不发布正式产物，清除上次遗留的同名旧产物。提交顺序：产物 → 报告 → 截图 → `SHA256SUMS`（最后；它存在 = 提交完成）。
+**权威来源**：版本 / 契约号 / 兼容下限 = `schemas/deck.schema.json`；依赖与 Chromium 基准 = `pyproject.toml`；诊断码枚举 = Schema `$defs.freeze_diagnosis`。独立 QA 位于包外，比对三者与代码是否漂移。
+迁移（v39 → v40）：多场景页对每个 `data-scene` 元素各自 `registerMotion`；`schema_version` 范围 33–40。
+
 ## v39 变更与诊断码
 | 码 | 状态 | 含义 |
 | --- | --- | --- |

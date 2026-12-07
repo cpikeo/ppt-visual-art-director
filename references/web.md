@@ -73,6 +73,16 @@
 规则：`freeze.strategy` 必须等于元素的 `data-freeze`（否则 `E-SCENE` BLOCK）；`poster` 必须是真实存在的文件（否则 `W-SCENE-POSTER` UNVERIFIED）；`motion.to` 是完整可读终态；离开页面必须停止 rAF；导出与 reduced-motion 只渲染 `freeze.t` 那一帧，并实现 `DKExport.settle`。参考做法：原生 WebGL 无外部库；`registerMotion` 接管生命周期；静态 poster 取自 `export.py --screenshots` 保存的真实终态帧（裁切/缩放后放进 deck 目录）；WebGL 不可用时 canvas 被真实 poster 图替换）。光向写 `lighting.key.dir`（与 `$defs/light` 同名，不用 `position`）。
 **v38 场景一致性（机器核对 vs 作者负责）**：机器核对——`freeze.strategy` = 元素 `data-freeze`（否则 `E-SCENE` BLOCK）、`freeze.t` 已声明（`W-SCENE-FREEZE`）、`poster` 文件存在（`W-SCENE-POSTER`）、主光/镜头幅度/循环（`W-SCENE-LIGHT/CAMERA/LOOP`）。作者负责——WebGL 不可用时切换 poster、离页停止渲染循环（`Deck.registerMotion` 的 `pause`）、避免重复加载模型与纹理、DPR 上限（建议 `min(devicePixelRatio, 2)`）、中文文字留在 2D 层。Schema 里有这些字段 ≠ 3D 系统已替你实现；字段声明、代码实现、真实运行验证是三件事。
 
+## v40 逐场景冻结（取代 v39 的“一页一个终态”）
+- **场景身份**：`id` 取 `data-scene.id` ＞ `data-scene-id` ＞ 元素 `id` ＞ 自动 `scene-{页}-{序}`；同页重复 = `duplicate-scene-id` BLOCK。
+- **控制器绑定**：`Deck.registerMotion(sceneElement | slide | index, ctl[, {scene:id}])`。多场景页必须逐场景注册；页级注册只参与生命周期（离页 pause、进入 replay），**不能证明任何场景**（`ambiguous-controller`）。
+- **freeze.t**：`data-scene.freeze.t` ＞ 场景元素 `data-freeze-t`；矛盾 = BLOCK；页级 `data-freeze-t`（不在场景元素上）只对本页 ≤1 个场景生效。
+- **每个场景的证据**：`Deck.freezeState(i).scenes[] = {id, want, source, t, promise, stable, via, controller, code, verified}`；整页 `verified` = 所有场景 verified。
+- **`DKExport.settle(i, slide, ctx)`**：对每个场景各调用一次（`ctx.sceneId` / `ctx.scene`）；回报只记在该场景名下。
+- **稳定性探针**：冻结完成后对场景内 canvas 两次采样（间隔 ≥140 ms）；画面变化 = `unstable-render`；非 canvas 或缓冲不可读 = `stable:null`（不可测，不当作 true；截图逐字节稳定检查仍在 Python 侧）。
+- **object-position**：支持关键字（1–4 值）、`%`、`px`、`calc()`；无法解析 = `W-OBJPOS-UNPARSED`（披露）。不支持的 CSS（`filter`、`mix-blend-mode`、`clip-path`、`mask`、`backdrop-filter`、`text-shadow`）按既有规则局部栅格化或 `W-FX` 披露，不静默丢失。
+- **表格**：单元格字号 HTML = PPTX；信息性文字 ≥ 14 pt，低于时 `W-TYPE-SIZE` 带“表格：”前缀披露；对比度取单元格填充叠加真实像素。
+
 ## v39 统一冻结契约（取代 v38 的分散写法）
 - **一条路径**：`freezeScene(slide)` 是唯一实现。Reduced Motion、回翻、`Deck.show(i)`、Export Mode（`Deck.settleSlide(i)`）都调用它；它依次执行 `registerMotion.freeze(slide, ctx)`、再调用 `window.DKExport.settle(i, slide, ctx)`（作者适配器，两者任意存在一个即可）。`ctx = {t, reason, mode, reduced, slide, scene}`，`t` 来自 `data-scene.freeze.t`（或 `data-freeze-t`）。
 - **回报才算证明**：freeze / settle 必须返回所绘的 `t`（number 或 `{t}`，可为 Promise）。`|回报 − freeze.t| ≤ 1e-6` → `verified:true`（`FREEZE-PROVEN` PASS）；不一致 → `E-FREEZE-CONFLICT` BLOCK；无回报 / 只有 `pause` / 没有 `registerMotion` / freeze.t 未声明 → `W-FREEZE-UNPROVEN` UNVERIFIED。`data-freeze` 只是策略名，不是证明（`W-DYNAMIC` 只有在已证明时才是 NOTE，否则 UNVERIFIED）。

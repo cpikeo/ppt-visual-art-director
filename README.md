@@ -1,4 +1,4 @@
-# PPT Visual Art Director · v39.0.0
+# PPT Visual Art Director · v40.0.0
 
 以 `deck.html` 为唯一创作源：同一份 HTML 既是可独立演示的完整作品，也是**可编辑 PPTX**、**图像型 PPTX** 与 **PDF** 的唯一来源。全项目唯一画幅 **16:9 · 1280×720**。方法论见 [SKILL.md](SKILL.md)，专项知识见 `references/`（8 份）。
 
@@ -14,7 +14,7 @@
 
 ## 安装
 ```bash
-pip install -e .                              # 依赖只在 pyproject.toml
+pip install -e .                              # 依赖精确锁定，只在 pyproject.toml（含 Playwright ↔ Chromium 对应关系）
 python -m playwright install chromium         # Linux 需要系统库时：--with-deps
 python scripts/export.py --doctor             # 探测浏览器与中文无衬线/衬线字体
 ```
@@ -52,11 +52,26 @@ Presentation Mode 的滚轮、触控板、键盘、触屏、总览、演讲者�
 ppt-visual-art-director/
 ├── SKILL.md  README.md  LICENSE  pyproject.toml
 ├── references/   craft · design · imagery · motion · ops · review · space-fusion · web（.md，共 8 份）
-├── schemas/      deck.schema.json（契约 39，兼容下限 33）· asset_types.json
+├── schemas/      deck.schema.json（契约 40，兼容下限 33；版本与契约号的唯一权威）· asset_types.json
 ├── scripts/      export.py · browser.py · pptx_engine.py（Python 源文件仅此 3 个）
 └── web/          deck.js · deck.css · chart.js · extract.js · template.html
 ```
 正式包不含 tests、qa、cases、fixtures、eval、benchmark、测试截图、报告、开发日志或导出产物。
+
+## v39 → v40 变更摘要
+
+| 领域 | v39 | v40 |
+| --- | --- | --- |
+| 多场景冻结 | `sceneInfo()` 只读第一个 `data-scene`，`registerMotion` 一页一个控制器：第二个场景从不被冻结，却可被他人的回报“证明”（实测：B 未注册，整页 `verified:true`） | 每个场景按唯一 id 独立冻结与核验（目标 t / 回报 t / Promise 状态 / 稳定性）；失败、超时、回报不一致分别诊断；任一场景未证明 → 整页不宣称通过 |
+| `freeze.t` 优先级 | 只读 JSON，`data-freeze-t` 回退不明 | `freeze.t` ＞ 场景元素 `data-freeze-t`；矛盾 = BLOCK；页级回退只对单场景页生效 |
+| `object-position` | 只处理两个 `px/%` 记号；`right 10px bottom 20px` 等写法使导出崩溃（NaN）；裁切 2 位小数 | 完整解析关键字（1–4 值）、`%`、`px`、`calc()`；不可解析 = `W-OBJPOS-UNPARSED` 披露；裁切 5 位小数；QA 与真实 PPTX 逐值比对 |
+| 表格字号 | PPTX 单元格默认一律 14 pt；`table` 节点不参与字号/对比度测量 | 默认字号 = 该格真实字号（HTML = PPTX）；逐格实测字号与对比度（`legibility.table_*`）；OOXML 回读 `E-TABLE-FONT` |
+| 发布顺序 | 先发布产物，再写截图与报告：后者失败时正式产物已落盘 | 构建 → 验证 → 暂存 → 统一提交；任何 BLOCK/必要写入失败 = 不发布任何正式产物并清除旧产物；提交中途失败撤销已落盘文件；`SHA256SUMS` 最后落盘 |
+| OOXML 页序 | `sorted()` 字典序（`slide10` 排在 `slide2` 前） | 按 `sldIdLst` 的真实页序，回退自然数值排序 |
+| 版本与契约 | 版本散落在 5 处常量 | 唯一权威 `schemas/deck.schema.json`（`x-skill-version`/`x-contract-version`/`x-contract-min`），Python 导入时读取；QA lint 比对 |
+| 依赖基准 | `>=` 范围 | `pyproject.toml` 精确锁定（含 Playwright ↔ Chromium 对应）；`--doctor` 输出 `lock` 比对 |
+
+迁移：v39 deck 无需修改即可导出，`schema_version` 范围 33–40。**多场景页**需对每个 `data-scene` 元素分别 `Deck.registerMotion(el, {…freeze})`；v39 的页级注册在多场景页会得到 `ambiguous-controller`（UNVERIFIED），这是对 v39 误判的更正。
 
 ## v38 → v39 变更摘要
 | 项 | v38 | v39 |
@@ -84,4 +99,5 @@ ppt-visual-art-director/
 | 模板 | `template.html` 带叙事字段、页面属性与数字单位 `.nb` / `.num` 工具类 | web/template.html |
 
 ## 尚未验证（UNVERIFIED）
-Microsoft PowerPoint 实机（Windows / macOS）、目标机字体替换、人工视觉签收与真实投影、真实触屏与触控板、Safari / Firefox / Edge、`serve` 下载面板在本版本的浏览器端回归、`W-ORPHAN` 与 `W-CONTRAST` 在真实 Chromium 渲染下的阈值校准。v38 的 Python 侧新增逻辑已用合成数据做过函数级核对（含原生图表字号写入 XML 的检查）；**未在完整浏览器导出流程中端到端验证**。
+
+Microsoft PowerPoint 实机（Windows / macOS）、目标机字体替换、人工视觉签收与真实投影、真实触屏与触控板、Safari / Firefox / Edge、WebGL 缓冲在 `preserveDrawingBuffer=false` 下的稳定性探针（探针对不可读缓冲返回 null，不冒充 true）、`W-ORPHAN` 与 `W-CONTRAST` 在更多真实 Chromium 渲染下的阈值校准、含中文字体的 CJK 完整渲染对照（v40 的独立 QA 渲染机没有中文字体，QA 夹具使用拉丁字体）。v40 的独立 QA 已在真实 Chromium + 真实 PPTX/PDF 文件上运行（见包外 QA 报告）；QA 通过 ≠ 设计合格。

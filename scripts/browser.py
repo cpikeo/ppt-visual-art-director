@@ -7,7 +7,7 @@
 Export Mode（?export）确定性协议（freeze）：
   1. Deck.show(i)            切到第 i 页的终态（所有 data-step 可见、无转场、无入场动效）
   2. 等待字体 / 图片解码     document.fonts.ready + img.decode()；任一失败记录为 BLOCK
-  3. 统一冻结（v39）         Deck.settleSlide(i)：show(i) → registerMotion.freeze(slide,{t}) → DKExport.settle 适配器（同一条路径，也是 Reduced Motion 的路径）。
+  3. 统一冻结（v40 逐场景）   Deck.settleSlide(i)：show(i) → 每个 data-scene 各自 registerMotion.freeze(slide,{t,sceneId}) → DKExport.settle 适配器（同一条路径，也是 Reduced Motion 的路径）。
                              终态 = freeze.t 的那一帧；必须回报所绘的 t；没有回报 / 只有 pause / freeze.t 未声明 = UNVERIFIED，t 不一致 = BLOCK
   4. GSAP                    仅对未被作者冻结接管的页：有限时间轴 progress(1)；无限循环时间轴停在 t=0（记录，UNVERIFIED）
   5. Web Animations / CSS    有限动画 finish()；无限动画 currentTime=0 并暂停（记录）
@@ -39,7 +39,7 @@ FREEZE_JS = """
 async ([i, timeoutMs]) => {
   const out = { index: i, fonts: null, images: { total: 0, failed: [] }, hook: null, freeze: null, gsap: null, animations: { finished: 0, paused_infinite: 0 }, videos: [], motion: {} };
   const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-  if (!window.Deck || !Deck.settleSlide) throw new Error('window.Deck.settleSlide missing（需要 v39 web/deck.js）');
+  if (!window.Deck || !Deck.settleSlide) throw new Error('window.Deck.settleSlide missing（需要 v40 web/deck.js）');
   Deck.show(i);
   const slide = document.querySelectorAll('.slide')[i];
   try { await withTimeout(document.fonts.ready, timeoutMs); out.fonts = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/["']/g, '')); } catch (e) { out.fonts = 'timeout'; }
@@ -47,7 +47,7 @@ async ([i, timeoutMs]) => {
   await Promise.all(imgs.map(async (im) => { try { await withTimeout(im.decode(), timeoutMs); } catch (e) { if (!(im.complete && im.naturalWidth)) out.images.failed.push((im.currentSrc || im.src || '').slice(-80)); } }));
   out.freeze = await Deck.settleSlide(i, { timeout: timeoutMs });     // 字体与图片就绪之后冻结：Canvas 文字与贴图才是终态
   out.hook = out.freeze && out.freeze.hook;
-  const owned = out.freeze && out.freeze.needs && (out.freeze.via === 'registerMotion.freeze' || out.freeze.via === 'DKExport.settle');
+  const owned = out.freeze && out.freeze.needs && out.freeze.owned;
   if (window.gsap && !owned) {       // 被作者 freeze 接管的页不再被全局 GSAP 扫描改写（否则会覆盖 freeze.t 帧）
     let fin = 0, loops = 0;
     gsap.globalTimeline.getChildren(true, true, true).forEach((t) => { try { if (t.repeat && t.repeat() === -1) { t.pause(); t.time(0); loops++; } else { t.progress(1); fin++; } } catch (_) {} });
@@ -217,8 +217,24 @@ class DeckPage:
     def freeze(self, i: int, timeout_ms: int = 8000) -> Dict[str, Any]:
         return self.page.evaluate(FREEZE_JS, [i, timeout_ms])
 
-    WHY = {"no-registerMotion": "该页有 canvas/WebGL/video/scene，但没有 Deck.registerMotion：运行时无从冻结", "pause-is-not-freeze": "控制器只有 pause：暂停当前帧不是指定终态",
-           "freeze.t-undeclared": "data-scene.freeze.t 未声明：终态没有确定的时刻", "no-ack": "freeze / settle 没有回报所绘的 t：无法证明画面就是 freeze.t 帧"}
+    # v40：逐场景诊断。code 由 web/deck.js 的 freezeOne 产生；此表是 code → (Finding 码, 状态, 说明) 的唯一映射。
+    # BLOCK = 明确的工程错误（产物不发布）；UNVERIFIED = 证据不足（永远不是 PASS）。
+    DIAG = {
+        "scene-json-invalid": ("E-SCENE-ID", "BLOCK", "data-scene 不是合法 JSON"),
+        "duplicate-scene-id": ("E-SCENE-ID", "BLOCK", "场景 id 重复：冻结状态无法按 id 独立管理，一个场景的回报可能被当作另一个的证明"),
+        "freeze-t-declaration-conflict": ("E-FREEZE-DECL", "BLOCK", "freeze.t 与 data-freeze-t 同时声明且不一致（优先级：data-scene.freeze.t ＞ 场景元素 data-freeze-t；两者矛盾不做静默取舍）"),
+        "ack-mismatch": ("E-FREEZE-CONFLICT", "BLOCK", "回报不一致：场景回报实际绘制的 t 与声明的 freeze.t 不同，画面不是指定终态"),
+        "hook-ack-mismatch": ("E-FREEZE-CONFLICT", "BLOCK", "DKExport.settle 回报的 t 与声明的 freeze.t 不同"),
+        "freeze-threw": ("E-FREEZE-FAILED", "BLOCK", "冻结失败：控制器 freeze 抛出异常或其 Promise 被拒绝"),
+        "hook-error": ("E-FREEZE-HOOK", "BLOCK", "DKExport.settle 适配器失败"),
+        "freeze-timeout": ("E-FREEZE-TIMEOUT", "BLOCK", "冻结超时：freeze 的 Promise 在限定时间内未完成，场景终态不可信"),
+        "freeze-t-undeclared": ("W-FREEZE-UNPROVEN", "UNVERIFIED", "freeze.t 未声明：终态没有确定的时刻"),
+        "no-controller": ("W-FREEZE-UNPROVEN", "UNVERIFIED", "该场景没有 Deck.registerMotion 控制器：运行时无从冻结"),
+        "ambiguous-controller": ("W-FREEZE-UNPROVEN", "UNVERIFIED", "多场景页只有页级控制器：无法证明它冻结了哪个场景（请对每个 data-scene 元素各自 registerMotion）"),
+        "pause-is-not-freeze": ("W-FREEZE-UNPROVEN", "UNVERIFIED", "控制器只有 pause：暂停当前帧不是指定终态"),
+        "no-ack": ("W-FREEZE-UNPROVEN", "UNVERIFIED", "freeze / settle 没有回报所绘的 t：无法证明画面就是 freeze.t 帧"),
+        "unstable-render": ("W-UNSTABLE-SCENE", "UNVERIFIED", "冻结之后画面仍在变化：渲染循环没有真正停止"),
+    }
 
     def freeze_findings(self, st: Dict[str, Any]) -> List[Finding]:
         sc, out = f"slide {st['index'] + 1}", []
@@ -227,15 +243,28 @@ class DeckPage:
         if st["fonts"] == "timeout":
             out.append(Finding("E-FONT", "BLOCK", "字体加载超时（document.fonts.ready）", sc))
         fz = st.get("freeze") or {}
-        if st["hook"] and st["hook"].startswith("error"):
-            out.append(Finding("E-FREEZE-HOOK", "BLOCK", f"DKExport.settle 失败：{st['hook']}", sc, {"freeze": fz}))
-        if fz.get("conflict"):
-            out.append(Finding("E-FREEZE-CONFLICT", "BLOCK", f"终态矛盾：声明 freeze.t={fz.get('want')}，场景回报实际绘制 t={fz.get('t')}（{fz.get('why')}）；画面不是指定终态", sc, {"freeze": fz}))
-        elif fz.get("needs") and fz.get("verified") is True:
-            out.append(Finding("FREEZE-PROVEN", "PASS", f"终态已证明：{fz.get('via')} 回报 t={fz.get('t')} = freeze.t（reduced={fz.get('reduced')}，同一冻结路径）", sc, {"freeze": fz}))
-        elif fz.get("needs") and not (st["hook"] and st["hook"].startswith("error")):
-            why = fz.get("why") or "unknown"
-            out.append(Finding("W-FREEZE-UNPROVEN", "UNVERIFIED", f"动态内容的终态无法证明与指定状态一致：{self.WHY.get(why, why)}。此页的 HTML 截图 / PDF / 图像型 PPTX 只代表当前画面", sc, {"freeze": fz}))
+        scenes = fz.get("scenes") or []
+        proven = 0
+        for r in scenes:
+            where = f"{sc} · scene {r['id']}"
+            ev = {"scene": {k: r.get(k) for k in ("id", "want", "source", "t", "promise", "stable", "via", "controller", "code")}}
+            if r.get("verified") is True:
+                proven += 1
+                stab = {True: "画面稳定", False: "画面不稳定", None: "稳定性不可测（非 canvas）"}[r.get("stable")]
+                out.append(Finding("FREEZE-PROVEN", "PASS", f"场景 {r['id']} 终态已证明：{r.get('via')} 回报 t={r.get('t')} = freeze.t={r.get('want')}（来源 {r.get('source')}，promise={r.get('promise')}，{stab}，reduced={fz.get('reduced')}）", where, ev))
+                continue
+            code = r.get("code") or "unknown"
+            fcode, status, why = self.DIAG.get(code, ("W-FREEZE-UNPROVEN", "UNVERIFIED", code))
+            detail = f"场景 {r['id']}：{why}" + (f"（{r['why']}）" if r.get("why") else "") + f"；want={r.get('want')} 回报 t={r.get('t')} promise={r.get('promise')}"
+            if status == "UNVERIFIED":
+                detail += "。此页的 HTML 截图 / PDF / 图像型 PPTX 只代表当前画面"
+            out.append(Finding(fcode, status, detail, where, ev))
+        if fz.get("needs") and scenes:
+            n = len(scenes)
+            if proven == n:
+                out.append(Finding("FREEZE-PAGE", "PASS", f"整页冻结验证通过：{n}/{n} 个场景各自证明了终态", sc, {"freeze": {"count": n}}))
+            else:
+                out.append(Finding("FREEZE-PAGE", "NOTE", f"整页不宣称冻结验证通过：仅 {proven}/{n} 个场景证明了终态（任一场景无法证明 → 整页不通过）", sc, {"freeze": {"count": n, "proven": proven}}))
         if any(not v["ok"] for v in st["videos"]):
             out.append(Finding("E-VIDEO", "BLOCK", "视频未能 seek 到指定帧", sc))
         bad = {k: v for k, v in st["motion"].items() if k in ("revealing", "pending")}
@@ -341,7 +370,45 @@ def doctor() -> Dict[str, Any]:
             ctx.close()
     except BrowserUnavailable as e:
         info["error"] = {"reason": e.reason, "detail": e.detail, "hint": e.hint}
+    info["lock"] = lock_status(info.get("chromium"))
     return info
+
+
+def lock_status(chromium: Optional[str] = None) -> Dict[str, Any]:
+    """v40：把已安装的依赖、Playwright 与 Chromium 与 pyproject.toml 的锁定基准逐项比对（只报告，不修改环境）。
+    pyproject.toml 是依赖版本的唯一来源；schemas/deck.schema.json 是发行版本/契约号的唯一来源。"""
+    import json
+    import re as _re
+    from importlib import metadata
+    root = Path(__file__).resolve().parent.parent
+    out: Dict[str, Any] = {"source": "pyproject.toml", "mismatches": [], "checked": {}}
+    try:
+        text = (root / "pyproject.toml").read_text("utf-8")
+    except OSError:
+        out["mismatches"].append("pyproject.toml 不可读"); out["ok"] = False; return out
+    for m in _re.finditer(r'"([A-Za-z0-9_.\-]+)==([^"]+)"', text):
+        name, want = m.group(1), m.group(2)
+        try:
+            got = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            got = None
+        out["checked"][name] = {"want": want, "got": got}
+        if got != want:
+            out["mismatches"].append(f"{name}: 锁定 {want}，已安装 {got}")
+    rt = _re.search(r'chromium\s*=\s*"([^"]+)"', text)
+    if rt and chromium:
+        out["checked"]["chromium"] = {"want": rt.group(1), "got": chromium}
+        if chromium != rt.group(1):
+            out["mismatches"].append(f"chromium: 锁定 {rt.group(1)}，实际 {chromium}")
+    try:
+        sv = json.loads((root / "schemas" / "deck.schema.json").read_text("utf-8"))["x-skill-version"]
+        pv = _re.search(r'^version\s*=\s*"([^"]+)"', text, _re.M).group(1)  # type: ignore[union-attr]
+        if sv != pv:
+            out["mismatches"].append(f"版本漂移：schema x-skill-version={sv} ≠ pyproject version={pv}")
+    except Exception as e:  # noqa: BLE001
+        out["mismatches"].append(f"版本权威比对失败：{e}")
+    out["ok"] = not out["mismatches"]
+    return out
 
 
 TERMINAL_MEAN_MAX = 2.0      # 播放终态 / Reduced Motion 终态 vs Export Mode 截图：平均绝对差上限（0–255）

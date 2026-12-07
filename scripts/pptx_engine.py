@@ -22,9 +22,18 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # ───────────────────────────── 1. 契约与数据模型 ─────────────────────────────
 
-__version__ = "39.0.0"
-CONTRACT_VERSION = "39"                 # = schemas/deck.schema.json 的 x-contract-version；v33–v35 的 deck 无需修改即可通过（新增字段全部可选）
-CONTRACT_MIN = 33                       # 兼容下限：deck-meta.schema_version 只允许 CONTRACT_MIN … CONTRACT_VERSION（唯一来源；Schema 的 pattern 与 x-contract-version 必须同步修改）
+def _authority() -> Dict[str, Any]:
+    """v40 唯一权威：版本 / 契约号 / 兼容下限只在 schemas/deck.schema.json（x-skill-version · x-contract-version · x-contract-min）定义；
+    Python 在导入时读取，不再有第二份常量。pyproject.toml 的 version 只允许与之相等（独立 QA 的 lint 比对）。"""
+    sp = Path(__file__).resolve().parent.parent / "schemas" / "deck.schema.json"
+    d = json.loads(sp.read_text("utf-8"))
+    return {"v": d["x-skill-version"], "c": str(d["x-contract-version"]), "m": int(d["x-contract-min"])}
+
+
+_AUTH = _authority()
+__version__ = _AUTH["v"]
+CONTRACT_VERSION = _AUTH["c"]
+CONTRACT_MIN = _AUTH["m"]
 FUSIONS = ("bleed", "cross", "occlude", "edge", "figure")   # data-fusion：全幅出血｜跨边界｜前景遮挡｜有意的明确边界｜摄影与图表融合；Schema $defs.fusion_mode 同名
 BLEED_PX, SEAM_DL = 10, 12.0                  # 近出血容差（px）；图像边缘两侧明度台阶 ΔL* 阈值（经验阈值：只报告可测量事实，不评价美丑）
 ROLES = ("open", "build", "turn", "breathe", "hold", "close")   # Story Spine 页面角色（开放字符串：非标准值只提示）
@@ -317,6 +326,8 @@ def check_legibility(doc: dict, png: bytes) -> Tuple[List[Finding], dict]:
     small: List[Tuple[float, str]] = []
     low: List[Tuple[float, str]] = []
     min_pt: Optional[float] = None
+    tmin_pt: Optional[float] = None
+    tbl_small = tbl_low = 0
 
     def backdrop(n: dict) -> Optional[Tuple[float, float, float]]:
         box = tuple(int(round(v * k)) for v in (max(0, n["x"]), max(0, n["y"]), min(CANVAS_W, n["x"] + n["w"]), min(CANVAS_H, n["y"] + n["h"])))
@@ -348,6 +359,30 @@ def check_legibility(doc: dict, png: bytes) -> Tuple[List[Finding], dict]:
                     big = pt >= 24 or (pt >= 18.5 and r.get("bold"))
                     if ratio < (CONTRAST_LARGE if big else CONTRAST_TEXT):
                         low.append((ratio, f"{txt}（{ratio:.1f}:1，{pt:.0f}pt）"))
+        elif n["kind"] == "table":
+            # v40：table 节点与普通文字同标准——逐格实测字号（pt）与对比度；背景取单元格自身填充（含 alpha 叠在真实像素上），无填充则取真实截图像素
+            tbl_bg = backdrop(n)
+            for c in n.get("cells", []):
+                cruns = [r for para in c["paragraphs"] for r in para["runs"] if str(r.get("t", "")).strip()]
+                if not cruns:
+                    continue
+                cbg = tbl_bg
+                if c.get("fill") and re.fullmatch(r"#?[0-9A-Fa-f]{6}", str(c["fill"]["color"])) and tbl_bg is not None:
+                    fa = float(c["fill"].get("alpha", 1) or 1); fc = hex_rgb(c["fill"]["color"])
+                    cbg = tuple(fc[i] * fa + tbl_bg[i] * (1 - fa) for i in range(3))
+                for r in cruns:
+                    pt = r["size_px"] * 0.75
+                    min_pt = pt if min_pt is None else min(min_pt, pt)
+                    tmin_pt = pt if tmin_pt is None else min(tmin_pt, pt)
+                    txt = "表格：" + str(r["t"]).strip()[:12]
+                    if pt < MIN_INFO_PT - 0.05:
+                        small.append((pt, txt)); tbl_small += 1
+                    if cbg is not None and r.get("color") and re.fullmatch(r"#?[0-9A-Fa-f]{6}", str(r["color"])):
+                        a = float(r.get("alpha", 1) or 1); fg = hex_rgb(r["color"]); eff = tuple(fg[i] * a + cbg[i] * (1 - a) for i in range(3))
+                        ratio = _contrast(eff, cbg)  # type: ignore[arg-type]
+                        big = pt >= 24 or (pt >= 18.5 and r.get("bold"))
+                        if ratio < (CONTRAST_LARGE if big else CONTRAST_TEXT):
+                            low.append((ratio, f"{txt}（{ratio:.1f}:1，{pt:.0f}pt）")); tbl_low += 1
         elif n["kind"] == "chart" and n.get("resolved"):
             html_pt = CHART_LABEL_VB * (n["w"] / CHART_VB_W) * 0.75
             min_pt = html_pt if min_pt is None else min(min_pt, html_pt)
@@ -367,7 +402,8 @@ def check_legibility(doc: dict, png: bytes) -> Tuple[List[Finding], dict]:
     if low:
         low.sort(key=lambda x: x[0])
         out.append(Finding("W-CONTRAST", "NOTE", f"{len(low)} 处文字与其下真实像素的对比度低于阈值（文字 {CONTRAST_TEXT}:1 / 大字 {CONTRAST_LARGE}:1）：{[x[1] for x in low[:4]]}。采样为文字盒内像素中位数，近似；投影下的可读性仍须 [人] 看真实渲染", label))
-    rec = {"min_pt": round(min_pt, 1) if min_pt is not None else None, "below_14pt": len(small), "low_contrast": len(low)}
+    rec = {"min_pt": round(min_pt, 1) if min_pt is not None else None, "below_14pt": len(small), "low_contrast": len(low),
+           "table_min_pt": round(tmin_pt, 1) if tmin_pt is not None else None, "table_below_14pt": tbl_small, "table_low_contrast": tbl_low}
     return out, rec
 
 
@@ -654,7 +690,9 @@ def _add_table(slide, n: dict, fonts_seen: dict, ea_override: Optional[str]) -> 
         cell.margin_left, cell.margin_top, cell.margin_right, cell.margin_bottom = (Emu(_emu(v)) for v in c["pad"])
         cell.vertical_anchor = {"top": MSO_ANCHOR.TOP, "middle": MSO_ANCHOR.MIDDLE, "bottom": MSO_ANCHOR.BOTTOM}[c["valign"]]
         tf = cell.text_frame
-        tf.paragraphs[0].font.size = Pt(14)
+        runs_px = [r["size_px"] for para in c["paragraphs"] for r in para["runs"] if not r.get("br") and str(r.get("t", "")).strip()]
+        # v40：单元格默认字号 = 该格真实 run 字号（HTML 与 PPTX 同值）；v39 一律 14 pt，会让空段落/续行与 HTML 字号不一致。无文字的格才回落 14 pt。
+        tf.paragraphs[0].font.size = Pt(round(min(runs_px) * 0.75, 2) if runs_px else MIN_INFO_PT)
         for i, para in enumerate(c["paragraphs"]):
             _fill_paragraph(tf.paragraphs[0] if i == 0 else tf.add_paragraph(), para, None, fonts_seen, ea_override)
         if c["fill"]:
@@ -752,6 +790,7 @@ def build_editable(meta: dict, docs: List[dict], rasters: Dict[Tuple[int, int], 
     for doc in docs:
         slide = prs.slides.add_slide(blank)
         cnt = {"text": 0, "shape": 0, "image": 0, "raster": 0, "table": 0, "chart": 0}
+        tmin: List[float] = []
         for n in doc["nodes"]:
             k = n["kind"]
             if k == "shape":
@@ -764,12 +803,15 @@ def build_editable(meta: dict, docs: List[dict], rasters: Dict[Tuple[int, int], 
                 _add_picture(slide, rasters[(doc["index"], n["layer_id"])], n, f"dk-raster:{n['reason']}")
             elif k == "table":
                 _add_table(slide, n, fonts, ea_font)
+                tpx = [r["size_px"] for c in n["cells"] for para in c["paragraphs"] for r in para["runs"] if not r.get("br") and str(r.get("t", "")).strip()]
+                if tpx:
+                    tmin.append(round(min(tpx) * 0.75, 2))
             elif k == "chart":
                 _add_chart(slide, n)
             cnt[k] += 1
         if doc.get("notes"):
             slide.notes_slide.notes_text_frame.text = doc["notes"]
-        stats.append({"slide": doc["index"] + 1, "title": doc.get("title", ""), **cnt})
+        stats.append({"slide": doc["index"] + 1, "title": doc.get("title", ""), **cnt, **({"table_min_pt": min(tmin)} if tmin else {})})
     return finalize(prs, meta), {"slides": stats, "fonts": sorted(fonts.values(), key=lambda f: f["css"])}
 
 
@@ -815,6 +857,33 @@ def finalize(prs, meta: dict) -> bytes:
 
 
 # ───────────────────────────── 5. 文件完整性验证 ─────────────────────────────
+
+def _natural_key(name: str) -> List[Any]:
+    """自然数值排序键：slide2 < slide10（v39 的字典序会把 slide10 排在 slide2 之前）。"""
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", name)]
+
+
+def slide_parts_in_order(z: "zipfile.ZipFile") -> List[str]:
+    """按演示文稿的真实页序（presentation.xml 的 sldIdLst → rels）返回 slide 部件；任何异常回退到自然数值排序。
+    页面顺序由 sldIdLst 决定而不是文件名——文件名只是部件名。"""
+    from lxml import etree
+    names = set(z.namelist())
+    fallback = sorted((n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)), key=_natural_key)
+    try:
+        pres = etree.fromstring(z.read("ppt/presentation.xml"))
+        rels = etree.fromstring(z.read("ppt/_rels/presentation.xml.rels"))
+        tgt = {r.get("Id"): r.get("Target") for r in rels}
+        rid_attr = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+        out = []
+        for sid in pres.iter("{http://schemas.openxmlformats.org/presentationml/2006/main}sldId"):
+            t = tgt.get(sid.get(rid_attr))
+            if not t:
+                return fallback
+            out.append(t.lstrip("/") if t.startswith("/") else os.path.normpath(os.path.join("ppt", t)).replace("\\", "/"))
+        return out if sorted(out) == sorted(fallback) else fallback
+    except Exception:
+        return fallback
+
 
 def verify_png(png: bytes, scope: str = "") -> List[Finding]:
     from PIL import Image
@@ -866,7 +935,7 @@ def verify_pptx(data: bytes, mode: str, expected_slides: int, stats: Optional[Li
         f.append(Finding("CANVAS-PPTX", "PASS", f"sldSz {cx}×{cy} EMU = 16:9", "pptx"))
     if "4x3" in z.read("docProps/app.xml").decode("utf-8", "ignore") or "4:3" in z.read("docProps/app.xml").decode("utf-8", "ignore"):
         f.append(Finding("E-CANVAS", "BLOCK", "docProps/app.xml 仍含 4:3 描述", "pptx"))
-    slides = sorted(n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n))
+    slides = slide_parts_in_order(z)
     if len(slides) != expected_slides:
         f.append(Finding("E-PAGES", "BLOCK", f"页数 {len(slides)} ≠ HTML 页数 {expected_slides}", "pptx"))
     ns = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main", "p": "http://schemas.openxmlformats.org/presentationml/2006/main"}
@@ -895,6 +964,13 @@ def verify_pptx(data: bytes, mode: str, expected_slides: int, stats: Optional[Li
                 f.append(Finding("E-FAKE-EDITABLE", "BLOCK", "整页单图冒充可编辑页", sc))
             if full and any(n.startswith("dk-page-image") for n in names_):
                 f.append(Finding("E-FAKE-EDITABLE", "BLOCK", "可编辑 PPTX 含整页图片", sc))
+            # v40：表格字号回读——PPTX 里真实写入的 a:tbl 文字最小 pt 必须等于 HTML 实测值（table_min_pt），不一致 = HTML/PPTX 字号漂移
+            exp = (stats[i].get("table_min_pt") if stats and i < len(stats) else None)
+            szs = [int(r.get("sz")) for tbl in root.iter("{%s}tbl" % ns["a"]) for r in tbl.iter("{%s}rPr" % ns["a"]) if r.get("sz")]
+            if exp is not None:
+                got = min(szs) / 100 if szs else None
+                if got is None or abs(got - exp) > 0.06:
+                    f.append(Finding("E-TABLE-FONT", "BLOCK", f"表格字号 HTML {exp} pt ≠ PPTX {got} pt", sc))
     if mode == "editable":
         total = {k: sum(s.get(k, 0) for s in (stats or [])) for k in ("text", "shape", "image", "raster", "table", "chart")}
         f.append(Finding("EDITABLE-OBJECTS", "PASS" if total["text"] + total["shape"] + total["table"] + total["chart"] > 0 else "BLOCK",

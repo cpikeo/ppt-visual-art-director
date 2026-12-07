@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · chart runtime v39.0.0
+/* PPT Visual Art Director · chart runtime v40.0.0
    [data-chart='{"kind":"bar|line|area|pie|donut|table", ...}'] → inline SVG（内部画布 640×360，16:9）。
    颜色解析只在这里发生（唯一实现）：chart.color_map ＞ deck-meta.brief.system.color_system.data（按稳定 id）＞ palette 位置色。
    解析结果写入 host.dataset.dkResolved；可编辑 PPTX 导出读取该结果生成原生图表，Python 不再复算一份颜色规则。

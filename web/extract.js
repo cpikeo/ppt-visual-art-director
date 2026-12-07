@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · DOM extractor v39.0.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
+/* PPT Visual Art Director · DOM extractor v40.0.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
    把「当前已定格的那一页」读成与 schemas/deck.schema.json $defs.extract 同构的节点表，坐标统一在 1280×720 画布内。
    原则：能原生就原生（文字 / 形状 / 线性渐变 / 图片 / 表格 / 图表）；不能原生的才局部栅格，并写明 reason（导出报告披露）。
    栅格层不由本脚本截图：这里只给元素打 data-dkx 标记，由 browser.py 按 layer_id 隔离截图（own / deep / shadow 三种模式）。 */
@@ -176,7 +176,32 @@
     counters.native++;
     if (!uniform) bd.forEach((b, i) => { if (!b) return; const t = b.width; const q = i === 0 ? { x: box.x, y: box.y, w: box.w, h: t } : i === 2 ? { x: box.x, y: box.y + box.h - t, w: box.w, h: t } : i === 1 ? { x: box.x + box.w - t, y: box.y, w: t, h: box.h } : { x: box.x, y: box.y, w: t, h: box.h }; nodes.push({ kind: 'shape', ...q, rot: 0, shape: 'rect', radius_px: 0, fill: { type: 'solid', color: b.color, alpha: r2(b.alpha * op) }, line: null }); counters.native++; });
   }
-  function pos2(v, avail) { return v.endsWith('%') ? avail * parseFloat(v) / 100 : parseFloat(v) || 0; }
+  /* v40 object-position 完整解析：computed style 可能是 "100% 50%"、"calc(100% - 10px) 20px"、"right 10px bottom 20px"（未归一的关键字写法）、"left"（单值）。
+     算法 = CSS Images 3：偏移 = 百分比 × (容器 − 绘制尺寸) + 长度；只含 px / % / calc(± 项)；无法解析 → W-OBJPOS-UNPARSED（披露，按 50% 50% 回退，不静默）。 */
+  function splitTop(v) { const o = []; let d = 0, cur = ''; for (const ch of String(v).trim()) { if (ch === '(') d++; if (ch === ')') d--; if (/\s/.test(ch) && d === 0) { if (cur) o.push(cur); cur = ''; } else cur += ch; } if (cur) o.push(cur); return o; }
+  function lenExpr(t, avail) {      // 返回 px 偏移；null = 无法解析。avail 已是 (容器 − 绘制尺寸)
+    t = t.trim().replace(/^calc\((.*)\)$/, '$1').replace(/\s+/g, ' ');
+    const terms = t.match(/[+-]?\s*\d*\.?\d+(?:e[+-]?\d+)?(?:px|%)?/gi); if (!terms || terms.join('').replace(/\s/g, '') !== t.replace(/\s/g, '')) return null;
+    let sum = 0; for (const x of terms) { const m = x.replace(/\s/g, '').match(/^([+-]?[\d.]+(?:e[+-]?\d+)?)(px|%)?$/i); if (!m) return null; const n = parseFloat(m[1]); if (m[2] === '%') sum += avail * n / 100; else if (m[2] === 'px') sum += n; else if (n === 0) sum += 0; else return null; }
+    return sum;
+  }
+  function objPos(raw, availW, availH) {
+    const tk = splitTop(raw || '50% 50%'), isX = (t) => t === 'left' || t === 'right', isY = (t) => t === 'top' || t === 'bottom', isK = (t) => isX(t) || isY(t) || t === 'center';
+    let X = null, Y = null;
+    try {
+      if (!tk.some(isK)) { X = { lit: tk[0] }; Y = { lit: tk[1] ?? '50%' }; }
+      else if (tk.length <= 2) { let [a, b] = tk; if (b === undefined) b = 'center'; if (isY(a) || isX(b)) [a, b] = [b, a]; X = isK(a) ? { kw: a } : { lit: a }; Y = isK(b) ? { kw: b } : { lit: b }; }
+      else { for (let i = 0; i < tk.length;) { const kw = tk[i++]; if (!isK(kw)) throw new Error('bad'); let off = null; if (i < tk.length && !isK(tk[i])) off = tk[i++]; if (isX(kw)) X = { kw, off }; else if (isY(kw)) Y = { kw, off }; else if (!X) X = { kw }; else Y = { kw }; } }
+    } catch (_) { X = Y = null; }
+    const ev = (g, avail) => {
+      if (!g) return avail / 2; if (g.lit !== undefined) return lenExpr(g.lit, avail);
+      const base = avail * ({ left: 0, top: 0, center: 50, right: 100, bottom: 100 }[g.kw]) / 100; if (g.off == null) return base;
+      const o = lenExpr(g.off, avail); return o == null ? null : (g.kw === 'right' || g.kw === 'bottom' ? base - o : base + o);
+    };
+    const x = X || Y ? ev(X || { kw: 'center' }, availW) : null, y = X || Y ? ev(Y || { kw: 'center' }, availH) : null;
+    if (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y)) { flag('W-OBJPOS-UNPARSED', 'UNVERIFIED', `object-position 无法解析：${String(raw).slice(0, 80)}；已按 50% 50% 回退，PPTX 裁切可能与 HTML 不一致`); return { x: availW * 0.5, y: availH * 0.5, ok: false }; }
+    return { x, y, ok: true };
+  }
   function imageFor(el, cs, op) {
     const src = el.currentSrc || el.src;
     if (!el.complete || !el.naturalWidth) { flag('E-IMAGE', 'BLOCK', `图片未加载或损坏：${(src || '').slice(0, 80)}`); return; }
@@ -184,14 +209,14 @@
     if (/\.svg([?#]|$)/i.test(src) || /^data:image\/svg/.test(src)) { layer(el, 'deep', 'svg-image', full); return; }
     const pl = num(cs.paddingLeft) + num(cs.borderLeftWidth), pt = num(cs.paddingTop) + num(cs.borderTopWidth), pr = num(cs.paddingRight) + num(cs.borderRightWidth), pb = num(cs.paddingBottom) + num(cs.borderBottomWidth);
     const bx = full.left + pl, by = full.top + pt, bw = full.width - pl - pr, bh = full.height - pt - pb, nw = el.naturalWidth, nh = el.naturalHeight;
-    const fit = cs.objectFit, [px, py] = (cs.objectPosition || '50% 50%').split(' ');
+    const fit = cs.objectFit;
     let s = fit === 'fill' ? null : fit === 'cover' ? Math.max(bw / nw, bh / nh) : fit === 'none' ? 1 : fit === 'scale-down' ? Math.min(1, bw / nw, bh / nh) : Math.min(bw / nw, bh / nh);
     const dw = s == null ? bw : nw * s, dh = s == null ? bh : nh * s;
-    const dx = bx + pos2(px || '50%', bw - dw), dy = by + pos2(py || '50%', bh - dh);
+    const op2 = objPos(cs.objectPosition, bw - dw, bh - dh), dx = bx + op2.x, dy = by + op2.y;   // v40：关键字 / % / px / calc 全部解析（含 3–4 值写法）
     const clip = clipOf(el, { left: Math.max(dx, bx), top: Math.max(dy, by), right: Math.min(dx + dw, bx + bw), bottom: Math.min(dy + dh, by + bh), width: 0, height: 0 });
     const vis = { l: Math.max(dx, bx, clip.left), t: Math.max(dy, by, clip.top), r: Math.min(dx + dw, bx + bw, clip.right), b: Math.min(dy + dh, by + bh, clip.bottom) };
     if (vis.r - vis.l < 1 || vis.b - vis.t < 1) return;
-    const crop = { l: r2((vis.l - dx) / dw), t: r2((vis.t - dy) / dh), r: r2((dx + dw - vis.r) / dw), b: r2((dy + dh - vis.b) / dh) };
+    const r5 = (v) => Math.round(Math.max(0, v) * 1e5) / 1e5, crop = { l: r5((vis.l - dx) / dw), t: r5((vis.t - dy) / dh), r: r5((dx + dw - vis.r) / dw), b: r5((dy + dh - vis.b) / dh) };   // v40：5 位小数（v39 为 2 位 = 最大 0.5% 裁切漂移）
     const rad = radiusPx(cs, full.width, full.height);
     if (cs.filter !== 'none' || cs.mixBlendMode !== 'normal') { layer(el, 'deep', 'image-filter', full); return; }
     nodes.push({ kind: 'image', ...rel({ left: vis.l, top: vis.t, width: vis.r - vis.l, height: vis.b - vis.t }), src, crop, radius_px: r2(rad), ellipse: rad >= Math.min(full.width, full.height) / 2 - .5 && Math.abs(full.width - full.height) < 1, alpha: r2(op), alt: el.alt || '', natural: [nw, nh], asset: assetOf(el) });

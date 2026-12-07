@@ -19,6 +19,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import sys
 import time
 import urllib.parse
@@ -221,38 +222,28 @@ def run(args: argparse.Namespace) -> int:
             fp.append(Finding("PDF-MATCHES-HTML", "UNVERIFIED", f"无法完成 PDF 渲染对照：{type(e).__name__}: {e}", "pdf"))
         F["pdf"] += fp; outputs[f"{stem}.pdf"] = pdf_bytes
 
-    # 发布：被 BLOCK 的产物不落盘（不留可被误用的半成品）；其余原子写入
+    # ───── v40 发布协议：构建 → 验证 → 暂存（截图、产物、报告）→ 统一提交 ─────
+    # v39 的顺序是“先发布产物、再写截图与报告”：截图/报告写入失败时，正式产物已经落盘，却带着 BLOCK 的整体结论。
+    # v40：全部写入先进入同目录暂存区；任何 BLOCK 或必要写入失败 → 不发布任何正式产物并清除旧产物；只有全部就绪才逐个 os.replace（SHA256SUMS 最后落盘 = 完成标记）。
     task_file = {"editable-pptx": f"{stem}.editable.pptx", "image-pptx": f"{stem}.image.pptx", "pdf": f"{stem}.pdf"}
-    published: List[str] = []
-    write_errors: List[str] = []
-    for t in tasks:
-        name = task_file[t]
-        if pe.blocked(F[t]) or pe.blocked(F["html"]):
-            continue
-        try:
-            write_atomic(out / name, outputs[name]); published.append(name)
-            files.append({"name": name, "task": t, "bytes": len(outputs[name]), "sha256": sha256_bytes(outputs[name])})
-        except (OSError, InputError) as e:
-            write_errors.append(f"{name}: {e}")
-            F[t].append(Finding("E-WRITE", "BLOCK", f"写入失败：{e}", t))
-
-    # v33：被 BLOCK 的产物不发布，同时必须清除上一次导出遗留的同名旧文件，否则目录里会留着“看起来是本次结果”的过期产物
-    stale_removed: List[str] = []
-    for t in tasks:
-        name = task_file[t]
-        if name not in published and (out / name).is_file() and not (out / name).is_symlink():
-            try:
-                (out / name).unlink(); stale_removed.append(name)
-            except OSError as e:
-                F[t].append(Finding("E-WRITE", "BLOCK", f"无法清除过期产物 {name}：{e}", t))
-
-    if args.screenshots and pngs:
-        shots_dir = out / "screenshots"
-        try:
+    stage = out / f".stage-{os.getpid()}"
+    ok_task = {t: not (pe.blocked(F[t]) or pe.blocked(F["html"])) for t in tasks}
+    try:
+        for t in tasks:
+            if ok_task[t]:
+                write_atomic(stage / task_file[t], outputs[task_file[t]])
+        if args.screenshots and pngs:
             for k, png in enumerate(pngs, 1):
-                write_atomic(shots_dir / f"{stem}-p{k:02d}.png", png)
-        except (OSError, InputError) as e:
-            F["html"].append(Finding("E-WRITE", "BLOCK", f"截图写入失败：{e}", "html"))
+                write_atomic(stage / "screenshots" / f"{stem}-p{k:02d}.png", png)
+    except (OSError, InputError) as e:
+        F["html"].append(Finding("E-WRITE", "BLOCK", f"暂存区写入失败：{e}；必要写入失败 = 本次不发布任何正式产物", "html"))
+        ok_task = {t: False for t in tasks}
+        for t in tasks:
+            F[t].append(Finding("E-WRITE", "BLOCK", "暂存失败，未发布", t))
+    published: List[str] = [task_file[t] for t in tasks if ok_task[t]]
+    files = [{"name": task_file[t], "task": t, "bytes": len(outputs[task_file[t]]), "sha256": sha256_bytes(outputs[task_file[t]])} for t in tasks if ok_task[t]]
+    # 未发布的任务：磁盘上遗留的同名旧文件必须清除（提交阶段执行），否则目录里会留着“看起来是本次结果”的过期产物
+    stale_removed: List[str] = [task_file[t] for t in tasks if task_file[t] not in published and (out / task_file[t]).is_file() and not (out / task_file[t]).is_symlink()]
 
     overall = {t: status_of(F[t] + F["html"]) for t in tasks}
     report = {
@@ -271,6 +262,7 @@ def run(args: argparse.Namespace) -> int:
         "files": files,
         "not_published": [task_file[t] for t in tasks if task_file[t] not in published],
         "stale_removed": stale_removed,
+        "publish": {"protocol": "stage-verify-commit", "committed_after": "all-verified", "sums_last": True},
         "screenshots": bool(args.screenshots),
         "powerpoint": "UNVERIFIED — 未在 Microsoft PowerPoint 实机验证；LibreOffice/WPS/Keynote 的结果不能替代",
         "elapsed_s": round(time.time() - t0, 2),
@@ -279,14 +271,40 @@ def run(args: argparse.Namespace) -> int:
     if rerr:
         print("E-REPORT 导出报告不符合 schemas/deck.schema.json#/$defs/report：" + "; ".join(rerr), file=sys.stderr); return EXIT_BLOCK
     rb = json.dumps(report, ensure_ascii=False, indent=1).encode("utf-8")
+    report_name = f"{stem}.export-report.json"
+    # 现存其他格式的交付物（单任务重导时）以磁盘实况计入 SHA256SUMS；本次任务以暂存内容计
+    sum_lines = []
+    for n_ in (f"{stem}.editable.pptx", f"{stem}.image.pptx", f"{stem}.pdf"):
+        if n_ in published:
+            sum_lines.append(f"{sha256_bytes(outputs[n_])}  {n_}\n")
+        elif n_ not in task_file.values() or n_ not in [task_file[t] for t in tasks]:
+            if (out / n_).is_file() and not (out / n_).is_symlink():
+                sum_lines.append(f"{sha256_file(out / n_)}  {n_}\n")
+    sum_lines.append(f"{sha256_bytes(rb)}  {report_name}\n")
+    committed: List[Path] = []
     try:
-        write_atomic(out / f"{stem}.export-report.json", rb)
-        # v33：SHA256SUMS 以磁盘实况为准，覆盖该 stem 下全部现存交付物（v32 只列本次任务，单任务重导会丢掉其他产物的哈希）
-        present = [n for n in (f"{stem}.editable.pptx", f"{stem}.image.pptx", f"{stem}.pdf") if (out / n).is_file()]
-        sums = "".join(f"{sha256_file(out / n)}  {n}\n" for n in present) + f"{sha256_bytes(rb)}  {stem}.export-report.json\n"
-        write_atomic(out / "SHA256SUMS", sums.encode("utf-8"))
+        write_atomic(stage / report_name, rb)
+        write_atomic(stage / "SHA256SUMS", "".join(sum_lines).encode("utf-8"))
+        for name in stale_removed:
+            (out / name).unlink()
+        for name in published + [report_name]:
+            if (out / name).is_symlink():
+                raise InputError(f"拒绝覆盖符号链接：{out / name}")
+            os.replace(stage / name, out / name); committed.append(out / name)
+        if (stage / "screenshots").is_dir():
+            (out / "screenshots").mkdir(parents=True, exist_ok=True)
+            for old in (out / "screenshots").glob(f"{stem}-p*.png"):
+                old.unlink()
+            for shot in sorted((stage / "screenshots").glob("*.png")):
+                os.replace(shot, out / "screenshots" / shot.name); committed.append(out / "screenshots" / shot.name)
+        os.replace(stage / "SHA256SUMS", out / "SHA256SUMS")
     except (OSError, InputError) as e:
-        print(f"报告写入失败：{e}", file=sys.stderr); return EXIT_BLOCK
+        for c_ in committed:                       # 提交中途失败：撤销本次已落盘的全部文件，不留冒充成功的半套产物
+            c_.unlink(missing_ok=True)
+        print(f"E-PUBLISH 提交失败，已撤销本次已落盘文件：{e}", file=sys.stderr)
+        return EXIT_BLOCK
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
 
     sym = {"PASS": "PASS", "BLOCK": "BLOCK", "UNVERIFIED": "UNVERIFIED"}
     print(f"deck: {P['deck'].name} · {len(docs)} 页 · 画幅 16:9 {pe.CANVAS_W}×{pe.CANVAS_H} · Chromium {browser_version}")
