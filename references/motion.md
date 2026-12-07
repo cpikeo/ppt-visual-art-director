@@ -73,3 +73,6 @@ Reduced Motion 不是关掉 CSS transition：**整个动态系统进入静态终
 | Reduced Motion / Fallback | `motion.reduced`（freeze）`motion.fallback`（通常 = `poster`） | freeze 终态；WebGL 不可用 → poster |
 **机器能核对的只有**：`freeze.t` 是否声明（`W-SCENE-FREEZE`，UNVERIFIED）、`loop=true`（`W-SCENE-LOOP`）、镜头运动无 `range_deg`（`W-SCENE-CAMERA`）、3D 场景无主光（`W-SCENE-LIGHT`）、`poster` 是否真实存在（`W-SCENE-POSTER`）。运动是否有叙事价值、节奏是否合适是 [人] 判断。字段被声明 ≠ 运行时已实现：`trigger/easing/path/interrupt/reverse` 是**作者的设计记录**，由作者的场景脚本实现；运行时唯一接管的是 `Deck.registerMotion` 的 pause/play/replay/freeze 生命周期。
 **PPTX/PDF 不含原生动画**：导出的是静态终态；报告不声明、也没有实现 HTML 动画到 PowerPoint 动画的转换，该能力 = 不支持。
+
+## v39 动态终态（补充十一）
+同一视觉母题在三个时刻必须是同一帧：**自然播放结束**、**Reduced Motion**、**Export Mode 截图**。写法：场景声明 `freeze.t = motion.duration_s`（`W-SCENE-TERMINAL`：freeze.t 早于动画终点 = 定格在中间状态）、`motion.reduced = "freeze"`（`none` 触发 `W-SCENE-REDUCED`）；用纯函数 `draw(t)` 绘制，`freeze(slide, {t})` 调用 `draw(t)` 后停止循环并 **return {t}**。暂停不等于终态。证据与判定见 `web.md`「v39 统一冻结契约」。

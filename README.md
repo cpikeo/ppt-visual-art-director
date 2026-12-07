@@ -1,4 +1,4 @@
-# PPT Visual Art Director · v38.0.0
+# PPT Visual Art Director · v39.0.0
 
 以 `deck.html` 为唯一创作源：同一份 HTML 既是可独立演示的完整作品，也是**可编辑 PPTX**、**图像型 PPTX** 与 **PDF** 的唯一来源。全项目唯一画幅 **16:9 · 1280×720**。方法论见 [SKILL.md](SKILL.md)，专项知识见 `references/`（8 份）。
 
@@ -52,16 +52,25 @@ Presentation Mode 的滚轮、触控板、键盘、触屏、总览、演讲者�
 ppt-visual-art-director/
 ├── SKILL.md  README.md  LICENSE  pyproject.toml
 ├── references/   craft · design · imagery · motion · ops · review · space-fusion · web（.md，共 8 份）
-├── schemas/      deck.schema.json（契约 38，兼容下限 33）· asset_types.json
+├── schemas/      deck.schema.json（契约 39，兼容下限 33）· asset_types.json
 ├── scripts/      export.py · browser.py · pptx_engine.py（Python 源文件仅此 3 个）
 └── web/          deck.js · deck.css · chart.js · extract.js · template.html
 ```
 正式包不含 tests、qa、cases、fixtures、eval、benchmark、测试截图、报告、开发日志或导出产物。
 
+## v38 → v39 变更摘要
+| 项 | v38 | v39 |
+| --- | --- | --- |
+| 动态冻结 | `Deck.show` 对只有 pause 的控制器直接暂停当前帧；声明 `data-freeze` 即 NOTE；PDF 可在 t=0 的错误帧上 PASS | 统一 `freezeScene`：freeze.t 帧 + 回报 t 才算证明；否则 UNVERIFIED，矛盾 BLOCK |
+| DKExport.settle | 仅导出时调用，与 RM 路径分离 | 与 `registerMotion.freeze` 同一路径（RM / 回翻 / 导出都调用） |
+| GSAP 全局扫描 | 在作者冻结之后 `progress(1)` 覆盖 freeze.t 帧 | 被作者接管的页不再扫描 |
+| 终态一致性 | 无 | 自然播放 ≡ Reduced Motion ≡ Export 截图（真实浏览器像素比较） |
+| 场景检查 | 仅 freeze.t 是否存在 | 增加 freeze.t 与 motion.duration_s、reduced 的一致性 |
+
 ## v37 → v38 变更摘要
 | 领域 | 改动 | 位置 |
 | --- | --- | --- |
-| 契约一致 | 版本与契约统一为 38；`data-weight` 只保留 light/medium/heavy；`schema_version` 范围 33–38；`asset_types.json` 契约号同步 | Schema · design.md · SKILL.md · pptx_engine.py |
+| 契约一致 | 版本与契约统一为 38；`data-weight` 只保留 light/medium/heavy；`schema_version` 范围 33–39；`asset_types.json` 契约号同步 | Schema · design.md · SKILL.md · pptx_engine.py |
 | 导出报告 | `$defs.report` 覆盖实际输出的全部顶层字段与逐页记录，`additionalProperties:false`，代码与 Schema 漂移会 `E-REPORT` | deck.schema.json |
 | 排印一致 | PPTX 原生图表文字由 10.5 pt 改为 ≥ 14 pt（随图表容器宽度换算，与 HTML 标签一致）；表格段落默认 14 pt | pptx_engine.py |
 | 可读性实测 | `W-TYPE-SIZE`、`W-CONTRAST`（取真实截图像素，不读祖先背景色）、`W-ORPHAN`（孤字）；报告 `pages[].legibility` | pptx_engine.py · export.py · extract.js |

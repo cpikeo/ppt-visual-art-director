@@ -22,8 +22,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # ───────────────────────────── 1. 契约与数据模型 ─────────────────────────────
 
-__version__ = "38.0.0"
-CONTRACT_VERSION = "38"                 # = schemas/deck.schema.json 的 x-contract-version；v33–v35 的 deck 无需修改即可通过（新增字段全部可选）
+__version__ = "39.0.0"
+CONTRACT_VERSION = "39"                 # = schemas/deck.schema.json 的 x-contract-version；v33–v35 的 deck 无需修改即可通过（新增字段全部可选）
 CONTRACT_MIN = 33                       # 兼容下限：deck-meta.schema_version 只允许 CONTRACT_MIN … CONTRACT_VERSION（唯一来源；Schema 的 pattern 与 x-contract-version 必须同步修改）
 FUSIONS = ("bleed", "cross", "occlude", "edge", "figure")   # data-fusion：全幅出血｜跨边界｜前景遮挡｜有意的明确边界｜摄影与图表融合；Schema $defs.fusion_mode 同名
 BLEED_PX, SEAM_DL = 10, 12.0                  # 近出血容差（px）；图像边缘两侧明度台阶 ΔL* 阈值（经验阈值：只报告可测量事实，不评价美丑）
@@ -387,6 +387,11 @@ def check_scenes(doc: dict) -> List[Finding]:
         if timed and (sc.get("freeze") or {}).get("t") is None:
             out.append(Finding("W-SCENE-FREEZE", "UNVERIFIED", f"scene[{sid}] 未声明 freeze.t：{sc.get('renderer')} 场景的静态终态没有确定的定格时刻，PPTX/PDF 的画面无法证明与指定状态一致", sc_label))
         mo = sc.get("motion") or {}
+        ft, dur = (sc.get("freeze") or {}).get("t"), mo.get("duration_s")
+        if timed and ft is not None and dur and not mo.get("loop") and ft + 1e-6 < dur:      # v39：定格时刻早于动画终点 = 终态不是 motion.to
+            out.append(Finding("W-SCENE-TERMINAL", "UNVERIFIED", f"scene[{sid}] freeze.t={ft} 早于 motion.duration_s={dur}：定格帧不是动画终点（motion.to 描述的完整终态），静态交付物会停在中间状态", sc_label))
+        if timed and ft is not None and mo.get("reduced") == "none":
+            out.append(Finding("W-SCENE-REDUCED", "NOTE", f"scene[{sid}] motion.reduced=none：Reduced Motion 下仍会运动，与 Export / 静态终态不一致", sc_label))
         if mo.get("loop"):
             out.append(Finding("W-SCENE-LOOP", "NOTE", f"scene[{sid}] motion.loop=true：无限循环默认不允许；确认离页即停、reduced-motion 进入 freeze 终态", sc_label))
         cam = sc.get("camera") or {}

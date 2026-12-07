@@ -147,12 +147,15 @@ def run(args: argparse.Namespace) -> int:
                 for p in doc["problems"]:
                     F["html"].append(Finding(p["code"], "BLOCK" if p["status"] == "BLOCK" else "NOTE", p["detail"], f"slide {i + 1}"))
                 for d in doc["counters"]["dynamic"]:
-                    F["html"].append(Finding("W-DYNAMIC", "NOTE" if d["freeze"] else "UNVERIFIED",
-                                             f"{d['kind']}{'#' + d['id'] if d['id'] else ''} " + (f"静态化策略：{d['freeze']}" if d["freeze"] else "未声明 data-freeze：终态画面无法证明与指定状态一致"), f"slide {i + 1}"))
+                    proven = bool((st.get("freeze") or {}).get("verified")) and bool(d["freeze"])     # v39：声明策略 ≠ 证明终态；只有冻结回报的 t = freeze.t 才算
+                    F["html"].append(Finding("W-DYNAMIC", "NOTE" if proven else "UNVERIFIED",
+                                             f"{d['kind']}{'#' + d['id'] if d['id'] else ''} " + (f"静态化策略：{d['freeze']}（终态已由冻结回报证明）" if proven else (f"已声明 data-freeze={d['freeze']!r}，但终态未被证明（见 W-FREEZE-UNPROVEN）" if d["freeze"] else "未声明 data-freeze：终态画面无法证明与指定状态一致")), f"slide {i + 1}"))
                 for d in doc["disclosures"]:
                     disclosures.setdefault(d["code"], set()).add(d["detail"])
                 rasters.update({(i, k): v for k, v in dp.raster_layers(i, doc).items()})
                 dp.page.evaluate("DKExtract.clear()")
+                if (st.get("freeze") or {}).get("needs"):
+                    dp.page.wait_for_timeout(450)         # v39：冻结之后渲染循环必须真的停了——等待后画面仍须逐字节稳定，否则 W-UNSTABLE
                 png, stable = dp.stable_screenshot(i)
                 F["html"] += pe.verify_png(png, f"slide {i + 1}")
                 fus_f, fus_rec = pe.check_fusion(doc, png)
@@ -171,7 +174,7 @@ def run(args: argparse.Namespace) -> int:
                     except OSError:
                         pass
                 docs.append(doc); pngs.append(png)
-                pages.append({"slide": i + 1, "title": doc["title"], "role": doc["role"], "state": {k: st[k] for k in ("fonts", "hook", "gsap", "animations", "videos", "motion")},
+                pages.append({"slide": i + 1, "title": doc["title"], "role": doc["role"], "state": {k: st[k] for k in ("fonts", "hook", "freeze", "gsap", "animations", "videos", "motion")},
                               "stable": stable, "stable_attempts": dp.last_attempts, "screenshot_sha256": sha256_bytes(png), "native": doc["counters"]["native"], "raster": doc["counters"]["raster"], "fusion": fus_rec, "legibility": leg_rec,
                               "raster_regions": [{"layer_id": n["layer_id"], "reason": n["reason"], "box": [round(n["x"]), round(n["y"]), round(n["w"]), round(n["h"])]} for n in doc["nodes"] if n["kind"] == "raster"]})
             F["html"] += pe.check_story(meta, docs)
@@ -183,6 +186,7 @@ def run(args: argparse.Namespace) -> int:
         finally:
             dp.close()
         F["html"] += br.check_responsive(s, P["deck"], roots)
+        F["html"] += br.check_terminal_consistency(s, P["deck"], roots, pngs)      # v39：播放终态 ≡ Reduced Motion ≡ Export 截图
         browser_version = s.version
 
     titles = [d["title"] for d in docs]
@@ -255,7 +259,7 @@ def run(args: argparse.Namespace) -> int:
         "tool": {"name": "ppt-visual-art-director", "version": pe.__version__},
         "canvas": {"aspect": "16:9", "px": [pe.CANVAS_W, pe.CANVAS_H], "pptx_emu": [pe.SLIDE_CX, pe.SLIDE_CY], "pdf_pt": [pe.PDF_W_PT, pe.PDF_H_PT]},
         "env": {"python": platform.python_version(), "platform": platform.platform(), "browser": browser_version, "viewport": [pe.CANVAS_W, pe.CANVAS_H], "device_scale_factor": args.scale},
-        "params": {"task": args.task, "scale": args.scale, "ea_font": args.ea_font, "math_random": "seeded (export mode)", "motion": "reduced; Deck.show(i) final state"},
+        "params": {"task": args.task, "scale": args.scale, "ea_font": args.ea_font, "math_random": "seeded (export mode)", "motion": "reduced; Deck.settleSlide(i) = show(i) + unified freeze (freeze.t, verified by ack)"},
         "deck": {"path": str(P["deck"]), "sha256": sha256_file(P["deck"]), "slides": len(docs), "title": meta.get("title"), "resources": resources},
         "contract": pe.CONTRACT_VERSION,
         "story": pe.story_summary(meta, docs),

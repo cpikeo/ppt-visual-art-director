@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · Web Presentation runtime v38.0.0
+/* PPT Visual Art Director · Web Presentation runtime v39.0.0
    Contract: <section class="slide" data-role data-transition data-notes> … elements with data-m (motion) / data-step (build).
    Content is visible by default (no JS → slides stack as a readable page); motion is layered on by WAAPI, so a JS failure never hides content.
    State separation: EXPORT (?export) is URL-only and static; IMMERSIVE follows the real fullscreenchange. They never read each other. */
@@ -147,7 +147,61 @@ function ctlOf(s) {
 }
 /* v36 场景生命周期：registerMotion 注册后由运行时统一接管——离开页 → pause（停止 rAF/时间轴）｜进入页 → reduced-motion 或最终态走 freeze（缺省退回 pause），否则 replay｜标签页隐藏 → pause，恢复 → play（用户手动暂停与 reduced-motion 除外）。作者不要再自行监听 deck:slide 启停同一场景。 */
 function lifeLeave(s) { const r = s && MC.get(s); if (r) try { r.pause(s); } catch (e) { fail(e); } }
-function lifeEnter(s, final) { const r = s && MC.get(s); if (!r) return; try { if (RM || final) (r.freeze || r.pause)(s); else r.replay(s); } catch (e) { fail(e); } }
+/* ---------- v39 统一冻结契约（freeze.t · registerMotion.freeze · DKExport.settle · Reduced Motion · Export Mode 同一条路径）----------
+   终态 = 场景在 freeze.t（data-scene.freeze.t 或 data-freeze-t）的那一帧。暂停当前帧 ≠ 终态：
+   ① registerMotion 的 freeze(slide, {t, reason, mode, reduced, scene}) 必须绘制 freeze.t 帧，并回报所绘的 t（返回 number 或 {t}，可为 Promise）；
+   ② 回报的 t 与 freeze.t 一致 → verified:true；不一致 → conflict（BLOCK）；没有回报、没有 freeze、只有 pause、freeze.t 未声明 → verified:false（UNVERIFIED，永不当作通过）；
+   ③ 旧的 window.DKExport.settle(i, slide, ctx) 仍可用，现在是同一冻结路径的作者适配器（Reduced Motion / 回翻 / Deck.show / 导出都会调用，不再只在导出时）：在 freeze 之后调用，同样可回报 {t}；单独回报匹配的 t 也可证明终态；
+   ④ Reduced Motion、回翻、Deck.show、Export Mode 全部走 freezeScene——同一实现，不再有“RM 一套、导出一套”。 */
+const FZ = new WeakMap();
+const ackOf = (v) => typeof v === 'number' ? v : v && typeof v === 'object' && typeof v.t === 'number' ? v.t : null;
+function sceneInfo(s) {
+  for (const el of $$('[data-scene]', s)) { try { const sc = JSON.parse(el.getAttribute('data-scene')); if (sc) return { scene: sc, t: typeof sc.freeze?.t === 'number' ? sc.freeze.t : null }; } catch (_) {} }
+  const d = s.dataset.freezeT ?? $('[data-freeze-t]', s)?.dataset.freezeT;
+  return { scene: null, t: d != null && d !== '' && isFinite(+d) ? +d : null };
+}
+function freezeScene(s, reason) {
+  const info = sceneInfo(s), r = MC.get(s), idx = slides.indexOf(s);
+  const rec = { needs: !!(r || $('[data-scene],canvas,video,iframe', s)), via: 'none', want: info.t, t: null, verified: null, conflict: false, why: null, hook: null, reason, pending: null };
+  FZ.set(s, rec);
+  if (!rec.needs) return rec;
+  rec.verified = false;
+  const ctx = { t: rec.want, reason, mode: MODE, reduced: RM, slide: s, scene: info.scene };
+  const judge = (v) => {                      // registerMotion.freeze 的回报
+    const a = ackOf(v); rec.t = a;
+    if (rec.want == null) rec.why = 'freeze.t-undeclared';
+    else if (a == null) rec.why = 'no-ack';
+    else if (Math.abs(a - rec.want) > 1e-6) { rec.conflict = true; rec.why = 'ack-mismatch'; }
+    else { rec.verified = true; rec.why = null; }
+  };
+  const judgeHook = (v) => {                  // DKExport.settle 适配器的回报：与 freeze 走同一条路径（RM / 回翻 / 导出都会调用）
+    rec.hook = 'settled'; const a = ackOf(v);
+    if (a != null && rec.want != null && Math.abs(a - rec.want) > 1e-6) { rec.verified = false; rec.conflict = true; rec.why = 'hook-ack-mismatch'; rec.t = a; }
+    else if (a != null && rec.want != null && !rec.conflict) { if (rec.via === 'none' || rec.via === 'pause') rec.via = 'DKExport.settle'; rec.t = a; rec.verified = true; rec.why = null; }
+  };
+  const list = [];
+  if (r && typeof r.freeze === 'function') { rec.via = 'registerMotion.freeze'; list.push({ call: () => r.freeze(s, ctx), ok: judge, err: (e) => { rec.why = 'freeze-threw: ' + (e && e.message); fail(e); } }); }
+  else if (r) { try { r.pause(s); } catch (e) { fail(e); } rec.via = 'pause'; rec.why = 'pause-is-not-freeze'; }
+  else rec.why = 'no-registerMotion';
+  const H = window.DKExport && window.DKExport.settle;
+  if (typeof H === 'function') list.push({ call: () => H.call(window.DKExport, idx, s, { ...ctx, freeze: { ...rec, pending: null } }), ok: judgeHook, err: (e) => { rec.hook = 'error: ' + (e && e.message); rec.verified = false; rec.why = 'hook-error'; } });
+  const run = (k = 0) => { for (; k < list.length; k++) { const it = list[k]; let v; try { v = it.call(); } catch (e) { it.err(e); continue; } if (v && typeof v.then === 'function') return v.then(it.ok, it.err).then(() => run(k + 1)); it.ok(v); } };
+  const p = run(); if (p && typeof p.then === 'function') rec.pending = p;
+  return rec;
+}
+async function settleAfter(s, i, ms = 8000) {
+  const rec = FZ.get(s) || freezeScene(s, 'settle');
+  try { if (rec.pending) await Promise.race([rec.pending, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]); } catch (e) { rec.verified = false; rec.why = 'freeze-' + e.message; }
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  return freezeSnapshot(s);
+}
+function freezeSnapshot(s) { const r = FZ.get(s); return r ? { needs: r.needs, via: r.via, want: r.want, t: r.t, verified: r.verified, conflict: r.conflict, why: r.why, hook: r.hook, reason: r.reason, reduced: RM, mode: MODE } : null; }
+function lifeEnter(s, final) {
+  if (!s) return;
+  if (RM || final) { try { freezeScene(s, RM ? 'reduced-motion' : 'final'); } catch (e) { fail(e); } return; }
+  FZ.delete(s);
+  const r = MC.get(s); if (r) try { r.replay(s); } catch (e) { fail(e); }
+}
 function motionCmd(k) {
   const c = ctlOf(slides[cur]); if (!c) return false;
   if (k === 'toggle') k = mPaused ? 'play' : 'pause';
@@ -155,7 +209,7 @@ function motionCmd(k) {
 }
 function registerMotion(target, ctl) {
   const s = typeof target === 'number' ? slides[target] : target && target.closest ? target.closest('.slide') : null;
-  if (!s || !ctl || !['pause', 'play', 'replay'].every(k => typeof ctl[k] === 'function') || (ctl.freeze != null && typeof ctl.freeze !== 'function')) throw new TypeError('registerMotion(slide|index, {pause, play, replay[, freeze]})：pause/play/replay 缺一不可，freeze 可选（reduced-motion / 终态时调用，应同步渲染 freeze.t 帧）');
+  if (!s || !ctl || !['pause', 'play', 'replay'].every(k => typeof ctl[k] === 'function') || (ctl.freeze != null && typeof ctl.freeze !== 'function')) throw new TypeError('registerMotion(slide|index, {pause, play, replay[, freeze]})：pause/play/replay 缺一不可，freeze 可选但强烈建议：freeze(slide, {t}) 必须绘制 freeze.t 帧并返回所绘的 t（没有 freeze = 终态无法证明，导出报告 UNVERIFIED）');
   MC.set(s, ctl); if (slides[cur] === s) { lifeEnter(s, false); ui(); }
   return () => { MC.delete(s); if (slides[cur] === s) ui(); };
 }
@@ -582,7 +636,8 @@ function designMode() {
   }), { threshold: .55 });
   slides.forEach((s) => io.observe(s));
   window.Deck = { get count() { return slides.length; }, get page() { return { ...PAGE }; }, get index() { return vis; }, get errors() { return errors; }, get reducedMotion() { return RM; }, get mode() { return MODE; },
-    motion: { available: false }, registerMotion, show(i) { slides[i]?.scrollIntoView({ block: 'center' }); } };
+    motion: { available: false }, registerMotion, show(i) { slides[i]?.scrollIntoView({ block: 'center' }); },
+    freezeState: (i) => slides[i] ? freezeSnapshot(slides[i]) : null, async settleSlide(i, o = {}) { const s = slides[i]; if (!s) return null; freezeScene(s, 'design'); return settleAfter(s, i, o.timeout); } };
   r.dataset.dkReady = '1';
   document.dispatchEvent(new CustomEvent('deck:ready'));
 }
@@ -664,6 +719,9 @@ function build() {
     go, next: () => nav(1, 'api'), prev: () => nav(-1, 'api'), nav, fullscreen,
     /* export/QA: show slide i instantly in its final state (all builds visible, no motion) */
     show(i) { go(i, { instant: true, final: true, force: true, hist: 'replace' }); slides.forEach((s, k) => { if (k !== i) s.classList.remove('is-active', 'is-leaving'); }); settle(slides[i]); return i; },
+    /* v39：唯一的终态入口——show(i) → freezeScene（与 Reduced Motion 同一实现）→ 等待 freeze Promise → DKExport.settle 适配器 → 返回可核验的冻结记录（verified true｜false｜null=本页无需冻结） */
+    freezeState: (i) => slides[i] ? freezeSnapshot(slides[i]) : null,
+    async settleSlide(i, o = {}) { this.show(i); return settleAfter(slides[i], i, o.timeout); },
   };
   document.dispatchEvent(new CustomEvent('deck:ready'));   // 作者脚本早于 build 运行时：在此事件里调用 Deck.registerMotion
 }

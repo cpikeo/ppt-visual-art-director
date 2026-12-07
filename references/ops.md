@@ -71,3 +71,15 @@ v38 新增诊断码：`W-TYPE-SIZE`（文字实测 < 14 pt NOTE；< 12 pt UNVERI
 
 ## 发行前核对清单（人工，不属于正式包）
 正式包不含任何验证脚本。发行前对真实文件树核对：Python 源文件 = 3 个｜`references/` = 8 份｜版本号一致（`pptx_engine.__version__` = SKILL.md = README.md = pyproject.toml = `web/*` 头注释 = Schema `$comment`）｜契约号一致（`CONTRACT_VERSION` = `x-contract-version` = `asset_types.json.contract_version`）｜文档里引用的每个路径都真实存在｜没有 tests/qa/cases/fixtures/eval/benchmark 目录与截图、报告、导出产物。核对的是文件事实；PowerPoint 实机、目标机字体、投影效果仍是 [人] 与 UNVERIFIED。
+
+## v39 变更与诊断码
+| 码 | 状态 | 含义 |
+| --- | --- | --- |
+| `FREEZE-PROVEN` | PASS | 冻结回报的 t = freeze.t，且渲染循环已停止（截图逐字节稳定） |
+| `W-FREEZE-UNPROVEN` | UNVERIFIED | 动态内容终态无法证明：只有 pause｜无 registerMotion｜无回报｜freeze.t 未声明 |
+| `E-FREEZE-CONFLICT` | BLOCK | 回报的 t 与 freeze.t 矛盾（画面不是指定终态） |
+| `TERMINAL-CONSISTENT` | PASS | 自然播放终态 = Reduced Motion 终态 = Export 截图 |
+| `W-TERMINAL-DIFF` / `W-TERMINAL-PLAYBACK` | UNVERIFIED | 三个终态有差异 / 播放终点不确定或检查未完成 |
+| `W-SCENE-TERMINAL` | UNVERIFIED | freeze.t 早于 motion.duration_s |
+| `W-SCENE-REDUCED` | NOTE | motion.reduced = none |
+迁移：v38 deck 无需改动即可导出（契约兼容下限不变，`schema_version` 范围 33–39）；使用 `registerMotion` 的场景请补 `freeze` 并 `return {t}`，否则报告会由 PASS 变为 UNVERIFIED——这是对 v38 “声明 data-freeze 即 NOTE” 误判的更正。独立 QA（案例、对照、证据）放在 Skill 包之外，不属于正式包。

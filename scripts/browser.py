@@ -7,8 +7,9 @@
 Export Mode（?export）确定性协议（freeze）：
   1. Deck.show(i)            切到第 i 页的终态（所有 data-step 可见、无转场、无入场动效）
   2. 等待字体 / 图片解码     document.fonts.ready + img.decode()；任一失败记录为 BLOCK
-  3. 作者钩子                window.DKExport.settle(i, slideEl)（Three.js / Canvas / WebGL 自行渲染终态帧；可返回 Promise）
-  4. GSAP                    有限时间轴 progress(1)；无限循环时间轴停在 t=0（记录）
+  3. 统一冻结（v39）         Deck.settleSlide(i)：show(i) → registerMotion.freeze(slide,{t}) → DKExport.settle 适配器（同一条路径，也是 Reduced Motion 的路径）。
+                             终态 = freeze.t 的那一帧；必须回报所绘的 t；没有回报 / 只有 pause / freeze.t 未声明 = UNVERIFIED，t 不一致 = BLOCK
+  4. GSAP                    仅对未被作者冻结接管的页：有限时间轴 progress(1)；无限循环时间轴停在 t=0（记录，UNVERIFIED）
   5. Web Animations / CSS    有限动画 finish()；无限动画 currentTime=0 并暂停（记录）
   6. 视频                    暂停并 seek 到 data-export-t（缺省 0），等待 seeked
   7. 两帧 rAF 后读状态；同一页连续两次截图哈希一致 = 稳定（PASS），否则 UNVERIFIED
@@ -36,16 +37,18 @@ window.__DK_EXPORT = true;
 
 FREEZE_JS = """
 async ([i, timeoutMs]) => {
-  const out = { index: i, fonts: null, images: { total: 0, failed: [] }, hook: null, gsap: null, animations: { finished: 0, paused_infinite: 0 }, videos: [], motion: {} };
+  const out = { index: i, fonts: null, images: { total: 0, failed: [] }, hook: null, freeze: null, gsap: null, animations: { finished: 0, paused_infinite: 0 }, videos: [], motion: {} };
   const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-  if (!window.Deck) throw new Error('window.Deck missing（需要 web/deck.js）');
+  if (!window.Deck || !Deck.settleSlide) throw new Error('window.Deck.settleSlide missing（需要 v39 web/deck.js）');
   Deck.show(i);
   const slide = document.querySelectorAll('.slide')[i];
   try { await withTimeout(document.fonts.ready, timeoutMs); out.fonts = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/["']/g, '')); } catch (e) { out.fonts = 'timeout'; }
   const imgs = [...slide.querySelectorAll('img')]; out.images.total = imgs.length;
   await Promise.all(imgs.map(async (im) => { try { await withTimeout(im.decode(), timeoutMs); } catch (e) { if (!(im.complete && im.naturalWidth)) out.images.failed.push((im.currentSrc || im.src || '').slice(-80)); } }));
-  if (window.DKExport && typeof window.DKExport.settle === 'function') { try { await withTimeout(Promise.resolve(window.DKExport.settle(i, slide)), timeoutMs); out.hook = 'settled'; } catch (e) { out.hook = 'error: ' + e.message; } }
-  if (window.gsap) {
+  out.freeze = await Deck.settleSlide(i, { timeout: timeoutMs });     // 字体与图片就绪之后冻结：Canvas 文字与贴图才是终态
+  out.hook = out.freeze && out.freeze.hook;
+  const owned = out.freeze && out.freeze.needs && (out.freeze.via === 'registerMotion.freeze' || out.freeze.via === 'DKExport.settle');
+  if (window.gsap && !owned) {       // 被作者 freeze 接管的页不再被全局 GSAP 扫描改写（否则会覆盖 freeze.t 帧）
     let fin = 0, loops = 0;
     gsap.globalTimeline.getChildren(true, true, true).forEach((t) => { try { if (t.repeat && t.repeat() === -1) { t.pause(); t.time(0); loops++; } else { t.progress(1); fin++; } } catch (_) {} });
     out.gsap = { finished: fin, paused_loops: loops };
@@ -124,20 +127,20 @@ class Session:
     def version(self) -> str:
         return self.browser.version
 
-    def open(self, html: Path, roots: List[Path], mode: str = "export", viewport=(CANVAS_W, CANVAS_H)) -> "DeckPage":
-        return DeckPage(self, html, roots, mode, viewport)
+    def open(self, html: Path, roots: List[Path], mode: str = "export", viewport=(CANVAS_W, CANVAS_H), rm: Optional[bool] = None) -> "DeckPage":
+        return DeckPage(self, html, roots, mode, viewport, rm)
 
 
 class DeckPage:
     """一份 deck.html 在一个模式下的页面。资源锁：只放行 roots 内的 file://、data:、blob:；其余请求被拦截并记录（导出时 BLOCK）。"""
 
-    def __init__(self, s: Session, html: Path, roots: List[Path], mode: str, viewport) -> None:
+    def __init__(self, s: Session, html: Path, roots: List[Path], mode: str, viewport, rm: Optional[bool] = None) -> None:
         self.html, self.roots = html.resolve(), [r.resolve() for r in roots] + [WEB_DIR.resolve()]
         self.blocked: List[str] = []
         self.console: List[Dict[str, str]] = []
         self.failed: List[str] = []
         self.ctx = s.browser.new_context(viewport={"width": viewport[0], "height": viewport[1]}, device_scale_factor=s.scale,
-                                         reduced_motion="reduce" if mode == "export" else "no-preference", locale="zh-CN", color_scheme="light")
+                                         reduced_motion="reduce" if (mode == "export" if rm is None else rm) else "no-preference", locale="zh-CN", color_scheme="light")
         self.ctx.add_init_script(INIT_SCRIPT) if mode == "export" else None
         self.ctx.route("**/*", self._route)
         self.page = self.ctx.new_page()
@@ -214,14 +217,25 @@ class DeckPage:
     def freeze(self, i: int, timeout_ms: int = 8000) -> Dict[str, Any]:
         return self.page.evaluate(FREEZE_JS, [i, timeout_ms])
 
+    WHY = {"no-registerMotion": "该页有 canvas/WebGL/video/scene，但没有 Deck.registerMotion：运行时无从冻结", "pause-is-not-freeze": "控制器只有 pause：暂停当前帧不是指定终态",
+           "freeze.t-undeclared": "data-scene.freeze.t 未声明：终态没有确定的时刻", "no-ack": "freeze / settle 没有回报所绘的 t：无法证明画面就是 freeze.t 帧"}
+
     def freeze_findings(self, st: Dict[str, Any]) -> List[Finding]:
         sc, out = f"slide {st['index'] + 1}", []
         if st["images"]["failed"]:
             out.append(Finding("E-IMAGE", "BLOCK", f"图片未解码：{st['images']['failed']}", sc))
         if st["fonts"] == "timeout":
             out.append(Finding("E-FONT", "BLOCK", "字体加载超时（document.fonts.ready）", sc))
+        fz = st.get("freeze") or {}
         if st["hook"] and st["hook"].startswith("error"):
-            out.append(Finding("E-FREEZE-HOOK", "BLOCK", f"DKExport.settle 失败：{st['hook']}", sc))
+            out.append(Finding("E-FREEZE-HOOK", "BLOCK", f"DKExport.settle 失败：{st['hook']}", sc, {"freeze": fz}))
+        if fz.get("conflict"):
+            out.append(Finding("E-FREEZE-CONFLICT", "BLOCK", f"终态矛盾：声明 freeze.t={fz.get('want')}，场景回报实际绘制 t={fz.get('t')}（{fz.get('why')}）；画面不是指定终态", sc, {"freeze": fz}))
+        elif fz.get("needs") and fz.get("verified") is True:
+            out.append(Finding("FREEZE-PROVEN", "PASS", f"终态已证明：{fz.get('via')} 回报 t={fz.get('t')} = freeze.t（reduced={fz.get('reduced')}，同一冻结路径）", sc, {"freeze": fz}))
+        elif fz.get("needs") and not (st["hook"] and st["hook"].startswith("error")):
+            why = fz.get("why") or "unknown"
+            out.append(Finding("W-FREEZE-UNPROVEN", "UNVERIFIED", f"动态内容的终态无法证明与指定状态一致：{self.WHY.get(why, why)}。此页的 HTML 截图 / PDF / 图像型 PPTX 只代表当前画面", sc, {"freeze": fz}))
         if any(not v["ok"] for v in st["videos"]):
             out.append(Finding("E-VIDEO", "BLOCK", "视频未能 seek 到指定帧", sc))
         bad = {k: v for k, v in st["motion"].items() if k in ("revealing", "pending")}
@@ -328,3 +342,76 @@ def doctor() -> Dict[str, Any]:
     except BrowserUnavailable as e:
         info["error"] = {"reason": e.reason, "detail": e.detail, "hint": e.hint}
     return info
+
+
+TERMINAL_MEAN_MAX = 2.0      # 播放终态 / Reduced Motion 终态 vs Export Mode 截图：平均绝对差上限（0–255）
+TERMINAL_FRAC_MAX = 0.002    # 且差异超过 24 级的像素占比上限（小面积的 Canvas 物体位置错误只靠平均差看不见）
+HIDE_CHROME = ".dk-progress,.dk-bar,.dk-toast,.dk-dl,.dk-panel,.dk-help,.dk-overview{visibility:hidden!important}"
+SLIDE_PROBE_JS = """() => [...document.querySelectorAll('.slide')].map((s) => {
+  let dur = 0, loop = false, needs = !!s.querySelector('canvas,video,iframe,[data-scene]');
+  s.querySelectorAll('[data-scene]').forEach((e) => { try { const m = JSON.parse(e.getAttribute('data-scene')).motion || {}; dur = Math.max(dur, +m.duration_s || 0); loop = loop || !!m.loop; } catch (_) {} });
+  const dm = s.querySelectorAll('[data-m],[data-step]').length;
+  return { needs, dur, loop, dm, motion: s.dataset.motion || null };
+})"""
+
+
+def _diff(a: bytes, b: bytes) -> Dict[str, float]:
+    import io
+    from PIL import Image, ImageChops, ImageStat
+    A, B = Image.open(io.BytesIO(a)).convert("RGB"), Image.open(io.BytesIO(b)).convert("RGB")
+    if A.size != B.size:
+        B = B.resize(A.size)
+    d = ImageChops.difference(A, B)
+    mean = sum(ImageStat.Stat(d).mean) / 3
+    g = d.convert("L").point(lambda v: 255 if v > 24 else 0)
+    frac = g.histogram()[255] / float(A.size[0] * A.size[1])
+    return {"mean": round(mean, 4), "frac": round(frac, 6)}
+
+
+def check_terminal_consistency(s: Session, html: Path, roots: List[Path], export_pngs: List[bytes]) -> List[Finding]:
+    """v39：动态播放终态 ≡ Reduced Motion 终态 ≡ Export Mode 截图（真实浏览器、Presentation Mode、1280×720 舞台缩放 1:1）。
+    只比较有动态内容的页（data-m / data-step / canvas / video / scene）。无法确定播放终点（loop 或无时长的场景）→ UNVERIFIED，不推断通过。"""
+    out: List[Finding] = []
+    dpn = dpr = None
+    try:
+        dpr = s.open(html, roots, "presentation", (CANVAS_W, CANVAS_H), rm=True)
+        dpn = s.open(html, roots, "presentation", (CANVAS_W, CANVAS_H), rm=False)
+        probe = dpn.page.evaluate(SLIDE_PROBE_JS)
+        for dp in (dpr, dpn):
+            dp.page.add_style_tag(content=HIDE_CHROME)
+        for i, p in enumerate(probe):
+            if not (p["needs"] or p["dm"]) or p["motion"] == "stillness" and not p["needs"]:
+                continue
+            sc, rec = f"slide {i + 1}", {"rm": None, "playback": None}
+            # ① Reduced Motion：同一冻结路径，终态
+            dpr.page.evaluate("(i) => Deck.go(i, { instant: true, final: true, force: true })", i)
+            dpr.page.wait_for_timeout(700)
+            rec["rm"] = _diff(export_pngs[i], dpr.screenshot(i))
+            # ② 自然播放：真实触发进入动效 + 真实翻到最后一个构建步骤，等待播放结束
+            if p["needs"] and (p["loop"] or p["dur"] <= 0 and not p["dm"]):
+                out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", "场景无限循环或未声明 motion.duration_s：播放终点不确定，无法证明“播放终态 = 定格终态”", sc, rec))
+                continue
+            dpn.page.evaluate("(i) => Deck.go(i, { instant: true, force: true })", i)
+            for _ in range(dpn.page.evaluate("(i) => Deck.maxStep[i] || 0", i)):
+                dpn.page.wait_for_timeout(1000); dpn.page.evaluate("Deck.next()")
+            dpn.page.wait_for_timeout(int(min(12.0, p["dur"] + 0.8) * 1000))
+            for _ in range(24):
+                if not any(k in dpn.page.evaluate("Deck.motionStates") for k in ("revealing", "pending")):
+                    break
+                dpn.page.wait_for_timeout(500)
+            dpn.page.wait_for_timeout(400)
+            rec["playback"] = _diff(export_pngs[i], dpn.screenshot(i))
+            bad = {k: v for k, v in rec.items() if v and (v["mean"] > TERMINAL_MEAN_MAX or v["frac"] > TERMINAL_FRAC_MAX)}
+            if bad:
+                out.append(Finding("W-TERMINAL-DIFF", "UNVERIFIED", f"终态不一致：{ {k: v for k, v in bad.items()} }（与 Export 截图比较；mean ≤ {TERMINAL_MEAN_MAX}、差异像素 ≤ {TERMINAL_FRAC_MAX:.1%}）。生成式随机内容请固定种子", sc, rec))
+            else:
+                out.append(Finding("TERMINAL-CONSISTENT", "PASS", f"播放终态 = Reduced Motion 终态 = Export 截图（{rec}）", sc, rec))
+    except InputError:
+        raise
+    except Exception as e:      # noqa: BLE001 —— 比较本身失败 = 无法证明，不是通过
+        out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", f"终态一致性检查未能完成：{type(e).__name__}: {str(e)[:160]}", "html"))
+    finally:
+        for dp in (dpn, dpr):
+            if dp is not None:
+                dp.close()
+    return out
