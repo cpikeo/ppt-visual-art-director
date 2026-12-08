@@ -1,0 +1,37 @@
+# 依赖与运行环境基准的唯一来源（v41）。其他文件（README / SKILL / ops）只引用本文件，不再重复版本号。
+# 发行版本号、契约号的权威在 schemas/deck.schema.json（x-skill-version / x-contract-version）；本文件 version 必须与之相等（独立 QA lint 比对）。
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ppt-visual-art-director"
+version = "41.0.0"
+description = "HTML 为唯一创作源的演示导出：可编辑 PPTX、图像型 PPTX、PDF。唯一画幅 16:9（1280×720）。"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10,<3.13"
+# 精确锁定：发行环境可复现。升级任一项 = 修改本表 + 重跑独立 QA（qa/ 在正式包之外）。
+dependencies = [
+  "python-pptx==1.0.2",
+  "lxml==6.2.1",
+  "jsonschema==4.26.0",
+  "Pillow==13.0.0",
+  "pypdf==7.3.0",
+  "pypdfium2==5.15.2",
+  "playwright==1.65.3",
+]
+
+# Playwright 与 Chromium 的对应关系：playwright 1.65.3 ↔ chromium build 1255（Chrome Headless Shell 159.0.8154.6）。
+# `python -m playwright install chromium` 会安装与已锁定 playwright 对应的浏览器；`export.py --doctor` 比对下列值。
+[tool.ppt-visual-art-director.runtime]
+playwright = "1.65.3"
+chromium_build = "1255"
+chromium = "159.0.8154.6"
+python_tested = "3.11"
+
+[tool.setuptools]
+py-modules = ["export", "browser", "pptx_engine"]
+
+[tool.setuptools.package-dir]
+"" = "scripts"
