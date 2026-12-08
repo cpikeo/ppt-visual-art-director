@@ -14,12 +14,22 @@ python scripts/export.py editable-pptx|image-pptx|pdf|all deck.html --out dist [
 | `scripts/export.py` | 唯一 CLI；参数；任务编排；路径安全（输入必须是 .html、`--root` 内；`--out` 不得是根、deck 的上级、skill 目录自身及其上级、`scripts/ web/ references/ schemas/ .git/` 之内或符号链接，因此 deck 与输出目录可以放在 skill 目录内的其他位置；文件名白名单）；原子写入（同目录临时文件 → fsync → `os.replace`，异常清理）；报告；SHA-256 |
 | `scripts/browser.py` | Chromium；资源锁；确定性定格；DOM 提取调用；截图；栅格层隔离截图；PDF 打印渲染；响应式 16:9 检查；`doctor` |
 | `scripts/pptx_engine.py` | 画幅常量与数据模型（`Finding`）；Schema 校验；资产检查；字体映射；可编辑 / 图像型 PPTX；PPTX/PDF/PNG 完整性验证；PDF 渲染对照 |
+| `web/deck.js` | 演示运行时：导航、动效控制、`Deck.settle` 冻结、下载面板（浏览器内；`CONTRACT` 与 Schema 相等） |
+| `web/deck.css` | 运行时样式（引擎；deck 外观写在 deck 自己的 `<style>`） |
+| `web/chart.js` | `data-chart` → SVG；图表取色与轴范围的唯一实现 |
+| `web/extract.js` | 导出期 DOM → 节点表（Chromium 内运行的测量脚本，不是第二套服务端运行时） |
+| `web/scene.js` | `data-scene` → Three.js 场景：镜头 / 光 / 材质 / 预算，逐场景注册 `registerMotion`；`export.py` 不读取它，由 deck 通过 `<script>` 加载 |
+| `web/template.html` | 新 deck 的起点 |
 
 依赖方向 export → browser → pptx_engine。pptx_engine 不碰浏览器与磁盘决策。**Python 源文件总数 ≤ 3**（含测试与 `__init__.py`）；QA 只用现有入口、Shell、Node 与浏览器自动化。
 
 ## 二、退出码
 `0` 无 BLOCK（可含 UNVERIFIED，见报告）｜`1` 工程阻断（BLOCK；被阻断的产物**不发布**，且**清除上一次遗留的同名旧产物**，报告 `stale_removed` 列出；含未预期异常 `E-INTERNAL`）｜`2` 参数、配置或输入错误（含 deck-meta 或实测 `.slide` 不是 16:9 的旧稿）｜`4` 环境不可验证（Chromium 起不来，或导出中途崩溃/被关闭 `E-BROWSER-CRASH`；不发布任何产物，可重试）。
 `.slide` 实测：不是 16:9 → 2；是 16:9 但不是 1280×720 → 1（`E-CANVAS`）。
+
+## 二′、`--doctor`
+输出 JSON，三段：环境（`chromium` `webgl` `cjk_fonts` `cjk_serif_fonts` 或 `error`）｜`lock`（本机依赖与 Chromium 对 `pyproject.toml` 的锁定比对；`SKILL.md` / README / pyproject / `web/deck.js` 的版本与契约号对 Schema 的比对，漂移写入 `lock.drift`）｜`package`（发行包自检：`web/*.js` 与 `web/deck.css` 头注释第一行的版本号 = `x-skill-version`；README「发行文件结构」文件树与磁盘一致——所列文件必须存在、所列目录下的文件与子目录必须全部登记；Python 源文件总数 = 3）。
+退出码：发行物自身不一致（`lock.drift` 或 `package.mismatches` 非空）→ `1`，列出每一条；否则浏览器起不来 → `4`；否则 `0`。本机依赖版本与锁定值不同只在 `lock.mismatches` 报告，不改变退出码。
 
 ## 三、状态口径
 检查项 **PASS｜BLOCK｜UNVERIFIED**，另有 NOTE（只提示，不参与门禁）。UNVERIFIED 永远不是 PASS。**Microsoft PowerPoint 实机未验证 = UNVERIFIED**（LibreOffice、WPS、Keynote 的结果不能替代）。
@@ -44,7 +54,7 @@ PPTX 每个槽位一个字体：中文取 CSS 栈里第一个 CJK 字体并映�
 ## 八、发行
 **字体随稿**（v34）：中文字体必须随 deck 目录提供并用 `@font-face` 加载（可变字体子集按 `unicode-range` 分片，只带用到的分片），否则无字体的环境渲染为方框，截图与导出都不可信；字体许可（如 OFL）随附。PPTX 里写入的仍是字体栈名，目标机缺字体时的替换 = `UNVERIFIED`。
 
-正式包只含（v38 目标结构，**不含任何测试、案例、QA、基准或开发报告**）：`SKILL.md`、`references/`、`schemas/`、`web/`、`scripts/`（3 个 .py）、`pyproject.toml`、`LICENSE`、`README.md`。QA 样稿、测试脚本、开发报告、案例与截图不入包。版本号：`pptx_engine.__version__` = `SKILL.md` = `README.md` = `pyproject.toml` = `web/*` 头注释（发行前 `grep` 核对）。发行前重新统计 `*.py` 数量。
+正式包只含（v38 目标结构，**不含任何测试、案例、QA、基准或开发报告**）：`SKILL.md`、`references/`、`schemas/`、`web/`、`scripts/`（3 个 .py）、`pyproject.toml`、`LICENSE`、`README.md`。QA 样稿、测试脚本、开发报告、案例与截图不入包。版本号一致性由 `export.py --doctor` 核对（见下「--doctor」）。
 
 ## 本地预览与导出服务（`serve`，v35）
 `python scripts/export.py serve deck.html --out dist [--host 127.0.0.1 --port 8765 --name NAME --root DIR --scale 2]`：浏览器里的静态 HTML 不能调用本机 Python，所以由 `export.py` 内置一个只绑回环地址的 HTTP 服务（标准库，**不新增 Python 文件，不引入服务框架**），页面下载面板（`web/deck.js`）通过它调用**同一个 `run()`**。
@@ -56,13 +66,13 @@ PPTX 每个槽位一个字体：中文取 CSS 栈里第一个 CJK 字体并映�
 | `GET /download/<格式>?t=令牌` | 仅当本会话该格式 `done` 且非 BLOCK，且磁盘文件 SHA-256 与报告一致；`Content-Disposition: attachment`，正确 MIME，`X-DK-Verdict`、`X-DK-SHA256` |
 安全：只允许 `127.0.0.1/localhost/::1`（其他地址拒绝启动）；Host 白名单防 DNS rebinding；Origin + 令牌防跨站；响应 `no-store`、`nosniff`、`same-origin`。**输出布局**：每种格式一个子目录 `dist/<格式>/`（各自独立的 `*.export-report.json` 与 `SHA256SUMS`，互不覆盖）。**失败语义**：开始导出前先删除该格式的旧文件；BLOCK/InputError/浏览器不可用 → 422/422/503，无文件可下载；状态只在内存里，服务停止即失效（磁盘产物与报告保留，不再可下载）。UNVERIFIED 照常下载但页面显示风险。PPTX 永远带 `POWERPOINT-RENDER` UNVERIFIED。
 
-## 契约版本与迁移（v38）
-版本只有一个来源：`pptx_engine.__version__`（= SKILL.md = README = pyproject = `web/*` 头注释）；契约号 `CONTRACT_VERSION = "38"` = `deck.schema.json` 的 `x-contract-version`；兼容下限 `CONTRACT_MIN = 33`。`deck-meta.schema_version` 可省略，写了必须在 `CONTRACT_MIN…CONTRACT_VERSION` 内（Python 判定；Schema 的 pattern 上限与 `x-contract-version` 必须与 `CONTRACT_VERSION` 同步修改，发行前人工核对一次）。
+## 契约版本与迁移
+版本与契约号都不在本文件手写：发行版本 = `deck.schema.json` 的 `x-skill-version`（`pptx_engine.__version__`、SKILL.md、README、pyproject、`web/*` 头注释必须相等）；契约号 = `x-contract-version` = `pptx_engine.CONTRACT_VERSION` = `web/deck.js` 的 `CONTRACT`；兼容下限 = `x-contract-min` = `CONTRACT_MIN`。`deck-meta.schema_version` 可省略，写了必须落在兼容下限与当前契约号之间（Python 判定；Schema 的 pattern 上限随 `x-contract-version` 同步）。这些由 `python scripts/export.py --doctor` 比对（见下「--doctor」），不靠人工记数字。
 | 从 | 到 v36 需要做什么 |
 | --- | --- |
 | v33 / v34 的 deck | **无需修改**：新增字段（`narrative`、`data-claim/density/weight`、`data-scene`）全部可选，`meta` 与页面节点保持开放；未写 `data-claim` 只产生 `W-STORY` NOTE。建议补 `narrative` 与每页 `data-claim`，三维页补 `data-scene` |
 | 导出产物 | 报告新增 `contract`、`story`；报告本身受 `#/$defs/report` 约束，不合规 = 退出码 1（`E-REPORT`） |
-| v35 的 deck | **无需修改**：`narrative.gaps[]` 的字符串写法依旧合法；v36 新增结构化缺口 `{topic, assumption, impact, evidence_id}`（缺 assumption/impact 只产生 `W-STORY` NOTE）。已用 `registerMotion` 且自行监听 `deck:slide` 启停场景的 deck：删掉自己的启停，改为实现 `freeze` |
+| v35 的 deck | **无需修改**：`narrative.gaps[]` 的字符串写法依旧合法；v36 新增结构化缺口 `{topic, assumption, impact, evidence_id}`（缺 assumption/impact 只产生 `W-STORY` NOTE）。已用 `registerMotion` 的 deck：不再自行监听 `deck:slide` 启停场景（规则见 `craft.md` 总表），改为实现 `freeze` |
 | v36 的 deck | **无需修改**（已用 v36 对照稿实测通过）。v37 新增全部可选：`meta.visual_concept`、`meta.typography`、`space_fusion.color_relation`、页面 `data-fusion`；缺省行为 = 不报错，只在缺 `visual_concept` 时给 `W-CONCEPT` NOTE；字体缺省 = 引擎默认映射并在报告 `fonts[].office_default` 披露 |
 | v37 的 deck | **无需修改**。v38 新增全部可选：`narrative.problem` / `narrative.refutable_by` / `evidence[].tier`、`scene.motion.{trigger,easing,path,interrupt,reverse,reduced,fallback}`；新增 NOTE/UNVERIFIED 诊断码见下。**唯一的收紧**：`data-weight` 只接受 `light｜medium｜heavy`（Schema 早已如此，旧文档曾写 1–5；写数字的 deck 会 `E-SCHEMA`，请改为 light/medium/heavy）。报告新增 `pages[].legibility`；`$defs.report` 改为 `additionalProperties:false`，代码输出与 Schema 不一致会 `E-REPORT` |
 | 不兼容改动 | 只能提升主契约号，并在此表登记迁移步骤；v38 没有新增不兼容的 deck 字段 |
@@ -70,51 +80,31 @@ v38 新增诊断码：`W-TYPE-SIZE`（文字实测 < 14 pt NOTE；< 12 pt UNVERI
 既有：`W-STORY`/`W-RHYTHM`（NOTE）、`E-STORY-REF`（BLOCK）、`E-SCENE`（BLOCK）、`W-SCENE-POSTER`（UNVERIFIED）、`E-REPORT`（BLOCK）。
 
 ## 发行前核对清单（人工，不属于正式包）
-正式包不含任何验证脚本。发行前对真实文件树核对：Python 源文件 = 3 个｜`references/` = 8 份｜版本号一致（`pptx_engine.__version__` = SKILL.md = README.md = pyproject.toml = `web/*` 头注释 = Schema `$comment`）｜契约号一致（`CONTRACT_VERSION` = `x-contract-version` = `asset_types.json.contract_version`）｜文档里引用的每个路径都真实存在｜没有 tests/qa/cases/fixtures/eval/benchmark 目录与截图、报告、导出产物。核对的是文件事实；PowerPoint 实机、目标机字体、投影效果仍是 [人] 与 UNVERIFIED。
+正式包不含任何验证脚本。发行前对真实文件树核对：Python 源文件 = 3 个｜`references/` = 8 份｜版本号与契约号一致（`export.py --doctor` 的 `lock` 与 `package` 两段；`asset_types.json.contract_version` 与 Schema 相等仍需人工核对）｜README 文件树与磁盘一致（`package.tree`）｜文档里引用的每个路径都真实存在｜没有 tests/qa/cases/fixtures/eval/benchmark 目录与截图、报告、导出产物。核对的是文件事实；PowerPoint 实机、目标机字体、投影效果仍是 [人] 与 UNVERIFIED。
 
-## v40 变更与诊断码
+## 冻结、终态与表格诊断码（现行；协议见 `web.md`「当前契约」）
 | 码 | 状态 | 含义 |
 | --- | --- | --- |
-| `FREEZE-PROVEN` | PASS | 某一个场景（scope 含 `scene {id}`）回报的 t = freeze.t，promise 已完成，画面稳定或不可测 |
-| `FREEZE-PAGE` | PASS / NOTE | 整页所有场景都证明 = PASS；否则 NOTE“整页不宣称通过”（真正的失败由逐场景 Finding 承担） |
-| `E-FREEZE-CONFLICT` | BLOCK | 场景回报的 t 与 freeze.t 矛盾（含 DKExport.settle 回报） |
-| `E-FREEZE-FAILED` | BLOCK | 控制器 freeze 抛出异常或 Promise 被拒绝 |
-| `E-FREEZE-TIMEOUT` | BLOCK | freeze 的 Promise 在限定时间内未完成 |
+| `FREEZE-PROVEN` | PASS | 某一场景回报的 t = freeze.t，Promise 已完成，ack / settled / render 满足 PASS 条件 |
+| `FREEZE-PAGE` | PASS / NOTE | 整页所有场景都证明 = PASS；否则 NOTE“整页不宣称通过” |
+| `FREEZE-ONCE` / `E-FREEZE-DUP` | PASS / BLOCK | 每页冻结恰好 1 次 / 重复冻结 |
+| `PDF-FREEZE-REUSE` | NOTE | PDF 复用既有终态快照 |
+| `E-FREEZE-CONFLICT` | BLOCK | 回报的 t 与 freeze.t 矛盾 |
+| `E-FREEZE-FAILED` / `E-FREEZE-TIMEOUT` | BLOCK | freeze 抛错或 Promise 被拒绝 / 限定时间内未完成 |
 | `E-FREEZE-DECL` | BLOCK | `freeze.t` 与场景元素 `data-freeze-t` 同时声明且不一致 |
 | `E-SCENE-ID` | BLOCK | 场景 id 重复，或 `data-scene` 不是合法 JSON |
+| `E-IDLE-TIMEOUT` | BLOCK | `Deck.whenIdle` 超时 |
 | `W-FREEZE-UNPROVEN` | UNVERIFIED | 无控制器｜多场景页只有页级控制器｜只有 pause｜无回报｜freeze.t 未声明 |
-| `W-UNSTABLE-SCENE` | UNVERIFIED | 冻结后 canvas 画面仍在变化 |
-| `W-OBJPOS-UNPARSED` | UNVERIFIED | `object-position` 无法解析，已按 50% 50% 回退（披露，不静默） |
-| `E-TABLE-FONT` | BLOCK | 表格字号 HTML ≠ PPTX（OOXML 回读） |
-| `E-PUBLISH` / `E-WRITE` | BLOCK | 暂存或提交失败：不发布任何正式产物，已落盘文件被撤销 |
-
-**发布协议**：构建 → 验证 → 暂存（`.stage-<pid>/`：产物、截图、报告、SHA256SUMS）→ 统一提交。任何 BLOCK 或必要写入失败：不发布正式产物，清除上次遗留的同名旧产物。提交顺序：产物 → 报告 → 截图 → `SHA256SUMS`（最后；它存在 = 提交完成）。
-**权威来源**：版本 / 契约号 / 兼容下限 = `schemas/deck.schema.json`；依赖与 Chromium 基准 = `pyproject.toml`；诊断码枚举 = Schema `$defs.freeze_diagnosis`。独立 QA 位于包外，比对三者与代码是否漂移。
-迁移（v39 → v40）：多场景页对每个 `data-scene` 元素各自 `registerMotion`；`schema_version` 范围 33–40。
-
-## v39 变更与诊断码
-| 码 | 状态 | 含义 |
-| --- | --- | --- |
-| `FREEZE-PROVEN` | PASS | 冻结回报的 t = freeze.t，且渲染循环已停止（截图逐字节稳定） |
-| `W-FREEZE-UNPROVEN` | UNVERIFIED | 动态内容终态无法证明：只有 pause｜无 registerMotion｜无回报｜freeze.t 未声明 |
-| `E-FREEZE-CONFLICT` | BLOCK | 回报的 t 与 freeze.t 矛盾（画面不是指定终态） |
+| `W-RENDER-UNVERIFIED` / `W-UNSTABLE-SCENE` | UNVERIFIED | 渲染结果不可验证（WebGL 缓冲不可读、Canvas 空白）/ 冻结后 canvas 仍在变化 |
+| `W-FREEZE-CANCELLED` | UNVERIFIED | 冻结任务被取消或超时，迟到回报已丢弃 |
 | `TERMINAL-CONSISTENT` | PASS | 自然播放终态 = Reduced Motion 终态 = Export 截图 |
 | `W-TERMINAL-DIFF` / `W-TERMINAL-PLAYBACK` | UNVERIFIED | 三个终态有差异 / 播放终点不确定或检查未完成 |
 | `W-SCENE-TERMINAL` | UNVERIFIED | freeze.t 早于 motion.duration_s |
 | `W-SCENE-REDUCED` | NOTE | motion.reduced = none |
-迁移：v38 deck 无需改动即可导出（契约兼容下限不变，`schema_version` 范围 33–39）；使用 `registerMotion` 的场景请补 `freeze` 并 `return {t}`，否则报告会由 PASS 变为 UNVERIFIED——这是对 v38 “声明 data-freeze 即 NOTE” 误判的更正。独立 QA（案例、对照、证据）放在 Skill 包之外，不属于正式包。
+| `W-OBJPOS-UNPARSED` | UNVERIFIED | `object-position` 无法解析，已按 50% 50% 回退（披露） |
+| `E-TABLE-CELL` / `TABLE-READBACK` | BLOCK / PASS | OOXML 逐表/逐格/逐 run 回读，错误定位到 页·表·格·run·字段 / 回读汇总 |
+| `E-PUBLISH` / `E-WRITE` | BLOCK | 暂存或提交失败：不发布任何正式产物，已落盘文件被撤销 |
 
-
-## v41 变更与诊断码（当前）
-| 领域 | v40 | v41 |
-| --- | --- | --- |
-| 冻结次数 | `go()`、`show()`、`settleSlide()` 各冻结一次，每页 2–3 次；PDF 再冻结一遍 | `Deck.settle` 唯一入口，每页恰好 1 次；PDF 复用快照（`PDF-FREEZE-REUSE`） |
-| 完成语义 | 固定 140 / 450 / 700 ms；`stable:null` 仍可 PASS | 帧级探测 + `Deck.whenIdle`；`ack / settled / render` 三态；不可测 = UNVERIFIED / NOT_APPLICABLE |
-| 异步任务 | 无任务 ID，迟到回报可能翻案 | `gen` + `AbortSignal` + 超时/取消记录，迟到回报丢弃 |
-| 表格验证 | 整表中位色背景；回读只比整页最小字号 | 逐单元格取样（`fill-opaque` / `pixel-cell-padding` / `pixel-cell`）；逐表/逐格/逐 run 回读（`E-TABLE-CELL`、`TABLE-READBACK`） |
-| 版本权威 | schema ↔ pyproject | schema ↔ pyproject ↔ SKILL.md ↔ README ↔ deck.js `CONTRACT`（`--doctor` 与运行时握手） |
-- **状态口径补充**：`NOT_APPLICABLE` = 检查对该对象没有意义（不是 PASS，也不是 UNVERIFIED）；聚合与降级规则见 schema `x-status-semantics`。
-- **新增诊断码**：`FREEZE-ONCE`｜`E-FREEZE-DUP`(BLOCK)｜`W-RENDER-UNVERIFIED`｜`W-FREEZE-CANCELLED`｜`E-IDLE-TIMEOUT`(BLOCK)｜`PDF-FREEZE-REUSE`｜`TABLE-READBACK`｜`E-TABLE-CELL`(BLOCK，定位到 slide · table id · cell rXcY · run · 字段)。
-- **迁移（v40 → v41）**：`freeze_record.scenes[].stable` 仅为兼容别名；作者脚本无需改动即可运行，但 WebGL 场景会从“误 PASS”变为 UNVERIFIED，除非设 `preserveDrawingBuffer:true`；deck 旁的 `web/` 副本必须随 skill 更新。`schema_version` 范围 33–41。
-- **旧契约标记**：本文件中标题含 v39 / v40 的小节是历史记录；与 v41 冲突时以 v41 与 `schemas/deck.schema.json` 为准。
-- **独立 QA**（不在正式包内）：`python qa/run_qa.py --skill <skill 目录> --out <结果目录> [--baseline <旧版目录>]`。QA 只报告真实运行结果：PASS｜FAIL｜UNVERIFIED｜NOT_TESTED。PowerPoint 实机、真机触控、目标机字体永远不能由 Chromium 截图代替。
+**状态补充**：`NOT_APPLICABLE` = 检查对该对象没有意义（不是 PASS，也不是 UNVERIFIED）；聚合与降级规则见 Schema `x-status-semantics`。
+**发布协议**：构建 → 验证 → 暂存（`.stage-<pid>/`：产物、截图、报告、SHA256SUMS）→ 统一提交。任何 BLOCK 或必要写入失败：不发布正式产物，清除上次遗留的同名旧产物。提交顺序：产物 → 报告 → 截图 → `SHA256SUMS`（最后；它存在 = 提交完成）。
+**权威来源**：版本 / 契约号 / 兼容下限 = `schemas/deck.schema.json`；依赖与 Chromium 基准 = `pyproject.toml`；冻结诊断码枚举 = Schema `$defs.freeze_diagnosis`。**诊断码以代码为准**：文档里出现、代码里不存在的码必须删除（旧码 E-TABLE-FONT 已于 v41 由 `E-TABLE-CELL` 取代）。独立 QA 位于包外：只报告真实运行结果（PASS｜FAIL｜UNVERIFIED｜NOT_TESTED），PowerPoint 实机、真机触控、目标机字体不能由 Chromium 截图代替。

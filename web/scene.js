@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · web/scene.js · v42 —— data-scene → Three.js 的唯一运行时（无外部依赖；THREE 由 deck 目录内的库传入）。
+/* PPT Visual Art Director · web/scene.js · 41.0.0 —— data-scene → Three.js 的唯一运行时（无外部依赖；THREE 由 deck 目录内的库传入）。
    职责缺口（v41 之前）：Schema 里的 camera / lighting / material 只是“记录”，没有任何代码消费它们，镜头、光、材质与脚本各自为政。
    现在 data-scene JSON 是单一事实来源：镜头轨迹、光源、PBR 材质、环境光、DPR 与资源预算都从它读取，
    作者只写几何体（build）与对象运动（update(t)）。draw(t) 是 t 的纯函数：自然播放终点 ≡ Reduced Motion ≡ Export 由构造保证，而不是靠人对齐。
@@ -203,5 +203,5 @@ function mount(el, THREE, author = {}) {
   return inst;
 }
 
-window.Scene3D = { mount, cameraAt, kelvin, fovFromFocal, ease, get live() { return LIVE.size; }, get maxLive() { return MAX_LIVE; }, stats: (el) => (REG.get(el) ? REG.get(el).getStats() : null), instance: (el) => REG.get(el) || null, version: '42' };
+window.Scene3D = { mount, cameraAt, kelvin, fovFromFocal, ease, get live() { return LIVE.size; }, get maxLive() { return MAX_LIVE; }, stats: (el) => (REG.get(el) ? REG.get(el).getStats() : null), instance: (el) => REG.get(el) || null, version: '41.0.0' };
 })();

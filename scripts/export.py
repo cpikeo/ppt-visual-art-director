@@ -597,6 +597,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     a = ap.parse_args(argv)
     if a.doctor:
         info = br.doctor(); print(json.dumps(info, ensure_ascii=False, indent=1))
+        drift = info.get("lock", {}).get("drift", []) + info.get("package", {}).get("mismatches", [])
+        if drift:      # 发行物自身不一致（版本/契约漂移、web 头注释、README 文件树、Python 文件数）：确定性事实，优先于环境问题
+            print("DOCTOR 发行包不一致：\n  " + "\n  ".join(drift), file=sys.stderr); return EXIT_BLOCK
         return EXIT_UNVERIFIED if "error" in info else EXIT_PASS
     if not (a.task and a.deck and a.out):
         ap.error("需要 task、deck 与 --out（或使用 --doctor）")

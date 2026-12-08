@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · Web Presentation runtime v40.0.0
+/* PPT Visual Art Director · Web Presentation runtime 41.0.0
    Contract: <section class="slide" data-role data-transition data-notes> … elements with data-m (motion) / data-step (build).
    Content is visible by default (no JS → slides stack as a readable page); motion is layered on by WAAPI, so a JS failure never hides content.
    State separation: EXPORT (?export) is URL-only and static; IMMERSIVE follows the real fullscreenchange. They never read each other. */

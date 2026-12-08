@@ -41,7 +41,7 @@ Narrative Arc → Scene → Sequence → Beat → Action → Hold → Transition
 ## 六′、控制接口（v34，`deck.js` 唯一入口）
 工具栏的 ⏸/▶ 与 ↻ **只在“真实可控”时出现**，由 `Deck.motion` 与 `Deck.registerMotion` 统一管辖：
 - **运行时动效**（本页有 `data-m`，且非 stillness、非 reduced-motion）：WAAPI 动画可暂停/恢复；`count` 由其载体动画的 `currentTime` 驱动，所以同样受控；重播 = `settle` 后重新 `enterMotion`，已揭示的构建步保持。
-- **作者自写的 GSAP / Canvas / Three.js**：必须调用 `Deck.registerMotion(slide|index, { pause, play, replay })`（三个函数缺一不可，否则抛错、不出现按钮）。作者脚本通常早于运行时执行，**在 `deck:ready` 事件里注册**；GSAP 对应 `tl.pause() / tl.play() / tl.restart()`，Canvas 对应自己的 rAF 开关。页面离开时由作者自己停止循环（监听 `deck:slide`）。
+- **作者自写的 GSAP / Canvas / Three.js**：必须调用 `Deck.registerMotion(slide|index, { pause, play, replay })`（三个函数缺一不可，否则抛错、不出现按钮）。作者脚本通常早于运行时执行，**在 `deck:ready` 事件里注册**；GSAP 对应 `tl.pause() / tl.play() / tl.restart()`，Canvas 对应自己的 rAF 开关。页面离开时由运行时统一 pause，作者不自行监听 `deck:slide` 启停（规则见 `craft.md` 总表「`deck:slide` 监听规则」）。
 - 无法可靠控制的动画**不得**显示控制按钮；reduced-motion 与 stillness 页不显示。翻页时暂停状态复位。
 - 快速翻页：转场被**取消**（不是 `finish`——`fill:both` 的终态会永久残留，v33 实测有 `is-leaving` 与动画残留），旧页落到 settled。
 
@@ -74,22 +74,11 @@ Reduced Motion 不是关掉 CSS transition：**整个动态系统进入静态终
 **机器能核对的只有**：`freeze.t` 是否声明（`W-SCENE-FREEZE`，UNVERIFIED）、`loop=true`（`W-SCENE-LOOP`）、镜头运动无 `range_deg`（`W-SCENE-CAMERA`）、3D 场景无主光（`W-SCENE-LIGHT`）、`poster` 是否真实存在（`W-SCENE-POSTER`）。运动是否有叙事价值、节奏是否合适是 [人] 判断。字段被声明 ≠ 运行时已实现：`trigger/easing/path/interrupt/reverse` 是**作者的设计记录**，由作者的场景脚本实现；运行时唯一接管的是 `Deck.registerMotion` 的 pause/play/replay/freeze 生命周期。
 **PPTX/PDF 不含原生动画**：导出的是静态终态；报告不声明、也没有实现 HTML 动画到 PowerPoint 动画的转换，该能力 = 不支持。
 
-## v40 补充：多场景终态
-一页多个场景时，每个场景有自己的 `freeze.t`、自己的控制器与自己的证据；同一页的“自然播放终态 ≡ Reduced Motion ≡ Export”按整页截图比较，但冻结证明按场景。动画必须改变信息理解或增强叙事；无意义循环默认不允许，整稿不统一套用同一转场。
-
-## v39 动态终态（补充十一）
-同一视觉母题在三个时刻必须是同一帧：**自然播放结束**、**Reduced Motion**、**Export Mode 截图**。写法：场景声明 `freeze.t = motion.duration_s`（`W-SCENE-TERMINAL`：freeze.t 早于动画终点 = 定格在中间状态）、`motion.reduced = "freeze"`（`none` 触发 `W-SCENE-REDUCED`）；用纯函数 `draw(t)` 绘制，`freeze(slide, {t})` 调用 `draw(t)` 后停止循环并 **return {t}**。暂停不等于终态。证据与判定见 `web.md`「v39 统一冻结契约」。
-
-
-## v41 动画与 3D 场景生命周期（统一接口）
-| 阶段 | 运行时行为 | 作者义务 |
-| --- | --- | --- |
-| 进入 | 非 RM：`replay()`（可返回 Promise = 自然播放完成）；RM / 终态：走 `freeze` | 在 `deck:ready` 里 `registerMotion(sceneEl, ctl, {scene:id})`，逐场景注册 |
-| 运行 / 暂停 / 恢复 | 离页、标签页隐藏 → `pause()`；回到前台 → `play()`（用户手动暂停与 RM 除外） | 离页必须停 rAF；WebGL/Canvas/SVG/DOM/GSAP 都只暴露 `pause/play/replay/freeze` 四个函数 |
-| 重播 | `replay()`；上一代冻结任务被 abort | 重新从 t=0 开始，不能依赖旧状态 |
-| 冻结 | `freeze(slide, ctx)`：同步或 async，**绘制 `ctx.t` 帧并返回所绘的 t**；`ctx.signal` 被 abort 后必须放弃绘制 | 终态 = `motion.to` 描述的完整可读状态；`freeze.t` ≥ `duration_s` |
-| 销毁 / 失败回退 | 注册函数返回注销句柄；`freeze` 抛错 → BLOCK；WebGL 不可用 → 回退 `poster` | `motion.fallback` 写明降级；poster 必须真实存在 |
-- **三个状态不得混用**：ack（已收到完成确认）≠ settled（终态已稳定）≠ render（结果可被验证）。固定延迟不是完成证据。
+## 十一、动态终态与场景生命周期：作者清单
+运行时与证明规则（注册、冻结、三态、取消、诊断码）**只写在 `web.md`「当前契约」**；这里只列设计与作者义务。
+- **同一母题，三个时刻同一帧**：自然播放结束、Reduced Motion、Export Mode 截图。场景声明 `freeze.t = motion.duration_s`（`W-SCENE-TERMINAL`：早于动画终点 = 定格在中间状态）、`motion.reduced = "freeze"`（`none` 触发 `W-SCENE-REDUCED`）；用纯函数 `draw(t)` 绘制，`freeze(slide, ctx)` 画出 `ctx.t` 帧后停止循环并 **return {t}**。暂停不等于终态。
+- **逐场景**：一页多个场景时，每个场景有自己的 `id`、`freeze.t`、控制器与证据；在 `deck:ready` 里逐个 `registerMotion`。
+- **离页必须停 rAF**；终态 = `motion.to` 描述的完整可读状态；`ctx.signal` 被 abort 后放弃绘制；`motion.fallback` 写明降级，`poster` 必须真实存在。
 - **WebGL**：要让导出证明渲染结果，创建上下文时设 `preserveDrawingBuffer:true`（或在 `freeze` 内同步绘制并由 `DKExport.settle` 回报）；否则报告 `W-RENDER-UNVERIFIED`，这是如实披露，不是错误。
-- **Reduced Motion**：语义等价的静态终态——`freeze` 画出 `motion.to`，信息动画（数字、图表揭示）的最终数值与文字必须在终态里完整存在；只停止动画而丢失信息 = 不合格。机器核对：RM 终态与 Export 截图逐像素比较（`TERMINAL-CONSISTENT`）。
-- **叙事服从**：3D 的相机/视点（`camera`）、光（`lighting`）、材质（`material`）、深度层（`layers`）、运动路径（`motion.path`）与触发（`motion.trigger`）要能回答“它让哪条信息更清楚”；回答不了就改成静态。
+- **Reduced Motion**：语义等价的静态终态——信息动画（数字、图表揭示）的最终数值与文字必须在终态里完整存在；只停止动画而丢失信息 = 不合格。
+- **叙事服从**：动画必须改变信息理解或增强叙事；3D 的相机、光、材质、深度层、运动路径与触发要能回答“它让哪条信息更清楚”，回答不了就改成静态。无意义循环默认不允许，整稿不统一套用同一转场。

@@ -11,15 +11,23 @@
  "space_fusion":{"space_concept":"","light":"","material":"","color_world":"","identity":""}}
 </script>
 <style>
+  /* 中文字体随稿提供（OFL 子集生成命令见 examples/minimal/fonts/README.md）：把子集放进 deck 目录后取消注释
+  @font-face{font-family:"Noto Sans SC";font-weight:400;src:url("fonts/NotoSansSC-Regular.subset.woff2") format("woff2")}
+  @font-face{font-family:"Noto Sans SC";font-weight:700;src:url("fonts/NotoSansSC-Bold.subset.woff2") format("woff2")} */
   :root{--dk-font:"Noto Sans SC","Microsoft YaHei",sans-serif}
   .slide{font-family:var(--dk-font);background:#0d1226;color:#f3f0e8}
   .abs{position:absolute}
   .slide h1,.slide h2{line-break:strict;font-feature-settings:"palt" 0}   /* 观点标题：用 <br> 主动断行（PPTX 与 HTML 断行一致），不依赖 text-wrap:balance */
   .nb{white-space:nowrap}                                               /* 数字+单位、英文词组整体不拆：<span class="nb">41%</span> */
   .num{font-variant-numeric:tabular-nums lining-nums}
+  table.t{border-collapse:collapse;width:1088px;font-size:24px}                       /* 表格：细横线、数字右对齐；斑马纹规则见 craft.md 总表 */
+  table.t th,table.t td{padding:14px 18px;border-bottom:1px solid rgba(243,240,232,.28);background:transparent}
+  table.t th{text-align:left;font-size:20px;border-bottom:2px solid #f3f0e8}
+  table.t .r{text-align:right}
 </style>
 <script src="web/chart.js"></script>
 <script src="web/deck.js"></script>
+<!-- <script src="web/scene.js"></script>   用 Three.js 的 data-scene 才需要 -->
 <link rel="stylesheet" href="web/deck.css">
 </head>
 <body>
@@ -29,6 +37,31 @@
     <h1 class="abs" style="left:96px;top:260px;width:900px;margin:0;font-size:72px;line-height:88px">标题</h1>
     <aside class="notes">备注</aside>
   </section>
+
+  <!-- 图表：data-chart；示例/假设数据必须在图注标明；容器取 16:9 才不会被等比缩小 -->
+  <section class="slide" data-role="build" data-claim="第二页的唯一核心信息" data-density="medium" data-weight="medium" data-motion="stillness" data-transition="fade">
+    <h2 class="abs" style="left:96px;top:72px;width:1088px;margin:0;font-size:48px;line-height:60px">标题写观点，不写话题</h2>
+    <div class="abs" style="left:96px;top:176px;width:704px;height:396px"
+         data-chart='{"kind":"bar","unit":"%","legend":false,"data_labels":true,"value_axis":{"min":0,"max":100},"data":{"categories":["A","B"],"category_ids":["a","b"],"series":[{"id":"s1","name":"系列","values":[40,60],"unit":"%"}]}}'></div>
+    <div class="abs" style="left:96px;top:600px;width:1088px;font-size:20px">示例数据 · 单位 % · 口径：…</div>
+  </section>
+
+  <!-- 表格：原生 <table> → 原生 PPTX 表格；单元格自带背景，字号 ≥ 14 pt -->
+  <section class="slide" data-role="build" data-claim="第三页的唯一核心信息" data-density="medium" data-weight="medium" data-motion="stillness" data-transition="fade">
+    <table class="abs t" style="left:96px;top:188px">
+      <thead><tr><th>类别</th><th class="r">数值</th></tr></thead>
+      <tbody><tr><td>甲</td><td class="r num">12.5%</td></tr><tr><td>乙</td><td class="r num">8.0%</td></tr></tbody>
+    </table>
+  </section>
+
+  <!-- 图片登记：每张 <img> 写 data-asset（来源、权利、是否作证据）；生成图不得作为证据（E-ASSET）；权利缺失 = W-RIGHTS UNVERIFIED。
+       页级融合声明 data-fusion="bleed|cross|occlude|edge|figure"（写在 <section> 上，非枚举值 = W-FUSION）。
+       <img class="abs" src="assets/photo.jpg" alt="…" style="left:0;top:0;width:1280px;height:720px;object-fit:cover"
+            data-asset='{"source":"…","reference":"…","used_as_evidence":false,"rights":"…","notes":"…"}'> -->
+
+  <!-- 三维 / 动态场景：data-scene（必填 id / freeze / poster）+ data-freeze，并在 deck:ready 里逐场景 Deck.registerMotion(el, {pause, play, replay, freeze}, {scene:id})；
+       freeze 必须绘制 freeze.t 帧并 return {t}。完整可运行的 canvas 示例见 examples/minimal/deck.html 第 5 页；
+       用 Three.js 时再加载 web/scene.js 并 Scene3D.mount(el, THREE, {build, update})（契约见 references/web.md）。 -->
 </main>
 <!-- Presentation：直接打开；Design：?design；Export：由 scripts/export.py 使用（?export）。
      Three.js / Canvas / 视频：声明 data-freeze，并在需要时实现 window.DKExport.settle(i, slideEl)。 -->

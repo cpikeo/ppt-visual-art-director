@@ -400,6 +400,7 @@ def doctor() -> Dict[str, Any]:
     except BrowserUnavailable as e:
         info["error"] = {"reason": e.reason, "detail": e.detail, "hint": e.hint}
     info["lock"] = lock_status(info.get("chromium"))
+    info["package"] = package_status()
     return info
 
 
@@ -451,6 +452,92 @@ def lock_status(chromium: Optional[str] = None) -> Dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         out["mismatches"].append(f"版本权威比对失败：{e}")
     out["ok"] = not out["mismatches"]
+    out["drift"] = [m for m in out["mismatches"] if m.startswith(("版本漂移", "契约漂移", "版本权威比对失败"))]   # 发行物自身的漂移（区别于本机依赖/浏览器与锁定值不同）
+    return out
+
+
+PKG_IGNORE_DIRS = {"__pycache__", "node_modules", "dist", "build"}   # 本地产物目录：不参与文件树比对（.gitignore 同样忽略）
+
+
+def package_status(root: Optional[Path] = None) -> Dict[str, Any]:
+    """--doctor 的发行包自检（只读文件事实，不碰浏览器，不新增依赖）：
+    ① web/*.js 与 web/*.css 头注释第一行的版本号 = schemas/deck.schema.json 的 x-skill-version；
+    ② README「发行文件结构」文件树与磁盘一致（所列文件必须存在；所列目录下的文件与子目录必须全部登记）；
+    ③ Python 源文件总数 = 3。返回 {ok, mismatches[], web_headers{}, tree{}, python_files[]}；任何不一致都只是事实报告，由 export.py 决定退出码。"""
+    import json
+    import re as _re
+    root = root or Path(__file__).resolve().parent.parent
+    out: Dict[str, Any] = {"mismatches": [], "web_headers": {}, "tree": {"listed_dirs": [], "missing": [], "unlisted": []}, "python_files": []}
+    bad = out["mismatches"]
+
+    def visible(p: Path) -> bool:
+        return not (p.name.startswith(".") or p.name in PKG_IGNORE_DIRS or p.name.endswith(".egg-info"))
+
+    # ① web 头注释版本
+    try:
+        sv = json.loads((root / "schemas" / "deck.schema.json").read_text("utf-8"))["x-skill-version"]
+    except Exception as e:  # noqa: BLE001
+        sv = None; bad.append(f"schema x-skill-version 不可读：{e}")
+    for f in sorted((root / "web").glob("*")):
+        if f.suffix not in (".js", ".css"):
+            continue
+        m = _re.match(r"\s*/\*([^\n]*)", f.read_text("utf-8")[:600])
+        v = _re.search(r"(?<![\w.])v?(\d+\.\d+\.\d+)(?![\w.])", m.group(1)) if m else None
+        got = v.group(1) if v else None
+        out["web_headers"][f"web/{f.name}"] = {"want": sv, "got": got}
+        if sv and got != sv:
+            bad.append(f"web/{f.name} 头注释版本 {got} ≠ x-skill-version {sv}")
+
+    # ② README 文件树 ↔ 磁盘
+    try:
+        readme = (root / "README.md").read_text("utf-8")
+        blk = _re.search(r"##\s*发行文件结构[^\n]*\n(?:.*?\n)*?```[^\n]*\n(.*?)```", readme, _re.S)
+        if not blk:
+            raise ValueError("README 缺少「发行文件结构」代码块")
+        listed: Dict[str, set] = {}
+        for line in blk.group(1).splitlines():
+            mm = _re.match(r"\s*[├└]──\s+(.*)$", line)
+            if not mm:
+                continue
+            toks = _re.sub(r"（[^）]*）|\s#.*$", "", mm.group(1)).split()
+            key = ""
+            if toks and toks[0].endswith("/"):
+                key = toks[0].rstrip("/"); toks = toks[1:]
+            listed.setdefault(key, set()).update(toks)
+        out["tree"]["listed_dirs"] = sorted(k for k in listed if k)
+        for key, names in listed.items():
+            d = root / key if key else root
+            if not d.is_dir():
+                out["tree"]["missing"].append(key + "/"); bad.append(f"README 文件树列出的目录不存在：{key}/"); continue
+            on_disk = {p.name + ("/" if p.is_dir() else "") for p in d.iterdir() if visible(p)}
+            for n in sorted(names):
+                if n not in on_disk and not (d / n).exists():
+                    rel = f"{key}/{n}" if key else n
+                    out["tree"]["missing"].append(rel); bad.append(f"README 文件树列出但磁盘不存在：{rel}")
+            for n in sorted(on_disk):
+                if n.endswith("/"):
+                    sub = f"{key}/{n[:-1]}" if key else n[:-1]
+                    if sub not in listed and not any(k.startswith(sub + "/") for k in listed) and n not in names and n[:-1] not in names:
+                        out["tree"]["unlisted"].append(sub + "/"); bad.append(f"磁盘有目录但 README 文件树未登记：{sub}/")
+                elif n not in names:
+                    rel = f"{key}/{n}" if key else n
+                    out["tree"]["unlisted"].append(rel); bad.append(f"磁盘有文件但 README 文件树未登记：{rel}")
+    except Exception as e:  # noqa: BLE001
+        bad.append(f"README 文件树检查失败：{e}")
+
+    # ③ Python 源文件总数
+    def walk(d: Path):
+        for p in sorted(d.iterdir()):
+            if not visible(p):
+                continue
+            if p.is_dir():
+                yield from walk(p)
+            elif p.suffix == ".py":
+                yield p.relative_to(root).as_posix()
+    out["python_files"] = list(walk(root))
+    if len(out["python_files"]) != 3:
+        bad.append(f"Python 源文件应为 3 个，实际 {len(out['python_files'])}：{out['python_files']}")
+    out["ok"] = not bad
     return out
 
 
