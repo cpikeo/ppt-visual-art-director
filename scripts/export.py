@@ -152,7 +152,7 @@ def run(args: argparse.Namespace) -> int:
                 rasters.update({(i, k): v for k, v in dp.raster_layers(i, doc).items()})
                 dp.page.evaluate("DKExtract.clear()")
                 png, stable = dp.stable_screenshot(i)       # v41：不再固定等待 450 ms——终态由 Deck.settle 的帧级探测与 Deck.whenIdle 证明，此处连续 3 张截图一致是第三重证据
-                F["html"] += dp.freeze_findings(st, stable)
+                F["html"] += dp.freeze_findings(st, stable, dp.poster_evidence(i, st, png, stable))
                 for d in doc["counters"]["dynamic"]:
                     proven = ((st.get("freeze") or {}).get("status") == "PASS") and bool(d["freeze"])     # v39：声明策略 ≠ 证明终态；只有冻结回报的 t = freeze.t 才算
                     F["html"].append(Finding("W-DYNAMIC", "NOTE" if proven else "UNVERIFIED",

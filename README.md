@@ -1,4 +1,4 @@
-# PPT Visual Art Director · v41.0.0
+# PPT Visual Art Director · v42.0.0
 
 以 `deck.html` 为唯一创作源：同一份 HTML 既是可独立演示的完整作品，也是**可编辑 PPTX**、**图像型 PPTX** 与 **PDF** 的唯一来源。全项目唯一画幅 **16:9 · 1280×720**。方法论见 `SKILL.md`，专项知识见 `references/`（8 份）。
 
@@ -80,6 +80,7 @@ ppt-visual-art-director/
 
 ## 发行记录
 历史发行记录见 GitHub Releases。
+**v42.0.0（契约 42）**：① `data-scene` Schema 封闭化——补齐 `camera`（`projection` `focal_mm` `ortho_height` `near/far` `path` `dof`）、`lighting`（`exposure` `env` `shadow_softness` `contact_shadow_opacity` `ground_y`）、`material`（PBR 全字段）、`fog` `background` `budget` `assets`，`additionalProperties:false`；Python 核对 `focal_mm ↔ fov`、关键帧单调、正交与景深互斥、poster 尺寸。② `web/scene.js`：正交 / 透视、薄透镜景深、rack 焦点、`soft`/`hold` 缓动、雾、预算降级阶梯、`seek(t)`、Reduced Motion 终态、真实 poster（decode 后才 ACK）、`?scene-poster` 强制降级。③ `web/deck.js` + `scripts/browser.py`：Poster 模式取证（页内 `probePoster` + 整页截图区域比对），不再依赖隐藏 Canvas；缺证据 = UNVERIFIED，poster 缺失 = BLOCK；声明过的降级不再触发 `RUNTIME-CONSOLE`。④ `references/*`：动态模型 Intent → Trigger → State → Update → Settle → Verify、镜头语言、读路与跨页连续、排印关系、取景即版面、3D 与背景融合优先级。
 
 ## 尚未验证（UNVERIFIED）
-Microsoft PowerPoint 实机（Windows / macOS）、目标机字体替换、人工视觉签收与真实投影、真实触屏与触控板、Safari / Firefox / Edge、WebGL 缓冲在 `preserveDrawingBuffer=false` 下的稳定性探针、`W-ORPHAN` 与 `W-CONTRAST` 在更多真实渲染下的阈值校准、含中文衬线字体的 CJK 完整渲染对照。
+Microsoft PowerPoint 实机（Windows / macOS）、目标机字体替换、人工视觉签收与真实投影、真实触屏与触控板、Safari / Firefox / Edge、WebGL 缓冲在 `preserveDrawingBuffer=false` 下的稳定性探针、真实 GPU 上景深与 MSAA 的画质与性能（仅在 SwiftShader 软件渲染下实测）、Editable PPTX 对象级回读对 v42 未新增覆盖、`W-ORPHAN` 与 `W-CONTRAST` 在更多真实渲染下的阈值校准、含中文衬线字体的 CJK 完整渲染对照。

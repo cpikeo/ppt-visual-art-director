@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · Web Presentation runtime 41.0.0
+/* PPT Visual Art Director · Web Presentation runtime 42.0.0
    Contract: <section class="slide" data-role data-transition data-notes> … elements with data-m (motion) / data-step (build).
    Content is visible by default (no JS → slides stack as a readable page); motion is layered on by WAAPI, so a JS failure never hides content.
    State separation: EXPORT (?export) is URL-only and static; IMMERSIVE follows the real fullscreenchange. They never read each other. */
@@ -31,7 +31,7 @@ mqRM.addEventListener?.('change', () => {
   if (slides[cur] && bar) ui();
   document.dispatchEvent(new CustomEvent('deck:motion', { detail: { reduced: RM, paused: mPaused, index: cur } }));
 });
-const CONTRACT = '41';   // 数据契约号：必须等于 schemas/deck.schema.json 的 x-contract-version（export.py --doctor 与 DeckPage 打开时核对）
+const CONTRACT = '42';   // 数据契约号：必须等于 schemas/deck.schema.json 的 x-contract-version（export.py --doctor 与 DeckPage 打开时核对）
 const E = { out: 'cubic-bezier(.16,1,.3,1)', io: 'cubic-bezier(.76,0,.24,1)', soft: 'cubic-bezier(.33,1,.68,1)', lin: 'linear' };
 const CLIP = { l: 'inset(0 100% 0 0)', r: 'inset(0 0 0 100%)', u: 'inset(100% 0 0 0)', d: 'inset(0 0 100% 0)' };
 const PRESET = {
@@ -201,7 +201,7 @@ function freezeOne(s, o, n, reason, idx, fr) {
   const ac = new AbortController();
   const rec = { id: o.id, implicit: o.implicit, want: null, source: null, t: null, acked: false, verified: false, conflict: false, code: null, why: null, via: 'none', hook: null, promise: 'none', settled: 'UNVERIFIED', render: 'UNVERIFIED', probe_reason: null, status: 'UNVERIFIED',
     reason, pending: null, finished: false, cancelled: null, timed_out: false, ac, task_id: `freeze:s${idx + 1}:${o.id}:g${fr.gen}`, gen: fr.gen, started_at: isoNow(), ended_at: null, duration_ms: null, timeout_ms: null, evidence: [],
-    controller: c ? 'registered' : ambiguous ? 'ambiguous' : 'none', _el: o.el, _t0: performance.now() };
+    controller: c ? 'registered' : ambiguous ? 'ambiguous' : 'none', mode: 'live', fallback: null, fallback_why: null, poster: null, poster_ack: null, _el: o.el, _t0: performance.now() };
   const bad = (code, why, conflict = false) => { rec.code = code; rec.why = why; rec.conflict = conflict; rec.acked = false; rec.verified = false; };
   const done = () => { rec.finished = true; };
   if (o.bad) { bad('scene-json-invalid', 'data-scene 不是合法 JSON：' + o.bad, true); done(); return rec; }
@@ -214,6 +214,7 @@ function freezeOne(s, o, n, reason, idx, fr) {
   const judge = (v, isHook) => {
     if (rec.promise === 'timeout' || rec.cancelled || fr.dead) return;      // 超时 / 取消 / 被取代之后的迟到回报不再翻案
     const a = ackOf(v); if (!isHook || a != null) rec.t = a;
+    if (v && typeof v === 'object' && v.fallback) { rec.fallback = String(v.fallback); rec.fallback_why = v.why || null; rec.poster_ack = v.poster || null; }   // 场景自报降级（如 poster）：ACK 只证明“已落到约定终态”，渲染证据另行取证
     if (isHook) rec.hook = 'settled';
     if (rec.want == null) { if (!rec.code) bad('freeze-t-undeclared', 'freeze.t 未声明：终态没有确定的时刻'); return; }
     if (a == null) { if (!isHook && !rec.code) bad('no-ack', 'freeze 没有回报所绘的 t：无法证明画面就是 freeze.t 帧'); return; }
@@ -273,12 +274,49 @@ async function probeScene(el) {
   const same = shots.every((r) => r.every((x, k) => x.h === shots[0][k].h));
   return { settled: same ? 'STABLE' : 'UNSTABLE', render: 'VERIFIABLE', reason: same ? null : 'unstable-render', evidence: ev };
 }
+/* v42 Poster 取证：WebGL 降级为 poster 后，canvas 被隐藏且为空——不能再把“空白 canvas”当证据，也不能把“poster 已声明”当通过。
+   页内逐项核对 <img data-scene-for=id>：① 已加载并 decode（naturalWidth > 0）② 可见且尺寸与场景盒一致 ③ 原图分辨率不低于显示盒的一半 ④ 帧间连续 3 次采样（尺寸 / 位置 / 像素哈希）一致 ⑤ 像素非纯色。
+   16×9 的 cover 裁切均色网格随记录回报，Python 侧用真实整页截图的同一区域与之比对（RENDER 证据）；没有截图比对 = UNVERIFIED。 */
+async function probePoster(s, o) {
+  const ev = ['probe:poster-img(3x2)'], id = o.id, sel = (window.CSS && CSS.escape) ? CSS.escape(id) : id;
+  const img = s.querySelector(`img[data-scene-for="${sel}"]`) || (o._el && o._el.querySelector ? o._el.querySelector('img.dk-scene-poster') : null);
+  const out = (reason, poster, settled = 'UNVERIFIED', render = 'UNVERIFIED') => ({ settled, render, reason, evidence: ev, mode: 'poster', poster });
+  if (!img) return out('poster-missing', null);
+  try { await withTimeout(img.decode(), 4000); } catch (_) {}
+  const src = img.currentSrc || img.src, nat = [img.naturalWidth, img.naturalHeight];
+  if (!(img.complete && nat[0] > 0 && nat[1] > 0)) return out('poster-load-failed', { src, natural: nat });
+  const cv = o._el ? (o._el.matches('canvas') ? o._el : o._el.querySelector('canvas')) : null;
+  const box = () => ({ w: img.offsetWidth, h: img.offsetHeight }), want = cv ? { w: cv.clientWidth, h: cv.clientHeight } : null;
+  const grid = () => {
+    try {
+      const b = box(), c = document.createElement('canvas'); c.width = 16; c.height = 9; const g = c.getContext('2d');
+      const k = Math.max(b.w / nat[0], b.h / nat[1]), sw = b.w / k, sh = b.h / k;           // object-fit:cover 的源区域
+      g.drawImage(img, (nat[0] - sw) / 2, (nat[1] - sh) / 2, sw, sh, 0, 0, 16, 9);
+      const d = g.getImageData(0, 0, 16, 9).data, a = []; let h = 2166136261, mn = 255, mx = 0;
+      for (let q = 0; q < d.length; q += 4) { a.push(d[q], d[q + 1], d[q + 2]); for (let z = 0; z < 3; z++) { h ^= d[q + z]; h = Math.imul(h, 16777619); mn = Math.min(mn, d[q + z]); mx = Math.max(mx, d[q + z]); } }
+      return { h: h >>> 0, a, flat: mx - mn <= 2 };
+    } catch (_) { return null; }
+  };
+  const snap = () => { const b = box(), r = img.getBoundingClientRect(), cs = getComputedStyle(img), g = grid(); return { w: b.w, h: b.h, x: Math.round(r.x), y: Math.round(r.y), vis: cs.visibility === 'visible' && cs.display !== 'none' && +cs.opacity > .01 && r.width > 0 && r.height > 0, src: img.currentSrc || img.src, g }; };
+  const shots = [snap()]; for (let k = 0; k < 2; k++) { await frames(2); shots.push(snap()); }
+  const f = shots[0], same = shots.every((x) => x.w === f.w && x.h === f.h && x.x === f.x && x.y === f.y && x.src === f.src && (x.g ? x.g.h : null) === (f.g ? f.g.h : null));
+  const scale = Math.min(nat[0] / Math.max(f.w, 1), nat[1] / Math.max(f.h, 1)), ar = nat[0] / nat[1], br = f.w / Math.max(f.h, 1), crop = 1 - Math.min(ar / br, br / ar);
+  const poster = { src, natural: nat, box: [f.w, f.h], scene_box: want ? [want.w, want.h] : null, scale: +scale.toFixed(2), crop: +crop.toFixed(3), hash: f.g ? f.g.h : null, grid: f.g ? f.g.a : null };
+  ev.push(`poster:${nat[0]}x${nat[1]}→${f.w}x${f.h}(scale ${poster.scale}, crop ${Math.round(crop * 100)}%)`);
+  if (!f.vis) return out('poster-hidden', poster);
+  if (f.w < 64 || f.h < 64 || (want && want.w > 0 && (f.w < want.w * .9 || f.h < want.h * .9))) return out('poster-size-mismatch', poster);
+  if (scale < .5) return out('poster-low-res', poster);
+  if (!same) return out('poster-unstable', poster, 'UNSTABLE', 'VERIFIABLE');
+  if (!f.g) { ev.push('poster:pixels-unreadable'); return out('poster-pixels-unreadable', poster, 'STABLE', 'UNVERIFIED'); }
+  if (f.g.flat) return out('poster-blank', poster, 'STABLE', 'UNVERIFIED');
+  return { settled: 'STABLE', render: 'VERIFIABLE', reason: null, evidence: ev, mode: 'poster', poster };
+}
 function finalizeScene(r) {
   r.ended_at = isoNow(); r.duration_ms = Math.round(performance.now() - r._t0);
   if (r.cancelled) { r.status = 'UNVERIFIED'; r.code = r.code || 'freeze-cancelled'; r.why = r.why || `冻结任务被取消（${r.cancelled}）：迟到回报已丢弃`; r.verified = false; return; }
   if (r.conflict || r.timed_out) r.status = 'BLOCK';
   else if (!r.acked) r.status = 'UNVERIFIED';
-  else if (r.settled === 'UNSTABLE') { r.status = 'UNVERIFIED'; r.code = 'unstable-render'; r.why = '冻结之后画面仍在变化（帧间采样不一致）：场景没有真正停下'; }
+  else if (r.settled === 'UNSTABLE') { r.status = 'UNVERIFIED'; r.code = r.mode === 'poster' ? 'poster-unstable' : 'unstable-render'; r.why = r.mode === 'poster' ? 'poster 图片在采样窗口内尺寸 / 位置 / 像素发生变化' : '冻结之后画面仍在变化（帧间采样不一致）：场景没有真正停下'; }
   else if (r.settled === 'UNVERIFIED' || r.render === 'UNVERIFIED') { r.status = 'UNVERIFIED'; r.code = r.probe_reason || 'canvas-unreadable'; r.why = null; }
   else { r.status = 'PASS'; r.code = null; r.why = null; }
   r.verified = r.status === 'PASS';
@@ -300,7 +338,12 @@ async function awaitFreeze(s, fr, ms) {
   if (!fr.dead) await frames(2);
   await Promise.all(fr.scenes.map(async (r) => {
     if (fr.dead || r.cancelled) return;
-    if (r.acked) { const p = await probeScene(r._el); r.settled = p.settled; r.render = p.render; r.probe_reason = p.reason; r.evidence.push(...p.evidence); }
+    if (r.acked) {
+      const isPoster = r.fallback === 'poster' || (r._el && r._el.getAttribute('data-scene-state') === 'poster');
+      const p = isPoster ? await probePoster(s, { id: r.id, _el: r._el }) : await probeScene(r._el);
+      if (isPoster) { r.mode = 'poster'; r.poster = p.poster; if (r.poster_ack && r.poster) r.poster.ack = r.poster_ack; if (r.poster_ack && r.poster_ack.loaded === false && !p.reason) { p.reason = 'poster-load-failed'; p.settled = p.render = 'UNVERIFIED'; } }
+      r.settled = p.settled; r.render = p.render; r.probe_reason = p.reason; r.evidence.push(...p.evidence);
+    }
     else { r.settled = 'UNVERIFIED'; r.render = 'UNVERIFIED'; }
   }));
   fr.scenes.forEach(finalizeScene);
@@ -311,7 +354,7 @@ function freezeSnapshot(s, frIn) {
 
   const sc = fr.scenes.map((r) => ({ id: r.id, implicit: r.implicit, want: r.want, source: r.source, t: r.t, verified: r.verified, status: r.status, conflict: r.conflict, code: r.code, why: r.why, via: r.via, hook: r.hook, promise: r.promise, controller: r.controller,
     ack: r.cancelled ? 'CANCELLED' : r.timed_out ? 'TIMEOUT' : r.acked ? 'CONFIRMED' : /ack-mismatch/.test(r.code || '') ? 'MISMATCH' : 'MISSING', settled: r.settled, render: r.render, stable: r.settled === 'STABLE' ? true : r.settled === 'UNSTABLE' ? false : null,
-    task: { id: r.task_id, gen: r.gen, started_at: r.started_at, ended_at: r.ended_at, duration_ms: r.duration_ms, timeout_ms: r.timeout_ms, cancelled: !!r.cancelled, cancel_reason: r.cancelled || null, timed_out: r.timed_out }, evidence: r.evidence.slice() }));
+    mode: r.mode, fallback: r.fallback, fallback_why: r.fallback_why, poster: r.poster, task: { id: r.task_id, gen: r.gen, started_at: r.started_at, ended_at: r.ended_at, duration_ms: r.duration_ms, timeout_ms: r.timeout_ms, cancelled: !!r.cancelled, cancel_reason: r.cancelled || null, timed_out: r.timed_out }, evidence: r.evidence.slice() }));
   const bad = sc.filter((x) => x.status !== 'PASS'), one = sc.length === 1 ? sc[0] : null;
   const status = !fr.needs ? 'NOT_APPLICABLE' : !sc.length ? 'UNVERIFIED' : sc.some((x) => x.status === 'BLOCK') ? 'BLOCK' : bad.length ? 'UNVERIFIED' : 'PASS';
   return { needs: fr.needs, reason: fr.reason, reduced: RM, mode: MODE, gen: fr.gen, done: fr.done, cancelled: fr.dead, started_at: fr.started_at, ended_at: fr.ended_at, duration_ms: fr.duration_ms, timeout_ms: fr.timeout_ms, count: sc.length, scenes: sc, status,

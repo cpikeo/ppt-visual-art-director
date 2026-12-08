@@ -486,9 +486,42 @@ def check_scenes(doc: dict) -> List[Finding]:
             out.append(Finding("W-SCENE-CAMERA", "NOTE", f"scene[{sid}] camera.motion={cam.get('motion')} 未声明 range_deg：镜头运动幅度没有上限", sc_label))
         if timed and sc.get("renderer") != "video" and not (sc.get("lighting") or {}).get("key"):
             out.append(Finding("W-SCENE-LIGHT", "NOTE", f"scene[{sid}] 没有主光 lighting.key：光向、软硬、色温无法与摄影/整稿主光向互相核对", sc_label))
+        # v42：scene.js 与 Schema 的跨字段语义（Schema 只能表达形状，下面是 Runtime 实际依赖的一致性）
+        if cam.get("fov") is not None and cam.get("focal_mm") is not None:
+            import math
+            fov_f = 2 * math.degrees(math.atan(12.0 / cam["focal_mm"]))         # 等效全画幅 36×24，与 scene.js fovFromFocal 同一公式
+            if abs(fov_f - cam["fov"]) > 0.5:
+                out.append(Finding("E-SCENE", "BLOCK", f"scene[{sid}] camera.focal_mm={cam['focal_mm']} 对应垂直 FOV {fov_f:.2f}° ≠ camera.fov={cam['fov']}°：同一镜头只能有一个焦距解释", sc_label))
+        path = cam.get("path") or []
+        ts = [k.get("t", 0) for k in path]
+        if any(b2 <= a2 for a2, b2 in zip(ts, ts[1:])):
+            out.append(Finding("E-SCENE", "BLOCK", f"scene[{sid}] camera.path 的 t 必须严格递增：{ts}", sc_label))
+        if ts and ft is not None and ft + 1e-6 < ts[-1]:
+            out.append(Finding("W-SCENE-TERMINAL", "UNVERIFIED", f"scene[{sid}] freeze.t={ft} 早于镜头末关键帧 t={ts[-1]}：定格帧停在镜头运动中途", sc_label))
+        if ts and dur and ts[-1] > dur + 1e-6:
+            out.append(Finding("W-SCENE-TERMINAL", "UNVERIFIED", f"scene[{sid}] 镜头末关键帧 t={ts[-1]} 晚于 motion.duration_s={dur}：自然播放在镜头到位之前就结束", sc_label))
+        if cam.get("dof") and cam.get("projection") == "orthographic":
+            out.append(Finding("E-SCENE", "BLOCK", f"scene[{sid}] 正交相机不支持 camera.dof：景深需要透视镜头与物距", sc_label))
+        if cam.get("ortho_height") is not None and cam.get("projection") != "orthographic":
+            out.append(Finding("E-SCENE", "BLOCK", f"scene[{sid}] camera.ortho_height 只在 projection=orthographic 时生效", sc_label))
+        if cam.get("path") and cam.get("motion") in (None, "static"):
+            out.append(Finding("W-SCENE-CAMERA", "NOTE", f"scene[{sid}] 声明了 camera.path 但 camera.motion 为 {cam.get('motion')!r}：镜头运动类型没有写明（dolly / orbit / pan / rack）", sc_label))
+        bud = sc.get("budget") or {}
+        if timed and sc.get("renderer") in ("webgl", "three") and not bud.get("max_triangles"):
+            out.append(Finding("W-SCENE-BUDGET", "NOTE", f"scene[{sid}] 没有 budget.max_triangles：3D 场景没有资源预算，降级阶梯无从触发", sc_label))
         u = urllib.parse.urlparse(rec.get("poster_url") or "")
         if u.scheme == "file":
-            if not Path(urllib.parse.unquote(u.path)).is_file():
+            pp = Path(urllib.parse.unquote(u.path))
+            if pp.is_file():
+                try:
+                    from PIL import Image
+                    with Image.open(pp) as pim:
+                        pw, ph = pim.size
+                    if pw < 640 or ph < 360 or abs(pw / ph - 16 / 9) > 0.35:
+                        out.append(Finding("W-SCENE-POSTER", "UNVERIFIED", f"scene[{sid}] poster 为 {pw}×{ph}：低于 640×360 或比例偏离 16:9 过多，降级时会被明显放大或大幅裁切", sc_label, {"poster_px": [pw, ph]}))
+                except Exception as e:
+                    out.append(Finding("W-SCENE-POSTER", "UNVERIFIED", f"scene[{sid}] poster 不是可读的图片（{type(e).__name__}）", sc_label))
+            if not pp.is_file():
                 out.append(Finding("W-SCENE-POSTER", "UNVERIFIED", f"scene[{sid}] 的 poster 文件不存在：总览缩略图与 WebGL 缓冲不可读时没有静态后备", sc_label))
         elif not rec.get("poster_url"):
             out.append(Finding("W-SCENE-POSTER", "UNVERIFIED", f"scene[{sid}] 没有可解析的 poster", sc_label))

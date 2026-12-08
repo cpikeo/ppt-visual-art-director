@@ -153,6 +153,10 @@ NOTE / 披露：`W-ASSET` `W-ASSET-LEGACY` `W-FX` `W-RASTER` `W-SEAM` `W-BLEED` 
 | `E-IDLE-TIMEOUT` | BLOCK | `Deck.whenIdle` 超时 |
 | `W-FREEZE-UNPROVEN` | UNVERIFIED | 无控制器｜多场景页只有页级控制器｜只有 pause｜无回报｜freeze.t 未声明 |
 | `W-RENDER-UNVERIFIED` / `W-UNSTABLE-SCENE` | UNVERIFIED | 渲染结果不可验证（WebGL 缓冲不可读、Canvas 空白）/ 冻结后 canvas 仍在变化 |
+| `E-POSTER` | BLOCK | 场景已降级为 poster，但 `<img data-scene-for>` 缺失或未加载（降级后区域为空） |
+| `W-POSTER-UNVERIFIED` | UNVERIFIED | poster 证据不全：不可见 / 尺寸不足 / 分辨率过低 / 不稳定 / 纯色 / 整页截图区域缺失、空白或与原图不符 |
+| `W-SCENE-DEGRADED` | NOTE | 场景以 poster 呈现：画面是静态图，3D 渲染未被验证（与 `FREEZE-PROVEN` 并存，不矛盾） |
+| `W-SCENE-BUDGET` | NOTE | 3D 场景未声明 `budget.max_triangles` |
 | `W-FREEZE-CANCELLED` | UNVERIFIED | 冻结任务被取消或超时，迟到回报已丢弃 |
 | `TERMINAL-CONSISTENT` | PASS | 自然播放终态 = Reduced Motion 终态 = Export 截图 |
 | `W-TERMINAL-DIFF` / `W-TERMINAL-PLAYBACK` | UNVERIFIED | 三个终态有差异 / 播放终点不确定或检查未完成 |

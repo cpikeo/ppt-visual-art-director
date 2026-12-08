@@ -22,7 +22,20 @@
 | Interruption / Reverse | `motion.interrupt`（jump-to-end｜cancel｜ignore）`motion.reverse`（replay｜rewind｜none） | 中断 = 直接进入终态，不留残留 |
 | Reduced / Fallback | `motion.reduced`（freeze）`motion.fallback`（通常 = `poster`） | freeze 终态；WebGL 不可用 → poster |
 
-字段被声明 ≠ 运行时已实现：`trigger/easing/path/interrupt/reverse` 是作者的设计记录，由场景脚本实现。机器只核对：`freeze.t` 是否声明（`W-SCENE-FREEZE`，UNVERIFIED）、`loop=true`（`W-SCENE-LOOP`）、镜头运动无 `range_deg`（`W-SCENE-CAMERA`）、3D 场景无主光（`W-SCENE-LIGHT`）、`poster` 是否存在（`W-SCENE-POSTER`）；运动是否有叙事价值是 [人] 判断。
+字段被声明 ≠ 运行时已实现：`trigger/path/interrupt/reverse` 是作者的设计记录，由场景脚本实现；`scene.js` 实际消费的是 `camera.*`（含 `projection` `focal_mm` `path` `dof`）、`lighting.*`、`material[]`、`fog`、`background`、`budget`、`assets`、`motion.duration_s/loop/easing`、`freeze.t`、`poster`——这些字段在 Schema 中全部有严格定义，未知字段会被拒绝（`E-SCENE`）。机器只核对：`freeze.t` 是否声明（`W-SCENE-FREEZE`，UNVERIFIED）、`loop=true`（`W-SCENE-LOOP`）、镜头运动无 `range_deg`（`W-SCENE-CAMERA`）、3D 场景无主光（`W-SCENE-LIGHT`）、`poster` 是否存在（`W-SCENE-POSTER`）；运动是否有叙事价值是 [人] 判断。
+
+## 一·附、动态模型：Intent → Trigger → State → Update → Settle → Verify
+每个会动的东西（页面元素、对象、镜头、光）按同一条链设计，缺一环就是没设计完：
+| 环 | 回答 | 落点 |
+| --- | --- | --- |
+| Intent | 为什么动（八种意图之一） | `data-mi` / `motion.intent`；说不出 = 不动 |
+| Trigger | 谁、何时启动 | `enter｜step｜click｜scroll｜auto`；运行时进入页触发 `replay`，导出 / Reduced Motion 触发 `freeze` |
+| State | 现在处于哪个状态 | 页面元素 `data-mstate`；场景 `data-scene-state`：`idle｜live｜playing｜paused｜ended｜frozen｜released｜poster｜disposed` |
+| Update | 每一帧怎么算 | `draw(t)` 纯函数：同一个 t 同一帧，无随机数 / 时钟 / 累积状态（`Math.random` 在导出期已被固定种子，但作者不应依赖它） |
+| Settle | 怎样确定地停下 | 终点停止渲染（不空转 rAF）；`freeze(slide, ctx)` 绘制 `freeze.t` 并 **return {t}**（ACK）；中断 = 直接到终态 |
+| Verify | 谁来证明 | 三个独立证据：**ACK**（回报的 t = freeze.t）｜**SETTLED**（帧级采样：STABLE / UNSTABLE）｜**RENDER**（像素 / 截图可读且非空白）。缺任何一个 = UNVERIFIED，不是 PASS |
+
+时间关系：页面转场（空间换场）→ 对象运动（主体到位）→ 镜头运动（视线重定向）→ 信息揭示（数字、图表），后者在前者落定后启动；镜头与对象不同时做大幅运动（二者同时动，观众无法判断是谁在动）。停顿 ≥ 读完该页信息所需时间。
 
 ## 二、预设 `data-m`（每个预设有意图与边界，不再新增变体）
 | 预设 | 意图 | 边界 / 降级 |
@@ -54,8 +67,18 @@
 ## 七、三维与六种运动
 一页里的运动分六类，**统一编排而不是各演各的**：对象｜结构（层与层的关系）｜镜头｜光线｜信息（文字、数字、图表的揭示）｜空间（场景转换）。每个动作能答出动因、目标、起止状态、路径、节奏、最终状态（写进 `data-scene.motion` 或 `data-mi`）。避免所有元素同时出现、机械转场、无意义的镜头旋转与循环；`range_deg` 上限 45°（Schema 约束），常规推近/环绕在 15° 内；不做高频闪烁。**三维负责空间、主体与环境；二维负责文字、图表与精准数据**，中文不为立体字牺牲可读性。三维不要求每页都有；回答不了“它让哪条信息更清楚”就改成静态。
 
+## 七·附、镜头语言（`data-scene.camera`，`scene.js` 已实现）
+- **镜头 = 叙事动作**：`dolly`（推进 = 聚焦、拉远 = 交代关系）｜`orbit`（环绕 = 揭示体量与背面，弧线而非穿模，≤ 15° 常规 / 45° 上限）｜`pan`（视线迁移 = 因果）｜`rack`（焦点转移 = 注意力从 A 到 B，用 `path[].focus_m`）。关键帧 `path:[{t, position, target?, fov|focal_mm?, focus_m?, ease?}]`，`t` 严格递增；缓动 `linear｜in｜out｜io｜soft｜hold`（`soft` = smootherstep，起止更柔；`hold` = 停到下一关键帧才跳变）。
+- **焦距决定空间观**：广角（≤ 35 mm）夸张纵深与尺度差，用于空间与体量；标准（50 mm）近似人眼；长焦（≥ 85 mm）压缩纵深、聚拢主体，用于产品与细节。`focal_mm` 与 `fov` 同时给出必须一致（等效全画幅，容差 0.5°，Python 核对）。
+- **正交**：`projection:"orthographic"` 用于剖面、等轴测、爆炸图——无透视收敛，尺度可直接比较；`ortho_height` 决定取景，`dolly` 在正交里等于缩放。正交不支持景深。
+- **景深**：`camera.dof:{focus_m?, f_stop, max_blur_px}`，由薄透镜弥散圈计算，固定采样盘，**纯函数**（同一 t 同一帧）。`focus_m` 缺省 = 机位到 `target` 的距离（对焦在主体上）。景深像素比上限 1.5（确定性的性能边界）；失败 / 超预算时关闭并在 `stats.dof` 披露（`on`｜`degraded`｜`unavailable`）。景深只用来分层注意力，不用来遮丑。
+- **空间透视**：`fog:{near, far}`，雾色缺省 = `background.color`，远景溶入背景——这是“背景割裂”的第一处理，先于任何模糊叠加。
+- **资源预算与降级**：`budget:{dpr_max, max_triangles, max_draw_calls, max_textures, max_texture_px, shadow_map, on_exceed}`。`on_exceed=degrade`（缺省）按固定阶梯退一级并记录到 `stats.degraded`：关景深 → 阴影贴图减半 → DPR=1，仍超限则 `stats.over_budget` 如实披露；`poster` = 直接降级为 poster；`warn` = 只报告。降级阶梯与机器无关（不按帧时间自适应），所以终态帧可复现。GPU 生命周期：同时存活上限 6 个上下文，超限释放最久未用且未播放者；`release` 可重建，`dispose` 终结。
+
 ## 八、终态与场景生命周期
 - **三个时刻同一帧**：自然播放结束 = Reduced Motion = Export Mode 截图。Reduced Motion 不是关掉 CSS transition，而是**整个动态系统进入静态终态**：已注册场景调用 `freeze`（同步绘制 `freeze.t` 帧），之后无渲染循环；信息动画（数字、图表揭示）的最终数值与文字必须在终态里完整存在，只停动画而丢信息 = 不合格。开发期可用 `--screenshots` 的定格图与 Reduced Motion 下的 HTML 截图逐像素比较（容忍 ±2 的 GPU 舍入）。
 - 场景声明 `freeze.t = motion.duration_s`（`W-SCENE-TERMINAL`：早于动画终点 = 定格在中间状态）、`motion.reduced = "freeze"`（`none` 触发 `W-SCENE-REDUCED`）；用纯函数 `draw(t)` 绘制，`freeze(slide, ctx)` 画出 `ctx.t` 帧后停止循环并 **return {t}**；暂停不等于终态。持续环境运动（`loop:true`）必须有叙事理由并提供暂停。
 - **逐场景**：一页多个场景时，每个场景有自己的 `id`、`freeze.t`、控制器与证据，在 `deck:ready` 里逐个 `registerMotion`。离页必须停 rAF（一次性 reveal 在终态也停）；`ctx.signal` 被 abort 后放弃绘制；`motion.fallback` 写明降级，`poster` 必须真实存在。
+- **控制器接口**：`{pause, play, replay, freeze}` 必备；`scene.js` 另提供 `seek(t)`（时间定位，停在 t 帧，之后 `play()` 从该处继续）。Reduced Motion 下 `replay` 直接绘制终态帧。强制降级用于验证：URL 加 `?scene-poster`（或 `?scene-poster=id1,id2`）。
+- **Poster 降级的证据（不再依赖隐藏 Canvas）**：场景降级为 poster（`forced-poster｜webgl-unavailable｜context-lost｜build-failed｜over-budget`）后，`freeze` 等图片 `decode` 完成才 ACK，并回报 `{t, fallback:'poster', poster:{loaded, natural}}`。运行时 `probePoster` 逐项核对 `<img data-scene-for=id>`：已加载、可见、显示盒 ≥ 场景盒的 90%、原图分辨率 ≥ 显示盒的一半、3×2 帧采样尺寸 / 位置 / 像素一致、非纯色；导出器再从**最终整页截图**量取 poster 区域（非纯色、与原图 cover 裁切后的 16×9 均色网格平均绝对差 ≤ 40/255、连续截图一致）。全部成立才报 `FREEZE-PROVEN`（文字注明“只证明 poster 画面，不证明 3D 渲染”）并另报 `W-SCENE-DEGRADED`（NOTE）；poster 缺失 / 加载失败 = `E-POSTER`（BLOCK）；其余任何缺证据 = `W-POSTER-UNVERIFIED`。声明过的降级是 `console.warn`，不会触发 `RUNTIME-CONSOLE`。
 - **WebGL**：要让导出证明渲染结果，创建上下文时设 `preserveDrawingBuffer:true`（或在 `freeze` 内同步绘制并由 `DKExport.settle` 回报）；否则报告 `W-RENDER-UNVERIFIED`，这是如实披露，不是错误。

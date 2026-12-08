@@ -262,9 +262,22 @@ class DeckPage:
         "webgl-buffer-unreadable": ("W-RENDER-UNVERIFIED", "UNVERIFIED", "WebGL drawing buffer 不可读（未设 preserveDrawingBuffer:true 或已被合成清空）：已收到完成确认，但渲染结果无法由页内探测验证"),
         "canvas-blank": ("W-RENDER-UNVERIFIED", "UNVERIFIED", "Canvas 完全透明/空白：无法证明已绘制 freeze.t 帧"),
         "canvas-unreadable": ("W-RENDER-UNVERIFIED", "UNVERIFIED", "Canvas 像素不可读（跨域污染或尺寸为 0）：稳定性与渲染结果不可探测"),
+        # v42：Poster 降级取证（页内 probePoster + 整页截图区域比对）。poster 缺失 / 加载失败 = 降级后画面是空的（BLOCK）；其余缺证据 = UNVERIFIED
+        "poster-missing": ("E-POSTER", "BLOCK", "场景已降级为 poster，但页面里没有对应的 <img data-scene-for>：降级后该区域是空的"),
+        "poster-load-failed": ("E-POSTER", "BLOCK", "poster 图片未能加载 / 解码（路径错误、文件损坏或被资源锁拦截）：降级后该区域是空的"),
+        "poster-hidden": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "poster 图片不可见（visibility / display / opacity / 尺寸为 0）"),
+        "poster-size-mismatch": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "poster 显示尺寸小于场景盒（< 90%）或小于 64 px：降级后画面没有覆盖场景区域"),
+        "poster-low-res": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "poster 原图分辨率不足显示盒的一半：会被明显放大发虚，请提供更高分辨率的 poster"),
+        "poster-unstable": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "poster 在采样窗口内尺寸 / 位置 / 像素发生变化：画面不稳定"),
+        "poster-blank": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "poster 像素为纯色：无法证明它承载了画面信息"),
+        "poster-pixels-unreadable": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "页内无法读取 poster 像素（file:// 跨源污染）：需要整页截图区域比对作为渲染证据"),
+        "poster-shot-missing": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "没有整页截图区域比对：无法证明 poster 真的出现在最终画面里"),
+        "poster-shot-blank": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "整页截图中 poster 所在区域几乎是纯色：最终画面里没有可见内容"),
+        "poster-shot-mismatch": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "整页截图中 poster 区域与 poster 原图差异过大：被其他元素遮盖、被叠加着色，或显示的不是声明的 poster"),
+        "poster-shot-unstable": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "整页截图未连续一致：poster 区域在截图期间仍在变化"),
     }
 
-    def freeze_findings(self, st: Dict[str, Any], shot_stable: Optional[bool] = None) -> List[Finding]:
+    def freeze_findings(self, st: Dict[str, Any], shot_stable: Optional[bool] = None, poster_shots: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Finding]:
         """逐场景三态（ack / settled / render）→ Finding。shot_stable = export.py 的整页截图连续一致结果，只作为补充证据，不把 UNVERIFIED 升级为 PASS。"""
         sc, out = f"slide {st['index'] + 1}", []
         if st["images"]["failed"]:
@@ -273,11 +286,38 @@ class DeckPage:
             out.append(Finding("E-FONT", "BLOCK", "字体加载超时（document.fonts.ready）", sc))
         fz = st.get("freeze") or {}
         scenes = fz.get("scenes") or []
-        proven = 0
+        proven, posters = 0, 0
         shot = {True: "整页截图连续一致", False: "整页截图不一致", None: "未做整页截图比对"}[shot_stable]
         for r in scenes:
             where = f"{sc} · scene {r['id']}"
-            ev = {"scene": {k: r.get(k) for k in ("id", "want", "source", "t", "promise", "via", "controller", "code", "status", "ack", "settled", "render", "task", "evidence")}, "shot_stable": shot_stable}
+            ps = (poster_shots or {}).get(r["id"])
+            ev = {"scene": {k: r.get(k) for k in ("id", "want", "source", "t", "promise", "via", "controller", "code", "status", "ack", "settled", "render", "task", "evidence", "mode", "fallback", "fallback_why", "poster")}, "shot_stable": shot_stable, "poster_shot": ps}
+            if r.get("mode") == "poster":
+                # v42：Poster 模式的 PASS 必须同时具备页内证据（已加载 / 尺寸 / 稳定 / 非纯色）与整页截图证据（区域非空白、与原图一致、连续截图一致）；缺任何一项 = UNVERIFIED
+                posters += 1
+                why_fb = r.get("fallback_why") or "未记录原因"
+                out.append(Finding("W-SCENE-DEGRADED", "NOTE", f"场景 {r['id']} 已降级为 poster（{why_fb}）：画面是静态图片，不是 3D 渲染结果；3D 渲染本身没有被验证", where, ev))
+                code = r.get("code")
+                if code == "poster-pixels-unreadable" and r.get("settled") == "STABLE" and ps is not None:
+                    code = None                                            # 页内不可读像素 → 由截图区域比对取证（独立测量，不是推断）
+                if r.get("status") != "PASS" and code is None and r.get("ack") == "CONFIRMED" and r.get("settled") == "STABLE":
+                    pass
+                elif r.get("status") != "PASS":
+                    code = r.get("code") or "unknown"
+                    fcode, status, why = self.DIAG.get(code, ("W-POSTER-UNVERIFIED", "UNVERIFIED", code))
+                    if r.get("status") == "BLOCK":
+                        status = "BLOCK"
+                    out.append(Finding(fcode, status, f"场景 {r['id']}：{why}；ack={r.get('ack')} settled={r.get('settled')} render={r.get('render')}", where, ev))
+                    continue
+                if ps is None:
+                    fcode, status, why = self.DIAG["poster-shot-missing"]
+                    out.append(Finding(fcode, status, f"场景 {r['id']}：{why}", where, ev)); continue
+                if ps.get("code"):
+                    fcode, status, why = self.DIAG[ps["code"]]
+                    out.append(Finding(fcode, status, f"场景 {r['id']}：{why}（{ps.get('detail')}）", where, ev)); continue
+                proven += 1
+                out.append(Finding("FREEZE-PROVEN", "PASS", f"场景 {r['id']} poster 降级终态已证明：ack={r['ack']}（{r.get('via')} 回报 t={r.get('t')} = freeze.t={r.get('want')}）· settled=STABLE · render=VERIFIABLE（页内：{(r.get('poster') or {}).get('natural')} → {(r.get('poster') or {}).get('box')}；截图区域：std={ps.get('std')} diff={ps.get('diff')}，{ps.get('shots')} 张连续一致）；仅证明 poster 画面，不证明 3D 渲染", where, ev))
+                continue
             if r.get("status") == "PASS":
                 proven += 1
                 out.append(Finding("FREEZE-PROVEN", "PASS", f"场景 {r['id']} 终态已证明：ack={r['ack']}（{r.get('via')} 回报 t={r.get('t')} = freeze.t={r.get('want')}，来源 {r.get('source')}）· settled={r['settled']} · render={r['render']} · {shot}；reduced={fz.get('reduced')}；任务 {r['task']['id']} {r['task']['duration_ms']} ms", where, ev))
@@ -294,7 +334,7 @@ class DeckPage:
             n = len(scenes)
             stats = fz.get("stats") or {}
             if proven == n:
-                out.append(Finding("FREEZE-PAGE", "PASS", f"整页冻结验证通过：{n}/{n} 个场景各自证明了终态（gen={fz.get('gen')}，{fz.get('duration_ms')} ms）", sc, {"freeze": {"count": n, "gen": fz.get("gen"), "stats": stats}}))
+                out.append(Finding("FREEZE-PAGE", "PASS", f"整页冻结验证通过：{n}/{n} 个场景各自证明了终态（gen={fz.get('gen')}，{fz.get('duration_ms')} ms）" + (f"；其中 {posters} 个为 poster 降级（只证明静态画面）" if posters else ""), sc, {"freeze": {"count": n, "gen": fz.get("gen"), "stats": stats}}))
             else:
                 out.append(Finding("FREEZE-PAGE", "NOTE", f"整页不宣称冻结验证通过：仅 {proven}/{n} 个场景证明了终态（任一场景无法证明 → 整页不通过）", sc, {"freeze": {"count": n, "proven": proven, "stats": stats}}))
             if stats.get("freezes", 0) > 1:
@@ -314,6 +354,65 @@ class DeckPage:
         loops = st["animations"]["paused_infinite"] + ((st["gsap"] or {}).get("paused_loops", 0))
         if loops:
             out.append(Finding("W-LOOP-FROZEN", "UNVERIFIED", f"{loops} 个无限循环动画被定格在 t=0；终态画面代表 t=0，不代表其他时刻", sc))
+        return out
+
+    def poster_evidence(self, i: int, st: Dict[str, Any], png: Optional[bytes], stable: Optional[bool] = None) -> Dict[str, Dict[str, Any]]:
+        """v42：对本页每个 poster 降级场景，在“最终整页截图”里量取 poster 区域（独立于页内探测的第二条证据）：
+        ① 区域非纯色（std）② 与 poster 原图（按 object-fit:cover 裁切后缩到 16×9）的平均绝对差 ③ 整页截图连续一致。
+        poster 原图优先用页内回报的 16×9 网格；页内不可读像素（file:// 污染）时由 Python 在资源锁 roots 内读取同一文件。返回 {scene_id: {...}}；无法取得 = 不返回该 id（调用方标 UNVERIFIED）。"""
+        out: Dict[str, Dict[str, Any]] = {}
+        scenes = [r for r in ((st.get("freeze") or {}).get("scenes") or []) if r.get("mode") == "poster"]
+        if not scenes or not png:
+            return out
+        import io
+        from PIL import Image
+        try:
+            im = Image.open(io.BytesIO(png)).convert("RGB")
+        except Exception:
+            return out
+        k = im.width / CANVAS_W
+        for r in scenes:
+            try:
+                box = self.page.evaluate("""([i, id]) => { const s = document.querySelectorAll('.slide')[i], sr = s.getBoundingClientRect(), sc = sr.width / 1280;
+                  const img = [...s.querySelectorAll('img[data-scene-for]')].find((e) => e.getAttribute('data-scene-for') === id); if (!img) return null;
+                  const r = img.getBoundingClientRect(); return [(r.left - sr.left) / sc, (r.top - sr.top) / sc, r.width / sc, r.height / sc]; }""", [i, r["id"]])
+                if not box or box[2] < 2 or box[3] < 2:
+                    continue
+                x0, y0 = max(0, round(box[0] * k)), max(0, round(box[1] * k))
+                x1, y1 = min(im.width, round((box[0] + box[2]) * k)), min(im.height, round((box[1] + box[3]) * k))
+                if x1 - x0 < 2 or y1 - y0 < 2:
+                    continue
+                crop = im.crop((x0, y0, x1, y1))
+                small = crop.resize((16, 9), Image.BOX)
+                px = list(small.getdata())
+                mean = [sum(p[c] for p in px) / len(px) for c in range(3)]
+                std = (sum(sum((p[c] - mean[c]) ** 2 for c in range(3)) / 3 for p in px) / len(px)) ** 0.5
+                p = r.get("poster") or {}
+                exp = None
+                if p.get("grid") and len(p["grid"]) == 16 * 9 * 3:
+                    g = p["grid"]; exp = [(g[j], g[j + 1], g[j + 2]) for j in range(0, len(g), 3)]; src = "page-grid"
+                else:
+                    u = urllib.parse.urlparse(p.get("src") or "")
+                    fp = Path(urllib.parse.unquote(u.path)).resolve() if u.scheme == "file" else None
+                    if fp and fp.is_file() and any(fp == rt or rt in fp.parents for rt in self.roots):
+                        with Image.open(fp) as src_im:
+                            src_im = src_im.convert("RGB"); bw, bh = box[2], box[3]; kk = max(bw / src_im.width, bh / src_im.height); sw, sh = bw / kk, bh / kk
+                            cx, cy = (src_im.width - sw) / 2, (src_im.height - sh) / 2
+                            exp = list(src_im.crop((round(cx), round(cy), round(cx + sw), round(cy + sh))).resize((16, 9), Image.BOX).getdata()); src = "file"
+                rec: Dict[str, Any] = {"box_css": [round(v, 1) for v in box], "std": round(std, 2), "diff": None, "reference": None, "shots": 3 if stable else 1, "stable": bool(stable)}
+                if exp is not None:
+                    rec["diff"] = round(sum(abs(a[c] - b[c]) for a, b in zip(px, exp) for c in range(3)) / (len(px) * 3), 2); rec["reference"] = src
+                if std < 2.0:
+                    rec["code"], rec["detail"] = "poster-shot-blank", f"区域颜色标准差 {rec['std']} < 2"
+                elif rec["diff"] is None:
+                    rec["code"], rec["detail"] = "poster-shot-missing", "无法取得 poster 原图像素用于比对"
+                elif rec["diff"] > 40.0:
+                    rec["code"], rec["detail"] = "poster-shot-mismatch", f"平均绝对差 {rec['diff']} > 40/255"
+                elif not stable:
+                    rec["code"], rec["detail"] = "poster-shot-unstable", "连续整页截图字节不一致"
+                out[r["id"]] = rec
+            except Exception as e:                       # 取证失败 = 不返回 = UNVERIFIED，绝不当作通过
+                out[r["id"]] = {"code": "poster-shot-missing", "detail": f"{type(e).__name__}: {str(e)[:120]}"}
         return out
 
     def extract(self, i: int) -> Dict[str, Any]:
