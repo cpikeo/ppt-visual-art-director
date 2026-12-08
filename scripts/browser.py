@@ -291,7 +291,14 @@ class DeckPage:
         for r in scenes:
             where = f"{sc} · scene {r['id']}"
             ps = (poster_shots or {}).get(r["id"])
-            ev = {"scene": {k: r.get(k) for k in ("id", "want", "source", "t", "promise", "via", "controller", "code", "status", "ack", "settled", "render", "task", "evidence", "mode", "fallback", "fallback_why", "poster")}, "shot_stable": shot_stable, "poster_shot": ps}
+            ev = {"scene": {k: r.get(k) for k in ("id", "want", "source", "t", "promise", "via", "controller", "code", "status", "ack", "settled", "render", "task", "evidence", "mode", "fallback", "fallback_why", "poster", "budget")}, "shot_stable": shot_stable, "poster_shot": ps}
+            bd = r.get("budget") or {}
+            if bd.get("status") in ("degraded", "over", "poster", "warn"):
+                # v43：预算记录如实进入报告。degraded = 有实测下降的降级步骤；over = 仍超限（保留记录，未被降级掩盖）；poster = 因超限降级为 poster；warn = 只报告。
+                eff = [x for x in (bd.get("log") or []) if x.get("effective")]
+                ineff = [x for x in (bd.get("log") or []) if not x.get("effective")]
+                out.append(Finding("W-SCENE-OVERBUDGET" if bd["status"] != "degraded" else "W-SCENE-BUDGET-DEGRADED", "NOTE",
+                                   f"场景 {r['id']} 资源预算 {bd['status']}：超限 {bd.get('over_budget') or '无（已降级到预算内）'}；有效降级 {len(eff)} 步，无效 / 被拒 {len(ineff)} 步；实测 {bd.get('usage')}", where, ev))
             if r.get("mode") == "poster":
                 # v42：Poster 模式的 PASS 必须同时具备页内证据（已加载 / 尺寸 / 稳定 / 非纯色）与整页截图证据（区域非空白、与原图一致、连续截图一致）；缺任何一项 = UNVERIFIED
                 posters += 1
@@ -639,6 +646,70 @@ def package_status(root: Optional[Path] = None) -> Dict[str, Any]:
         out["web_headers"][f"web/{f.name}"] = {"want": sv, "got": got}
         if sv and got != sv:
             bad.append(f"web/{f.name} 头注释版本 {got} ≠ x-skill-version {sv}")
+
+    # ②b v43 契约漂移检查：Schema 是唯一权威，下面逐项核对「声明」与「实际行为」是否一致
+    try:
+        sch = json.loads((root / "schemas" / "deck.schema.json").read_text("utf-8"))
+        cv_i, cmin_i = int(sch["x-contract-version"]), int(sch["x-contract-min"])
+        # (a) schema_version 的 pattern 必须逐值接受 [x-contract-min, x-contract-version]，拒绝区间之外（v42 的 pattern 不接受 42）
+        sp = sch["$defs"]["meta"]["properties"]["schema_version"]
+        rx = _re.compile(sp["pattern"])
+        for n in range(cmin_i, cv_i + 1):
+            for form in (str(n), f"{n}.0", f"{n}.0.0"):
+                if not rx.fullmatch(form):
+                    bad.append(f"schema_version pattern 不接受兼容范围内的 {form!r}（范围 {cmin_i}–{cv_i}）：契约漂移")
+        for n in (cmin_i - 1, cv_i + 1, 100):
+            if rx.fullmatch(str(n)):
+                bad.append(f"schema_version pattern 接受了范围之外的 {n}（范围 {cmin_i}–{cv_i}）")
+        if f"{cmin_i}–{cv_i}" not in sp.get("description", ""):
+            bad.append(f"schema_version 描述没有写明当前兼容区间 {cmin_i}–{cv_i}")
+        # (b) 当前版本说明里不得出现与当前契约号不同的数字（旧版本说明只允许放在 x-history）
+        stale_fields = {"deck.schema.json title": sch.get("title", ""), "deck.schema.json $comment": sch.get("$comment", ""),
+                        "asset_types.json _note": json.loads((root / "schemas" / "asset_types.json").read_text("utf-8")).get("_note", "")}
+        for fname, text in stale_fields.items():
+            for mm in _re.finditer(r"(?:contract|契约|\bv)\s?(\d{2})(?!\d|\.)", text):
+                if int(mm.group(1)) != cv_i:
+                    bad.append(f"{fname} 含过时契约号 {mm.group(1)}（当前 {cv_i}）；历史写进 x-history")
+        # (c) web/*.js 里的 version 字面量 = x-skill-version
+        for f in sorted((root / "web").glob("*.js")):
+            for mm in _re.finditer(r"version\s*:\s*'(\d+\.\d+\.\d+)'", f.read_text("utf-8")):
+                if sv and mm.group(1) != sv:
+                    bad.append(f"web/{f.name} 的 version 字面量 {mm.group(1)} ≠ x-skill-version {sv}")
+        # (d) README 必须有当前版本的发行记录
+        if sv and f"**v{sv}（契约 {cv_i}）**" not in (root / "README.md").read_text("utf-8"):
+            bad.append(f"README 发行记录缺少当前版本 **v{sv}（契约 {cv_i}）**")
+        # (e) 预算契约：Schema budget 字段 = scene.js 实际读取的字段
+        sj = (root / "web" / "scene.js").read_text("utf-8")
+        for k in sch["$defs"]["scene"]["properties"]["budget"]["properties"]:
+            if not _re.search(r"\b" + k + r"\b", sj):
+                bad.append(f"Schema budget.{k} 没有被 web/scene.js 读取：契约漂移（字段只有声明，没有实现）")
+        for k in set(_re.findall(r"\bbudget\.(\w+)", sj)):
+            if k not in sch["$defs"]["scene"]["properties"]["budget"]["properties"]:
+                bad.append(f"web/scene.js 读取了 Schema 未声明的 budget.{k}")
+        # (f) 冻结诊断码：Schema 枚举 = DeckPage.DIAG（Python 映射）
+        enum = set(sch["$defs"]["freeze_diagnosis"]["enum"])
+        diag = set(DeckPage.DIAG)
+        for k in sorted(diag - enum):
+            bad.append(f"诊断码 {k} 在 DeckPage.DIAG 中有映射，但不在 Schema freeze_diagnosis 枚举里")
+        for k in sorted(enum - diag):
+            bad.append(f"诊断码 {k} 在 Schema 枚举里，但 DeckPage.DIAG 没有映射")
+        # (g) 排印：chart.js 表格字号不得低于 craft.md 总表的信息性文字下限；行距数值只在 craft.md 总表出现一次
+        craft = (root / "references" / "craft.md").read_text("utf-8")
+        lo = _re.search(r"\|\s*信息性文字下限\s*\|\s*(\d+(?:\.\d+)?)\s*pt", craft)
+        ft = _re.search(r"table\s*:\s*(\d+(?:\.\d+)?)", (root / "web" / "chart.js").read_text("utf-8"))
+        if not (lo and ft):
+            bad.append("无法读取 craft.md 信息性文字下限或 chart.js FS.table")
+        elif float(ft.group(1)) * 0.75 + 1e-9 < float(lo.group(1)):
+            bad.append(f"web/chart.js FS.table={ft.group(1)} px = {float(ft.group(1)) * 0.75:g} pt，低于 craft.md 信息性文字下限 {lo.group(1)} pt")
+        lh = _re.compile(r"行距[^\n]{0,16}?(?:\d\.\d+\s*[–-]\s*\d\.\d+|[≥≤]\s*\d\.\d+)")
+        for f in sorted(root.rglob("*.md")):
+            if not visible(f.parent) and f.parent != root:
+                continue
+            for n, line in enumerate(f.read_text("utf-8").splitlines(), 1):
+                if lh.search(line) and not (f.name == "craft.md" and line.startswith("|")):
+                    bad.append(f"{f.relative_to(root).as_posix()}:{n} 重复写了行距数值：排印参数只能在 references/craft.md 总表出现一次")
+    except Exception as e:  # noqa: BLE001
+        bad.append(f"契约漂移检查失败：{e}")
 
     # ③ README 文件树 ↔ 真实发行文件（逐文件；禁止压缩写法、缩略名与省略号）
     listed_files: set = set()

@@ -1,4 +1,4 @@
-# PPT Visual Art Director · v42.0.0
+# PPT Visual Art Director · v43.0.0
 
 以 `deck.html` 为唯一创作源：同一份 HTML 既是可独立演示的完整作品，也是**可编辑 PPTX**、**图像型 PPTX** 与 **PDF** 的唯一来源。全项目唯一画幅 **16:9 · 1280×720**。方法论见 `SKILL.md`，专项知识见 `references/`（8 份）。
 
@@ -80,7 +80,12 @@ ppt-visual-art-director/
 
 ## 发行记录
 历史发行记录见 GitHub Releases。
-**v42.0.0（契约 42）**：① `data-scene` Schema 封闭化——补齐 `camera`（`projection` `focal_mm` `ortho_height` `near/far` `path` `dof`）、`lighting`（`exposure` `env` `shadow_softness` `contact_shadow_opacity` `ground_y`）、`material`（PBR 全字段）、`fog` `background` `budget` `assets`，`additionalProperties:false`；Python 核对 `focal_mm ↔ fov`、关键帧单调、正交与景深互斥、poster 尺寸。② `web/scene.js`：正交 / 透视、薄透镜景深、rack 焦点、`soft`/`hold` 缓动、雾、预算降级阶梯、`seek(t)`、Reduced Motion 终态、真实 poster（decode 后才 ACK）、`?scene-poster` 强制降级。③ `web/deck.js` + `scripts/browser.py`：Poster 模式取证（页内 `probePoster` + 整页截图区域比对），不再依赖隐藏 Canvas；缺证据 = UNVERIFIED，poster 缺失 = BLOCK；声明过的降级不再触发 `RUNTIME-CONSOLE`。④ `references/*`：动态模型 Intent → Trigger → State → Update → Settle → Verify、镜头语言、读路与跨页连续、排印关系、取景即版面、3D 与背景融合优先级。
+**v43.0.0（契约 43）**：
+① **版本与契约**——修复 `schema_version` 的 pattern 只写到 41、v42 稿件自身不合法；pattern 现为 33–43，`--doctor` 逐值核对 `x-contract-min…x-contract-version` 内全部接受、区间外全部拒绝，并核对 asset_types 契约号、`web/*.js` 的 version 字面量、README 当前发行记录、Schema `budget` 字段 = `scene.js` 实际读取字段、冻结诊断码枚举 = `DeckPage.DIAG`；清理 Schema 标题、`$comment`、asset_types 备注中的过时契约号（历史只放 `x-history`）。
+② **3D 资源预算（`web/scene.js`）**——几何 / 纹理 / Draw Calls / GPU 渲染质量四层各自实测、各自降级、互不冒充：三角面按可见 Mesh（含 Instanced、drawRange）实测；超大纹理由运行时真实缩小；几何、纹理张数、Draw Calls 通过作者降级接口 `degrade({level, tiers, over, usage, budget}, ctx)` 逐级降低；DPR / 阴影 / 景深只属于 GPU 渲染质量层（新增 `budget.max_render_px`、`budget.lod_max`）；每一步重新实测并写入 `budget_log`（无效步骤标 `effective:false`）；仍超限且有 poster → 真实 poster，否则保留 `over_budget`；重建不继承上次降级结果；构建中途被 dispose / 降级、迟到的异步纹理、失败路径上的渲染器与上下文都会释放；冻结 ACK 携带预算回报，进入导出报告（`W-SCENE-BUDGET-DEGRADED` / `W-SCENE-OVERBUDGET`，NOTE）。
+③ **排印一致性**——`chart.js` 的 table 图表字号由 14 px 改为 19 px，不低于信息性文字下限（数值见 craft.md 总表）；`craft.md` 行距数值收敛到总表（正文 / 标题 / 大字展示各一行），正文其余位置只引用参数名；`--doctor` 核对表格字号与行距唯一出处。
+④ **文档**——`web.md` 增加 HTML → 可编辑 PPTX 对照细则（裁切 `srcRect`、透明度、渐变、表格、字体及各自边界）；`motion.md` 增加空间艺术指导清单与四层预算协议。
+v42 及更早：`data-scene` Schema 封闭化、poster 取证、三态冻结等，详见 GitHub Releases 与 `schemas/deck.schema.json` 的 `x-history`。
 
 ## 尚未验证（UNVERIFIED）
-Microsoft PowerPoint 实机（Windows / macOS）、目标机字体替换、人工视觉签收与真实投影、真实触屏与触控板、Safari / Firefox / Edge、WebGL 缓冲在 `preserveDrawingBuffer=false` 下的稳定性探针、真实 GPU 上景深与 MSAA 的画质与性能（仅在 SwiftShader 软件渲染下实测）、Editable PPTX 对象级回读对 v42 未新增覆盖、`W-ORPHAN` 与 `W-CONTRAST` 在更多真实渲染下的阈值校准、含中文衬线字体的 CJK 完整渲染对照。
+Microsoft PowerPoint 实机（Windows / macOS）、目标机字体替换、人工视觉签收与真实投影、真实触屏与触控板、Safari / Firefox / Edge、WebGL 缓冲在 `preserveDrawingBuffer=false` 下的稳定性探针、真实 GPU 上景深与 MSAA 的画质与性能、预算降级在真实 GPU 上的实测数值（v43 的预算回归仅在 SwiftShader 软件渲染的 Chromium 下实测）、`author.degrade` 在复杂真实场景中的效果（取决于作者实现）、Editable PPTX 对象级回读对 v42 未新增覆盖、`W-ORPHAN` 与 `W-CONTRAST` 在更多真实渲染下的阈值校准、含中文衬线字体的 CJK 完整渲染对照。

@@ -1,11 +1,11 @@
 {
- "$comment": "PPT Visual Art Director 42.0.0 · contract 42。唯一权威来源：本文件顶层 x-skill-version / x-contract-version / x-contract-min（Python 在导入时读取；pyproject.toml、SKILL.md、README、web/deck.js 的 CONTRACT 只允许与之相等，由 export.py --doctor 的 lock_status 逐项比对，运行时再比对 Deck.contract）。契约 41 及更早的说明只作为历史，见 x-history。",
- "x-skill-version": "42.0.0",
- "x-contract-version": "42",
+ "$comment": "PPT Visual Art Director 43.0.0 · contract 43。唯一权威来源：本文件顶层 x-skill-version / x-contract-version / x-contract-min（Python 在导入时读取；pyproject.toml、SKILL.md、README、web/ 文件头与 web/deck.js 的 CONTRACT 只允许与之相等，由 export.py --doctor 逐项比对，运行时再比对 Deck.contract）。更早契约的说明只作为历史，见 x-history。",
+ "x-skill-version": "43.0.0",
+ "x-contract-version": "43",
  "x-contract-min": 33,
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "$id": "https://github.com/cpikeo/ppt-visual-art-director/schemas/deck.schema.json",
- "title": "PPT Visual Art Director · deck contract v41",
+ "title": "PPT Visual Art Director · deck contract v43",
  "description": "唯一数据契约：画幅（只允许 16:9 · 1280×720）、deck-meta、DOM 提取表、图片资产简报。Python（pptx_engine.validate_*）与浏览器脚本（web/extract.js）按同一结构读写。",
  "$defs": {
   "canvas": {
@@ -54,8 +54,8 @@
     },
     "schema_version": {
      "type": "string",
-     "pattern": "^(3[3-9]|4[01])(\\.\\d+){0,2}$",
-     "description": "可省略（= 当前契约 41，不做版本推断）；写了必须在 33–41 之内，否则拒绝并要求按 ops.md 迁移表升级"
+     "pattern": "^(3[3-9]|4[0-3])(\\.\\d+){0,2}$",
+     "description": "可省略（= 当前契约 43，不做版本推断）；写了必须在 33–43 之内（= x-contract-min – x-contract-version；pattern 与区间由 --doctor 逐值核对），否则拒绝并要求按 ops.md 迁移表升级"
     },
     "narrative": {
      "$ref": "#/$defs/narrative"
@@ -1171,7 +1171,7 @@
     },
     "budget": {
      "type": "object",
-     "description": "资源预算与降级。on_exceed：degrade（缺省：关景深 → 阴影贴图减半 → DPR=1，仍超则如实报告 over_budget）｜poster（直接降级为 poster）｜warn（只报告）。",
+     "description": "资源预算与降级。四个独立层级，互不冒充：几何（max_triangles）｜纹理（max_textures、max_texture_px）｜Draw Calls（max_draw_calls）｜GPU 渲染质量（max_render_px → 关景深 → 阴影贴图减半 → DPR=1）。on_exceed：degrade（缺省：几何 / 纹理张数 / Draw Calls 先调用作者的 degrade(level) 接口，超大纹理由运行时真实缩小；每一步都重新实测，无效步骤如实记录；仍超则有 poster 就降级为 poster，没有则保留 over_budget 记录）｜poster（任一资源超限直接降级为 poster）｜warn（只报告，不降级）。降级记录在 Scene3D.stats(el).budget_log，并随冻结回报进入导出报告。",
      "properties": {
       "dpr_max": {
        "type": "number",
@@ -1215,6 +1215,17 @@
         "poster",
         "warn"
        ]
+      },
+      "max_render_px": {
+       "type": "integer",
+       "minimum": 1,
+       "description": "GPU 渲染质量层：绘制缓冲像素数上限（宽×高×DPR²）。超出时按 关景深 → 阴影贴图减半 → DPR=1 降级；这一层不影响几何 / 纹理 / Draw Calls 的统计，也不被用来宣称它们已下降。"
+      },
+      "lod_max": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 5,
+       "description": "作者降级接口 author.degrade({level, tier, over, usage, budget}, ctx) 的最大级数（缺省 3）。level 单调递增；返回 false / undefined = 作者声明无法再降。"
       }
      },
      "additionalProperties": false
@@ -2376,6 +2387,39 @@
       "null"
      ],
      "description": "poster 取证（页内 probePoster）：src / natural[w,h] / box[w,h] / scene_box / scale / crop / hash / grid(16×9×RGB) / ack；Python 以整页截图区域比对补充 RENDER 证据（报告 Finding.evidence.poster_shot）"
+    },
+    "budget": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "description": "v43：场景资源预算回报（Scene3D.stats 的预算子集）：status ok｜degraded｜over｜poster｜warn；usage{triangles,textures,texture_px,draw_calls,render_px}；over_budget[]（未解决的超限）；log[]（逐步降级：tier / step / before / after / effective）。",
+     "properties": {
+      "status": {
+       "enum": [
+        "ok",
+        "degraded",
+        "over",
+        "poster",
+        "warn"
+       ]
+      },
+      "usage": {
+       "type": "object"
+      },
+      "over_budget": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "log": {
+       "type": "array",
+       "items": {
+        "type": "object"
+       }
+      }
+     }
     }
    },
    "required": [
@@ -2667,6 +2711,11 @@
   "dependencies": "pyproject.toml（python-pptx / lxml / Pillow / Playwright ↔ Chromium 精确锁定）；不在此处重复版本号"
  },
  "x-history": [
+  {
+   "contract": 42,
+   "status": "superseded",
+   "note": "v42：scene 子对象 Schema 封闭化；poster 取证。已知缺陷（v43 修复）：schema_version 的 pattern 仍写 33–41，v42 稿件自身不合法；scene.js 的 max_triangles / max_textures / max_texture_px 只报告不降级，降级阶梯（关景深 / 阴影减半 / DPR）不改变三角面、纹理与 Draw Calls，却被当作应对手段；chart 表格字号（14 px）低于 craft.md 的信息性文字下限；craft.md 行距数值分散在两处且不一致。"
+  },
   {
    "contract": 41,
    "status": "superseded",

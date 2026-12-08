@@ -156,7 +156,9 @@ NOTE / 披露：`W-ASSET` `W-ASSET-LEGACY` `W-FX` `W-RASTER` `W-SEAM` `W-BLEED` 
 | `E-POSTER` | BLOCK | 场景已降级为 poster，但 `<img data-scene-for>` 缺失或未加载（降级后区域为空） |
 | `W-POSTER-UNVERIFIED` | UNVERIFIED | poster 证据不全：不可见 / 尺寸不足 / 分辨率过低 / 不稳定 / 纯色 / 整页截图区域缺失、空白或与原图不符 |
 | `W-SCENE-DEGRADED` | NOTE | 场景以 poster 呈现：画面是静态图，3D 渲染未被验证（与 `FREEZE-PROVEN` 并存，不矛盾） |
-| `W-SCENE-BUDGET` | NOTE | 3D 场景未声明 `budget.max_triangles` |
+| `W-SCENE-BUDGET-DEGRADED` | NOTE | 场景预算降级：有实测下降的步骤数 / 无效步骤数 / 实测 usage（`freeze.scenes[].budget`） |
+| `W-SCENE-OVERBUDGET` | NOTE | 场景仍超预算（`over`）、因超限降级为 poster、或 `on_exceed=warn`：超预算记录保留，不被降级掩盖 |
+| `W-SCENE-BUDGET` | NOTE | 3D 场景未声明 `budget.max_triangles`（几何层无预算；其余层各自声明） |
 | `W-FREEZE-CANCELLED` | UNVERIFIED | 冻结任务被取消或超时，迟到回报已丢弃 |
 | `TERMINAL-CONSISTENT` | PASS | 自然播放终态 = Reduced Motion 终态 = Export 截图 |
 | `W-TERMINAL-DIFF` / `W-TERMINAL-PLAYBACK` | UNVERIFIED | 三个终态有差异 / 播放终点不确定或检查未完成 |
@@ -168,7 +170,7 @@ NOTE / 披露：`W-ASSET` `W-ASSET-LEGACY` `W-FX` `W-RASTER` `W-SEAM` `W-BLEED` 
 
 ## 十、发行与版本
 **正式包只含**：`SKILL.md`、`README.md`、`LICENSE`、`pyproject.toml`、`references/`（8 份）、`schemas/`（2 份）、`scripts/`（3 个 .py）、`web/`（5 个运行时文件 + 唯一模板）。不含 tests、qa、案例、示例、fixtures、eval、benchmark、截图、报告、字体、图片、视频、3D 模型。新增任何文件须证明：运行必需、现有文件无法承载、不产生重复职责、不增加依赖、不违背轻量化。
-**版本与契约号不在其他文件手写**：发行版本 = `deck.schema.json` 的 `x-skill-version`（`pptx_engine.__version__`、SKILL.md、README、pyproject、`web/` 文件头必须相等）；契约号 = `x-contract-version` = `pptx_engine.CONTRACT_VERSION` = `web/deck.js` 的 `CONTRACT`；兼容下限 = `x-contract-min`。`deck-meta.schema_version` 可省略，写了必须落在兼容下限与当前契约号之间。`schemas/asset_types.json` 的契约号与 Schema 相等，发行前人工核对。依赖与 Chromium 基准只在 `pyproject.toml`；升级流程见该文件注释。
+**版本与契约号不在其他文件手写**：发行版本 = `deck.schema.json` 的 `x-skill-version`（`pptx_engine.__version__`、SKILL.md、README、pyproject、`web/` 文件头必须相等）；契约号 = `x-contract-version` = `pptx_engine.CONTRACT_VERSION` = `web/deck.js` 的 `CONTRACT`；兼容下限 = `x-contract-min`。`deck-meta.schema_version` 可省略，写了必须落在兼容下限与当前契约号之间；Schema 的 `pattern` 与该区间由 `--doctor` 逐值核对（v42 曾漏写 42）。`--doctor` 另核对：asset_types 契约号、web/ 的 version 字面量、README 当前发行记录、Schema budget 字段 = scene.js 实际读取字段、诊断码枚举 = `DeckPage.DIAG`、chart 表格字号 ≥ 信息性文字下限、行距数值只在 craft.md 总表出现。`schemas/asset_types.json` 的契约号与 Schema 相等，发行前人工核对。依赖与 Chromium 基准只在 `pyproject.toml`；升级流程见该文件注释。
 **发行前核对（人工）**：`--doctor` 退出 0｜Python 源文件 = 3｜`references/` = 8 份｜README 文件树 = Git 跟踪文件｜无上述禁入文件。核对的是文件事实；PowerPoint 实机、目标机字体、投影效果仍是 [人] 与 UNVERIFIED。
 
 ## 十一、本地预览与导出服务（`serve`）

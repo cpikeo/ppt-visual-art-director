@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · web/scene.js · 42.0.0 —— data-scene → Three.js 的唯一运行时（无外部依赖；THREE 由 deck 目录内的库传入）。
+/* PPT Visual Art Director · web/scene.js · 43.0.0 —— data-scene → Three.js 的唯一运行时（无外部依赖；THREE 由 deck 目录内的库传入）。
    data-scene JSON 是单一事实来源（契约：schemas/deck.schema.json#/$defs/scene，字段与本文件一一对应，未知字段会被 Schema 拒绝）：
    镜头（透视 / 正交 · 焦距 · 关键帧轨迹 · 景深）、光源、PBR 材质、环境光、雾（空间透视）、DPR 与资源预算都从它读取；作者只写几何体（build）与对象运动（update(t)）。
    draw(t) 是 t 的纯函数：自然播放终点 ≡ Reduced Motion ≡ Export 由构造保证（没有随机数、时钟或累积状态；景深核为固定采样盘）。
@@ -6,7 +6,12 @@
      Intent  = motion.intent；Trigger = motion.trigger（运行时 / 控制器）；State = idle｜live｜playing｜paused｜ended｜frozen｜released｜poster｜disposed（data-scene-state）；
      Update  = draw(t)；Settle = freeze(slide, ctx) 绘制 freeze.t 并回报 {t}（ACK）；Verify = deck.js 帧级采样（SETTLED）与导出器截图（RENDER），三者互相独立。
    生命周期：懒创建 → replay / seek / freeze / pause / play → release（可重建）→ dispose（终结）；
-   降级阶梯（budget.on_exceed = degrade，缺省）：关景深 → 阴影贴图减半 → DPR 降到 1 → 仍超预算则报告 over_budget；on_exceed = poster 则直接降级为 poster。
+   预算四层（互不冒充，每一步降级后都重新实测，无效步骤如实记录在 stats.budget_log）：
+     几何（max_triangles：实测可见 Mesh 三角面，含 Instanced 数量与 drawRange）｜纹理（max_textures 张数、max_texture_px 最长边：超大纹理由运行时真实缩小，张数只能由作者减少）｜
+     Draw Calls（max_draw_calls：含阴影 pass，探测帧实测）｜GPU 渲染质量（max_render_px：每帧写入像素 = 主缓冲 ×（景深 2 遍）+ 阴影贴图像素；关景深 → 阴影贴图减半 → DPR=1）。
+   DPR / 阴影 / 景深只降低 GPU 渲染质量，**不会**被当作三角面、纹理张数或 Draw Calls 的降级手段。无法自动优化的资源必须由作者降级接口
+     author.degrade({ level, tiers, over, usage, budget }, ctx)（level 1..budget.lod_max，缺省 3；返回 true = 已降级，false / undefined = 无法再降；可返回 Promise）完成；
+     仍超限：on_exceed = degrade 且声明了 poster → 降级为真实 poster；没有 poster → 保留 over_budget 记录继续渲染；on_exceed = poster → 超限即 poster；warn → 只报告。
    WebGL 不可用 / 上下文丢失 / 构建失败 / 预算超限 → 真实 poster（<img>，已 decode 并回报尺寸，不是隐藏 canvas）。
    URL ?scene-poster（或 ?scene-poster=id1,id2）强制 poster：用于真实验证降级链路。
    用法：Scene3D.mount(el, THREE, { build(ctx) { …建几何体，返回 state… }, update(t, state, ctx) { …只依赖 t… } });
@@ -85,10 +90,11 @@ function mount(el, THREE, author = {}) {
   const cam = sc.camera || {}, ortho = cam.projection === 'orthographic';
   const dur = +(sc.motion && sc.motion.duration_s) || 0, loop = !!(sc.motion && sc.motion.loop);
   const freezeT = sc.freeze && typeof sc.freeze.t === 'number' ? sc.freeze.t : numOrNull(el.dataset.freezeT) != null ? +el.dataset.freezeT : dur;   // freeze.t ＞ data-freeze-t ＞ 动画终点
-  const budget = sc.budget || {}, onExceed = budget.on_exceed || 'degrade', wantDof = !!cam.dof && !ortho;
-  const inst = { id, el, canvas, sc, seq: ++SEQ, ready: false, disposed: false, mode: 'idle', poster: false, why: null, T: 0, raf: 0, t0: 0, off: 0, resolve: null, gen: 0, last: 0, st: null, R: null, S: null, C: null, env: null, ctx: null, texCache: new Map(), matCache: new Map(), building: null,
-    dprMax: Math.min(+budget.dpr_max || 2, 2), shadowSize: +budget.shadow_map || 2048, dofOn: wantDof, D: null, asp: 16 / 9, posterInfo: null, posterReady: null, checked: false,
-    stats: { builds: 0, releases: 0, triangles: 0, draw_calls: 0, textures: 0, geometries: 0, dpr: 1, dof: cam.dof ? (ortho ? 'unsupported-ortho' : 'pending') : 'off', degraded: [], over_budget: [] } };
+  const budget = sc.budget || {}, onExceed = budget.on_exceed || 'degrade', wantDof = !!cam.dof && !ortho, LODMAX = Math.max(1, Math.min(5, Math.floor(+budget.lod_max) || 3));
+  const BASE = { dprMax: Math.min(+budget.dpr_max || 2, 2), shadowSize: +budget.shadow_map || 2048 };   // 每次（重）建都从声明值出发，不继承上一次的降级结果
+  const inst = { id, el, canvas, sc, seq: ++SEQ, ready: false, disposed: false, mode: 'idle', poster: false, why: null, T: 0, raf: 0, t0: 0, off: 0, resolve: null, gen: 0, epoch: 0, last: 0, st: null, R: null, S: null, C: null, env: null, ctx: null, texCache: new Map(), matCache: new Map(), building: null,
+    dprMax: BASE.dprMax, shadowSize: BASE.shadowSize, dofOn: wantDof, D: null, asp: 16 / 9, posterInfo: null, posterReady: null, usage: null,
+    stats: { builds: 0, releases: 0, triangles: 0, draw_calls: 0, textures: 0, texture_px: 0, render_px: 0, geometries: 0, dpr: 1, dof: cam.dof ? (ortho ? 'unsupported-ortho' : 'pending') : 'off', degraded: [], over_budget: [], budget_log: [], lod: 0 } };
 
   const stop = () => { if (inst.raf) cancelAnimationFrame(inst.raf); inst.raf = 0; if (inst.mode === 'playing') inst.mode = 'paused'; };
   const settleResolve = () => { const r = inst.resolve; inst.resolve = null; if (r) r(); };
@@ -110,7 +116,7 @@ function mount(el, THREE, author = {}) {
       : (img.decode ? img.decode() : new Promise((res, rej) => { img.onload = res; img.onerror = rej; })).then(() => (inst.posterInfo = info(img)), (e) => (inst.posterInfo = info(img, String((e && e.message) || 'decode-failed'))));
     canvas.style.visibility = 'hidden'; el.setAttribute('data-scene-state', 'poster'); el.setAttribute('data-scene-why', why);
     try { console.warn(`[scene ${id}] 降级为 poster：${why}`); } catch (_) {}      // 声明过的降级是 warn，不是运行时错误；由导出器逐场景取证
-    release(true);
+    release(true, true);
   };
 
   const gradientEnv = (env) => {                    // 程序化环境光（lighting.env.kind = gradient）：天顶 / 地平 / 地面三段渐变，给金属提供可信的反射对象
@@ -133,9 +139,10 @@ function mount(el, THREE, author = {}) {
   const loadTexture = (assetId) => {                // assets[]：按 id 引用，实例内只加载一次；id 不存在 = 明确报错，不静默回退
     if (inst.texCache.has(assetId)) return inst.texCache.get(assetId);
     const a = (sc.assets || []).find((x) => x.id === assetId); if (!a) throw new Error(`scene ${id}：assets[] 中没有 ${assetId}`);
+    const ep = inst.epoch;                           // 异步加载完成时若实例已 release / dispose（epoch 已变），立即释放纹理，避免泄漏与写入已拆除的实例
     const p = new Promise((res, rej) => new THREE.TextureLoader().load(a.src, (t) => {
+      if (ep !== inst.epoch || inst.disposed) { t.dispose(); rej(new Error('纹理加载完成时场景已释放：' + a.src)); return; }
       if (a.kind === 'color-texture') t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = Math.min(8, inst.R ? inst.R.capabilities.getMaxAnisotropy() : 1);
-      const px = Math.max(t.image.width || 0, t.image.height || 0); if (budget.max_texture_px && px > budget.max_texture_px) inst.stats.over_budget.push('max_texture_px:' + assetId);
       res(t); }, undefined, () => rej(new Error('纹理加载失败：' + a.src))));
     inst.texCache.set(assetId, p); return p;
   };
@@ -182,47 +189,129 @@ function mount(el, THREE, author = {}) {
     inst.stats.dpr = dpr; inst.R.setPixelRatio(dpr); inst.R.setSize(w, h, false); inst.asp = w / h;
     if (inst.D) { inst.D.rt.setSize(Math.round(w * dpr), Math.round(h * dpr)); inst.D.mat.uniforms.hpx.value = h * dpr; inst.D.mat.uniforms.texel.value.set(1 / (w * dpr), 1 / (h * dpr)); }
   };
-  const degrade = (why) => {                        // 降级阶梯：每次只退一级并记录；返回是否还有可退的级
-    const g = inst.stats.degraded;
-    if (inst.dofOn && inst.D) { inst.dofOn = false; g.push('dof-off:' + why); inst.stats.dof = 'degraded'; }
+  /* ───────── 资源预算（四层，互不冒充）─────────
+     usage()  = 对场景图与渲染器的实测（可见 Mesh 三角面 / 唯一纹理 / 纹理最长边 / 探测帧 Draw Calls / 每帧写入像素），不是对声明的复述。
+     overOf() = 用声明的上限判定；返回超限项名（max_*）。 */
+  const imgPx = (t) => { const im = t && t.image; return im ? Math.max(im.width || im.videoWidth || 0, im.height || im.videoHeight || 0) : 0; };
+  const fillPx = () => { if (!inst.R) return 0; const c = inst.R.domElement; return Math.round(c.width * c.height * (inst.dofOn && inst.D ? 2 : 1) + (inst.R.shadowMap.enabled ? inst.shadowSize * inst.shadowSize : 0)); };
+  const sceneTextures = () => {
+    const set = new Set(), add = (t) => { if (t && t.isTexture) set.add(t); };
+    inst.S.traverse((o) => { const m = o.material; if (m) [].concat(m).forEach((x) => { if (x) Object.keys(x).forEach((k) => add(x[k])); }); });
+    add(inst.S.background); return set;                     // 环境光 PMREM 为运行时内部资源，不计入作者纹理预算
+  };
+  const usage = () => {
+    let tri = 0; const geos = new Set();
+    inst.S.traverseVisible((o) => {
+      if (!o.isMesh || !o.geometry) return; const g = o.geometry; geos.add(g);
+      const full = g.index ? g.index.count : g.attributes.position ? g.attributes.position.count : 0, dr = g.drawRange || { start: 0, count: Infinity };
+      tri += Math.max(0, Math.min(full - dr.start, dr.count)) / 3 * (o.isInstancedMesh ? o.count : 1);
+    });
+    const texs = sceneTextures(); let px = 0; texs.forEach((t) => { px = Math.max(px, imgPx(t)); });
+    return { triangles: Math.round(tri), geometries: geos.size, textures: texs.size, texture_px: px, draw_calls: inst.stats.draw_calls, render_px: fillPx() };
+  };
+  const probeDraw = (u) => {                         // Draw Calls 只有渲染后才知道：在 t=0 与 freeze.t 各渲一帧取最大值（author.update 是 t 的纯函数）
+    let m = 0; for (const t of new Set([0, freezeT])) { if (author.update) author.update(t, inst.st, inst.ctx); render(t); m = Math.max(m, inst.stats.draw_calls); }
+    u.draw_calls = m; return u;
+  };
+  const measureAll = () => probeDraw(usage());
+  const LIMIT = { max_triangles: 'triangles', max_textures: 'textures', max_texture_px: 'texture_px', max_draw_calls: 'draw_calls', max_render_px: 'render_px' };
+  const overOf = (u) => Object.keys(LIMIT).filter((k) => budget[k] != null && u[LIMIT[k]] > budget[k]);
+  const TIER = { max_triangles: 'geometry', max_textures: 'texture', max_texture_px: 'texture', max_draw_calls: 'draw_calls', max_render_px: 'gpu' };
+  const pick = (u, over) => Object.fromEntries(over.map((k) => [LIMIT[k], u[LIMIT[k]]]));
+  const note = (tier, step, before, after, over, extra) => { const eff = over.some((k) => after[LIMIT[k]] < before[LIMIT[k]]); inst.stats.budget_log.push({ tier, step, before: pick(before, over), after: pick(after, over), effective: eff, ...extra }); return eff; };
+  const shrinkTexture = (t, maxPx) => {              // 真实缩小纹理最长边（Canvas 重采样）；压缩 / 数据 / 立方 / 视频纹理无法重采样 → 返回 false 交给作者
+    const im = t.image, w = im && im.width, h = im && im.height, k = w && h ? maxPx / Math.max(w, h) : 1;
+    if (k >= 1 || t.isCompressedTexture || t.isDataTexture || t.isCubeTexture || t.isVideoTexture || t.isCanvasTexture) return false;
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    try { const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); } catch (_) { return false; }
+    t.image = c; t.generateMipmaps = true; t.needsUpdate = true; return [w, h, c.width, c.height];
+  };
+  const gpuStep = (why) => {                         // GPU 渲染质量层：每次只退一级，返回是否还有可退的级
+    const g = inst.stats.degraded, before = fillPx();
+    if (inst.dofOn && inst.D) { inst.dofOn = false; const D = inst.D; inst.D = null; D.rt.dispose(); D.depth.dispose(); D.mat.dispose(); D.quad.geometry.dispose(); inst.stats.dof = 'degraded'; g.push('dof-off:' + why); fit(); }
     else if (inst.shadowSize > 1024 && inst.R && inst.R.shadowMap.enabled) { inst.shadowSize = Math.max(1024, inst.shadowSize / 2); inst.S.traverse((o) => { if (o.isLight && o.shadow) { o.shadow.mapSize.set(inst.shadowSize, inst.shadowSize); if (o.shadow.map) { o.shadow.map.dispose(); o.shadow.map = null; } } }); g.push('shadow-map:' + inst.shadowSize); }
-    else if (inst.dprMax > 1) { inst.dprMax = 1; fit(); g.push('dpr:1'); }
-    else return false;
-    return true;
+    else if (inst.dprMax > 1 && inst.stats.dpr > 1) { inst.dprMax = 1; fit(); g.push('dpr:1'); }
+    else return null;
+    return { before, after: fillPx(), step: g[g.length - 1] };
   };
-  const measure = () => {
-    let tri = 0; const geos = new Set(); inst.S.traverse((o) => { if (o.isMesh && o.geometry) { geos.add(o.geometry); const g = o.geometry; tri += (g.index ? g.index.count : g.attributes.position.count) / 3; } });
-    inst.stats.triangles = Math.round(tri); inst.stats.geometries = geos.size; inst.stats.textures = inst.texCache.size;
-    const over = inst.stats.over_budget.filter((x) => /^max_texture_px/.test(x));
-    if (budget.max_triangles && tri > budget.max_triangles) over.push('max_triangles');
-    if (budget.max_textures && inst.texCache.size > budget.max_textures) over.push('max_textures');
-    inst.stats.over_budget = over; el.setAttribute('data-scene-budget', over.length ? 'over:' + over.join(',') : 'ok');
-    return over;
+  /* 预算闭环：实测 → 判定 → 降级（逐层、逐步重测）→ 记录。返回 null（继续）或 poster 原因。必须在 inst.R / S / C / ctx 就绪、author.build 完成后调用。 */
+  async function fitBudget(ep) {
+    const log = inst.stats.budget_log, alive = () => ep === inst.epoch && !inst.disposed && !inst.poster && inst.S;
+    let u = usage(), over = overOf(u);
+    if (over.includes('max_texture_px') && onExceed !== 'warn' && onExceed !== 'poster') {      // 纹理层：运行时可真实完成（缩小到上限），在首次渲染（GPU 上传）之前
+      const before = { ...u }; let n = 0, last = null;
+      sceneTextures().forEach((t) => { if (imgPx(t) > budget.max_texture_px) { const r = shrinkTexture(t, budget.max_texture_px); if (r) { n++; last = r; } } });
+      u = usage(); note('texture', `downscale:${n}`, before, u, ['max_texture_px'], { detail: last ? `${last[0]}×${last[1]}→${last[2]}×${last[3]}` : null }); over = overOf(u);
+    }
+    u = probeDraw(u); over = overOf(u); inst.usage = u;
+    const res = () => over.filter((k) => TIER[k] !== 'gpu');
+    if (over.length && onExceed === 'poster' && res().length) return 'over-budget:' + res().join(',');
+    if (over.length && onExceed === 'degrade') {
+      for (let lvl = 1; lvl <= LODMAX && res().length; lvl++) {        // 作者降级接口：几何 / 纹理张数 / Draw Calls / 作者创建的超大纹理（运行时无法缩小者）
+        if (!author.degrade) { log.push({ tier: [...new Set(res().map((k) => TIER[k]))], step: 'author-degrade:missing', before: pick(u, res()), after: pick(u, res()), effective: false, why: '没有提供 author.degrade：运行时无法自动减少该类资源' }); break; }
+        const before = u, ov = res(); let r;
+        try { r = await author.degrade({ level: lvl, tiers: [...new Set(ov.map((k) => TIER[k]))], over: ov.slice(), usage: { ...u }, budget }, inst.ctx); } catch (e) { log.push({ tier: 'author', step: `author-degrade:L${lvl}`, effective: false, why: 'threw:' + (e && e.message) }); break; }
+        if (!alive()) return null;
+        if (!r) { log.push({ tier: [...new Set(ov.map((k) => TIER[k]))], step: `author-degrade:L${lvl}`, before: pick(u, ov), after: pick(u, ov), effective: false, why: 'declined' }); break; }
+        u = measureAll(); over = overOf(u); inst.usage = u; inst.stats.lod = lvl; note([...new Set(ov.map((k) => TIER[k]))], `author-degrade:L${lvl}`, before, u, ov);
+      }
+      if (alive() && over.includes('max_draw_calls')) {                      // Draw Calls：运行时唯一能做且可实测的一步 = 关闭阴影投射（阴影 pass 的绘制会计入 Draw Calls）；没有实测下降就还原
+        const cs = []; inst.S.traverse((o) => { if (o.isMesh && o.castShadow) cs.push(o); });
+        if (cs.length) {
+          const before = u; cs.forEach((o) => { o.castShadow = false; }); const u2 = measureAll();
+          if (u2.draw_calls < before.draw_calls) { u = u2; over = overOf(u); inst.usage = u; inst.stats.degraded.push('shadow-casters-off:draw-calls'); note('draw_calls', 'shadow-casters-off', before, u, ['max_draw_calls']); }
+          else { cs.forEach((o) => { o.castShadow = true; }); note('draw_calls', 'shadow-casters-off(reverted)', before, u2, ['max_draw_calls']); measureAll(); }
+        }
+      }
+      for (let n = 0; alive() && over.includes('max_render_px') && n < 4; n++) {        // GPU 渲染质量层：只对 max_render_px 生效
+        const s = gpuStep('render-px'); if (!s) break;
+        u = usage(); u.draw_calls = inst.stats.draw_calls; over = overOf(u); inst.usage = u;
+        inst.stats.budget_log.push({ tier: 'gpu', step: s.step, before: { render_px: s.before }, after: { render_px: s.after }, effective: s.after < s.before });
+      }
+    }                                                  // warn：只报告（over_budget 与 usage 照常记录），不降级、不改 poster
+    if (onExceed === 'degrade' && res().length && sc.poster) { inst.stats.over_budget = over; return 'over-budget-unresolved:' + res().join(','); }   // 仍超限且声明了 poster：用真实 poster，保留超预算记录
+    inst.stats.over_budget = over; return null;
+  }
+  const budgetReport = () => {
+    const ob = inst.stats.over_budget, eff = inst.stats.budget_log.some((x) => x.effective) || inst.stats.degraded.length > 0;
+    const status = inst.poster && /^over-budget/.test(inst.why || '') ? 'poster' : ob.length ? (onExceed === 'warn' ? 'warn' : 'over') : eff ? 'degraded' : 'ok';
+    return { status, usage: inst.usage ? { ...inst.usage } : null, over_budget: ob.slice(), log: inst.stats.budget_log.map((x) => ({ ...x })) };
   };
+  const publishBudget = () => { const b = budgetReport(); const s = inst.stats; if (inst.usage) { s.triangles = inst.usage.triangles; s.textures = inst.usage.textures; s.texture_px = inst.usage.texture_px; s.geometries = inst.usage.geometries; s.render_px = inst.usage.render_px; }
+    el.setAttribute('data-scene-budget', b.status === 'ok' ? 'ok' : b.status === 'degraded' ? 'degraded' : `${b.status === 'poster' ? 'poster' : b.status === 'warn' ? 'warn' : 'over'}:${(b.over_budget.length ? b.over_budget : ['unresolved']).join(',')}`); return b; };
+  const disposeTree = (S) => { if (!S) return; S.traverse((o) => { if (o.geometry) o.geometry.dispose(); const m = o.material; if (m) [].concat(m).forEach((x) => { Object.keys(x).forEach((k) => { if (x[k] && x[k].isTexture) x[k].dispose(); }); x.dispose(); }); }); };
   const onLost = (e) => { e.preventDefault(); poster('context-lost'); };
 
   async function ensure() {                          // 懒创建；并发调用共享同一个 Promise（禁止重复创建场景 / 重复加载资源）
     if (inst.disposed) throw new Error(`scene ${id} 已 dispose`);
     if (inst.poster) return false; if (inst.ready) return true; if (inst.building) return inst.building;
     inst.building = (async () => {
+      const ep = inst.epoch; let S0 = null;
+      const gone = () => inst.disposed || ep !== inst.epoch || inst.poster;     // 构建期间被 dispose / release / 降级为 poster：放弃，并释放已创建的资源
       try {
         if (forced(id)) { poster('forced-poster'); return false; }
         for (const o of [...LIVE]) if (LIVE.size >= MAX_LIVE && o !== inst && o.mode !== 'playing') o.release();
+        Object.assign(inst, BASE); inst.dofOn = wantDof && inst.stats.dof !== 'unavailable'; inst.usage = null;    // 重建 = 重新走一遍预算与降级阶梯，不继承上一次的降级结果
+        inst.stats.degraded = []; inst.stats.budget_log = []; inst.stats.over_budget = []; inst.stats.lod = 0;
         let R; try { R = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: budget.power || 'high-performance' }); } catch (e) { poster('webgl-unavailable'); return false; }
+        inst.R = R;                                   // 先登记再检查：任何失败路径都由 release() 统一释放，不留 GPU 上下文
+        canvas.addEventListener('webglcontextlost', onLost);
         if (!R || !R.getContext || R.getContext().isContextLost()) { poster('webgl-unavailable'); return false; }
-        inst.R = R; R.outputColorSpace = THREE.SRGBColorSpace; R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = (sc.lighting && sc.lighting.exposure) || 1; R.info.autoReset = false;
+        R.outputColorSpace = THREE.SRGBColorSpace; R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = (sc.lighting && sc.lighting.exposure) || 1; R.info.autoReset = false;
         R.shadowMap.enabled = !!(sc.lighting && sc.lighting.key); R.shadowMap.type = THREE.PCFSoftShadowMap; R.setClearColor((sc.background && sc.background.color) || '#101114', 1);
-        inst.S = new THREE.Scene(); const near = cam.near || .1, far = cam.far || 200;
+        inst.S = S0 = new THREE.Scene(); const near = cam.near || .1, far = cam.far || 200;
         inst.C = ortho ? new THREE.OrthographicCamera(-1, 1, 1, -1, near, far) : new THREE.PerspectiveCamera(35, 16 / 9, near, far);
         if (inst.dofOn) dofSetup(); fit(); lights();
         const ctx = { THREE, scene: inst.S, camera: inst.C, renderer: R, sc, id, canvas, mat: makeMat, texture: loadTexture, budget, cameraAt: (t) => cameraAt(sc, t) };
         inst.ctx = ctx; inst.st = author.build ? await author.build(ctx) : null;
-        if (inst.disposed) return false;
-        const over = measure();
-        if (over.length && onExceed === 'poster') { poster('over-budget:' + over.join(',')); return false; }
+        if (gone()) { if (inst.disposed || ep !== inst.epoch) disposeTree(S0); return false; }
+        const why = await fitBudget(ep);
+        if (gone()) { if (inst.disposed || ep !== inst.epoch) disposeTree(S0); return false; }
+        publishBudget();
+        if (why) { poster(why); publishBudget(); return false; }
         inst.ready = true; inst.stats.builds++; LIVE.add(inst); el.setAttribute('data-scene-state', 'live');
-        canvas.addEventListener('webglcontextlost', onLost); return true;
-      } catch (e) { poster('build-failed:' + (e && e.message)); return false; }
+        return true;
+      } catch (e) { if (!inst.disposed && ep === inst.epoch) poster('build-failed:' + (e && e.message)); else disposeTree(S0); return false; }
       finally { inst.building = null; }
     })();
     return inst.building;
@@ -244,16 +333,8 @@ function mount(el, THREE, author = {}) {
   function draw(t) {                                 // 纯函数：同一个 t 得到同一帧；没有随机数、时钟或累积状态
     if (!inst.ready || inst.poster) return false;
     inst.T = t; if (author.update) author.update(t, inst.st, inst.ctx);
-    render(t);
-    if (!inst.checked) {                             // 首帧后核对 draw call 预算（构建期无法得知）；超限则沿降级阶梯退一级并重画
-      inst.checked = true;
-      if (budget.max_draw_calls && inst.stats.draw_calls > budget.max_draw_calls) {
-        inst.stats.over_budget.push('max_draw_calls'); el.setAttribute('data-scene-budget', 'over:' + inst.stats.over_budget.join(','));
-        if (onExceed === 'poster') { poster('over-budget:max_draw_calls'); return false; }
-        if (onExceed === 'degrade') { while (inst.stats.draw_calls > budget.max_draw_calls && degrade('draw-calls')) render(t); }
-      }
-    }
-    inst.last = performance.now(); return true;
+    render(t);          // 预算已在 ensure() 的 fitBudget 中闭环（构建后、首个对外帧之前）；逐帧不再重复判定
+        inst.last = performance.now(); return true;
   }
   function tick(now) {
     if (inst.mode !== 'playing') return;
@@ -262,23 +343,24 @@ function mount(el, THREE, author = {}) {
     else if (t >= dur) { draw(dur); if (inst.ready) inst.mode = 'ended'; inst.raf = 0; settleResolve(); return; }   // 一次性场景在终点停止渲染，不留无限循环
     draw(t); if (inst.mode === 'playing') inst.raf = requestAnimationFrame(tick);
   }
-  function release(quiet) {                          // 释放 GPU 资源但保留实例：下次 replay / freeze 会重建
-    stop(); const R = inst.R; if (!R && !inst.S) return;
+  function release(quiet, hard) {                    // 释放 GPU 资源但保留实例：下次 replay / freeze 会重建。hard（poster / dispose）才强制丢弃 WebGL 上下文；
+                                                     // 软释放保留空闲上下文供同一 canvas 重建复用——forceContextLoss 之后同一 canvas 再也拿不到可用上下文（v42 的重建会因此静默落入 poster）
+    stop(); const R = inst.R; inst.epoch++; if (!R && !inst.S) return;             // epoch 递增：迟到的异步纹理 / 构建回报会发现自己已过期并自行释放
     canvas.removeEventListener('webglcontextlost', onLost);
-    if (inst.S) inst.S.traverse((o) => { if (o.geometry) o.geometry.dispose(); const m = o.material; if (m) [].concat(m).forEach((x) => { Object.keys(x).forEach((k) => { if (x[k] && x[k].isTexture) x[k].dispose(); }); x.dispose(); }); });
+    disposeTree(inst.S);
     inst.matCache.forEach((m) => m.dispose()); inst.matCache.clear();
     inst.texCache.forEach((p) => p.then((t) => t.dispose(), () => {})); inst.texCache.clear();
     if (inst.env) { inst.env.dispose(); inst.env = null; }
     if (inst.D) { inst.D.rt.dispose(); inst.D.depth.dispose(); inst.D.mat.dispose(); inst.D.quad.geometry.dispose(); inst.D = null; }
     if (author.dispose && inst.st) { try { author.dispose(inst.st, inst.ctx); } catch (_) {} }
-    if (R) { R.dispose(); try { R.forceContextLoss(); } catch (_) {} }
-    inst.R = inst.S = inst.C = inst.ctx = inst.st = null; inst.ready = false; inst.checked = false; inst.mode = 'idle'; LIVE.delete(inst); inst.stats.releases++; settleResolve();
-    inst.dofOn = wantDof && inst.stats.dof !== 'unavailable';   // 重建时重新走一遍降级阶梯，而不是继承上一次的降级结果
+    if (R) { R.dispose(); if (hard) { try { R.forceContextLoss(); } catch (_) {} } }
+    inst.R = inst.S = inst.C = inst.ctx = inst.st = null; inst.ready = false; inst.mode = 'idle'; LIVE.delete(inst); inst.stats.releases++; settleResolve();
+    Object.assign(inst, BASE); inst.dofOn = wantDof && inst.stats.dof !== 'unavailable';   // 重建时重新走一遍降级阶梯，而不是继承上一次的降级结果
     if (!quiet && !inst.poster) el.setAttribute('data-scene-state', 'released');
   }
-  function dispose() { if (inst.disposed) return; inst.disposed = true; release(true); REG.delete(el); el.setAttribute('data-scene-state', 'disposed'); }
+  function dispose() { if (inst.disposed) return; inst.disposed = true; release(true, true); REG.delete(el); el.setAttribute('data-scene-state', 'disposed'); }
 
-  const posterAck = async (t, dead) => { await inst.posterReady; return dead() ? null : { t, fallback: 'poster', why: inst.why, poster: inst.posterInfo }; };
+  const posterAck = async (t, dead) => { await inst.posterReady; return dead() ? null : { t, fallback: 'poster', why: inst.why, poster: inst.posterInfo, budget: budgetReport() }; };
   const ctl = {
     pause() { if (inst.mode === 'playing') { inst.off = inst.T; stop(); } },
     play() { if (inst.mode === 'paused' && inst.ready) { inst.mode = 'playing'; inst.t0 = performance.now(); inst.off = inst.T; inst.raf = requestAnimationFrame(tick); } },
@@ -304,12 +386,12 @@ function mount(el, THREE, author = {}) {
       const ok = await ensure(); if (dead()) return null;
       if (!ok) { if (inst.poster) return posterAck(t, dead); throw new Error(`scene ${id} 无法创建`); }   // poster 已 decode：回报加载结果，ACK 不早于图片就绪
       draw(t); if (inst.poster) return posterAck(t, dead);                                            // 首帧预算判定改为 poster
-      inst.mode = 'frozen'; return { t };
+      inst.mode = 'frozen'; return { t, budget: budgetReport() };
     },
     dispose() { dispose(); },
   };
   inst.draw = draw; inst.release = release; inst.dispose = dispose; inst.ensure = ensure; inst.ctl = ctl;
-  inst.getStats = () => ({ ...inst.stats, state: el.getAttribute('data-scene-state'), live: LIVE.size, mode: inst.mode, poster: inst.poster, why: inst.why, poster_info: inst.posterInfo, freeze_t: freezeT });
+  inst.getStats = () => ({ ...inst.stats, budget: budgetReport(), state: el.getAttribute('data-scene-state'), live: LIVE.size, mode: inst.mode, poster: inst.poster, why: inst.why, poster_info: inst.posterInfo, freeze_t: freezeT });
   REG.set(el, inst);
   el.setAttribute('data-scene-state', 'idle');
   const reg = () => window.Deck.registerMotion(el, ctl, { scene: id });
@@ -317,5 +399,5 @@ function mount(el, THREE, author = {}) {
   return inst;
 }
 
-window.Scene3D = { mount, cameraAt, kelvin, fovFromFocal, focalFromFov, cocPx, ease, get live() { return LIVE.size; }, get maxLive() { return MAX_LIVE; }, stats: (el) => (REG.get(el) ? REG.get(el).getStats() : null), instance: (el) => REG.get(el) || null, version: '42.0.0' };
+window.Scene3D = { mount, cameraAt, kelvin, fovFromFocal, focalFromFov, cocPx, ease, get live() { return LIVE.size; }, get maxLive() { return MAX_LIVE; }, stats: (el) => (REG.get(el) ? REG.get(el).getStats() : null), instance: (el) => REG.get(el) || null, version: '43.0.0' };
 })();

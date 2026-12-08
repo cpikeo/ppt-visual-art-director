@@ -45,6 +45,14 @@ GSAP、Three.js/WebGL、Canvas、视频、动态图表都可自由使用；库�
 | **局部图像（披露）**：`canvas` `video` `iframe` 内联 `svg`、SVG 图片、`background-image`、径向/多层渐变、`::before/::after`、`box-shadow`（仅阴影环）、`filter` / `mix-blend-mode` / `clip-path` / `mask`、复杂 `transform`、渐变文字 | 隔离截图的透明 PNG，名称 `dk-raster:<原因>`，写入报告 `disclosures` |
 | **不导出（披露）**：`text-shadow`、`backdrop-filter`、inset 阴影、动画与转场 | 保留可见部分，报告 `W-FX` |
 
+**对照细则（HTML → 可编辑 PPTX；[机] 为导出报告可核对，其余为已知边界）**
+| 项 | 对应关系 | 边界 / 披露 |
+| --- | --- | --- |
+| 图片裁切 | `object-fit` / `object-position` / 祖先 `overflow` 裁剪 → `srcRect`（5 位小数，`vis` 相对完整绘制盒的 l/t/r/b） | [机] 可回读；无法解析的 `object-position` 回退 50% 50% 并报 `W-OBJPOS-UNPARSED` |
+| 透明度 | 元素与祖先 `opacity` 连乘 → 文字 / 填充 / 边框 alpha；图片 → `a:alphaModFix` | 渐变各色标 alpha 逐个相乘；`mix-blend-mode` 不可原生，走局部图像 |
+| 渐变 | 单个 `linear-gradient`（角度、色标位置 %/px）→ `a:gradFill` | 径向 / 多层 / 渐变文字 / `background-image` = 局部图像（报告 `W-RASTER`） |
+| 表格 | 单元格字号 = 单元格内真实 run 字号（px×0.75）；合并、填充、边框逐格写入并 OOXML 回读 | 低于信息性文字下限 → `W-TYPE-SIZE`（“表格：”前缀）；`chart.js` 的 table 型图表为 19 px，不低于下限 |
+| 字体 | 字体栈按 `ops.md` 映射到 `latin` / `ea` 字体名 | 映射有损，目标机字体未实测 = UNVERIFIED（`FONT-SUBSTITUTION`）；PowerPoint 重新断行 |
 整页单图冒充可编辑页 = `E-FAKE-EDITABLE`（BLOCK）。栈序按 z-index/定位近似，复杂叠放请用截图复看。`object-position` 支持关键字（1–4 值）、`%`、`px`、`calc()`，无法解析 = `W-OBJPOS-UNPARSED`（披露）。
 
 ## 五、图表（`chart.js`，唯一颜色实现）
@@ -53,7 +61,7 @@ GSAP、Three.js/WebGL、Canvas、视频、动态图表都可自由使用；库�
 ## 六、三维场景契约（`data-scene`；Schema：`deck.schema.json#/$defs/scene`）
 `canvas`（或其容器）上写 `data-scene='{json}'`，**脚本与 Python 读同一份 JSON / Schema**（`deck.schema.json#/$defs/scene`）。必填 `id`、`freeze`（`strategy` `t`）、`poster`（相对 deck 的静态后备图）；其余按需（`camera.range_deg` ≤ 45｜`lighting.key.dir` 写光向｜`layers`｜`material[]`｜`motion` 及 `motion.md` 契约字段）。
 规则：`freeze.strategy` 必须等于元素 `data-freeze`（否则 `E-SCENE` BLOCK）；`poster` 必须真实存在且 ≥ 640×360、比例接近 16:9（否则 `W-SCENE-POSTER` UNVERIFIED）；`camera.focal_mm` 与 `fov` 必须一致、`camera.path.t` 严格递增、正交不得配 `dof`（`E-SCENE` BLOCK）；`motion.to` 是完整可读终态；离页必须停 rAF；导出与 reduced-motion 只渲染 `freeze.t` 那一帧并实现 `DKExport.settle`。机器另核对 `W-SCENE-FREEZE`、`W-SCENE-LIGHT/CAMERA/LOOP/BUDGET/TERMINAL`。Schema 对 `scene` 及其 `camera / lighting / material / budget / assets / fog / background` 是**封闭**的（`additionalProperties:false`）：运行时读取的每个字段都有定义，不再允许用未知字段承载契约。
-**运行时 `web/scene.js`（`window.Scene3D`）**：`Scene3D.mount(el, THREE, {build(ctx), update(t, state, ctx)})` 读取同一份 `data-scene` JSON（透视 / 正交镜头、焦距、关键帧、景深、光源、PBR 材质、环境光、雾、DPR 与资源预算）；作者只写几何体（`build`）与 `t` 的纯函数 `update`。WebGL 不可用、上下文丢失、构建失败或预算超限回退 `poster`（真实 `<img data-scene-for>`，取证协议见 `motion.md` 八），逐场景调用 `Deck.registerMotion(el, ctl, {scene:id})`；`THREE` 由 deck 目录内的库传入，`scene.js` 不联网。**作者负责**：离页停渲染循环、不重复加载模型与纹理、DPR 上限（建议 `min(devicePixelRatio, 2)`）、中文文字留在 2D 层、poster 取自 `--screenshots` 的真实终态帧。字段声明、代码实现、真实运行验证是三件事。
+**运行时 `web/scene.js`（`window.Scene3D`）**：`Scene3D.mount(el, THREE, {build(ctx), update(t, state, ctx)})` 读取同一份 `data-scene` JSON（透视 / 正交镜头、焦距、关键帧、景深、光源、PBR 材质、环境光、雾、DPR 与资源预算）；作者只写几何体（`build`）与 `t` 的纯函数 `update`。预算（几何 / 纹理 / Draw Calls / GPU 渲染质量四层）见 `motion.md` 七·附，作者降级接口为 `mount(el, THREE, {build, update, degrade})`；WebGL 不可用、上下文丢失、构建失败或预算仍超限回退 `poster`（真实 `<img data-scene-for>`，取证协议见 `motion.md` 八），逐场景调用 `Deck.registerMotion(el, ctl, {scene:id})`；`THREE` 由 deck 目录内的库传入，`scene.js` 不联网。**作者负责**：离页停渲染循环、不重复加载模型与纹理、DPR 上限（建议 `min(devicePixelRatio, 2)`）、中文文字留在 2D 层、poster 取自 `--screenshots` 的真实终态帧。字段声明、代码实现、真实运行验证是三件事。
 
 ## 当前契约（工程协议只写在这一节，与其他文件冲突时以本节与 `schemas/deck.schema.json` 为准）
 诊断码清单见 `ops.md`；数据形状见 `schemas/deck.schema.json#/$defs/freeze_record`。

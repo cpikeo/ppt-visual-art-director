@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · chart runtime 42.0.0
+/* PPT Visual Art Director · chart runtime 43.0.0
    [data-chart='{"kind":"bar|line|area|pie|donut|table", ...}'] → inline SVG（内部画布 640×360，16:9）。
    颜色解析只在这里发生（唯一实现）：chart.color_map ＞ deck-meta.brief.system.color_system.data（按稳定 id）＞ palette 位置色。
    解析结果写入 host.dataset.dkResolved；可编辑 PPTX 导出读取该结果生成原生图表，Python 不再复算一份颜色规则。
@@ -7,7 +7,7 @@
   'use strict';
   const NS = 'http://www.w3.org/2000/svg', W = 640, H = 360, MIN_CONTRAST = 1.5;
   const PALETTE = ['#E0592A', '#2F6F8F', '#C9A227', '#5B8C5A', '#7A5C9E', '#B5475B'];
-  const FS = { legend: 20, axis: 20, label: 20, table: 14 };   // v34：640 画布按约 0.96 缩放，20 → 约 19 px（14 pt 注释下限）；v33 的 14 → 约 13 px，低于 craft.md 的下限
+  const FS = { legend: 20, axis: 20, label: 20, table: 19 };   // SVG 标签：640 画布按约 0.96 缩放，20 → 约 19 px；HTML 表格不缩放，直接用 px：19 px = 14.25 pt ≥ craft.md 总表·信息性文字下限（14 pt = 18.67 px）。曾为 14 px = 10.5 pt，与自身规范冲突；--doctor 核对 table × 0.75 ≥ 14
   let META = {}; try { META = JSON.parse(document.getElementById('deck-meta')?.textContent || '{}'); } catch (_) { /* 无 meta：用默认色 */ }
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const fmt = (v, u) => Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }) + (u || '');
