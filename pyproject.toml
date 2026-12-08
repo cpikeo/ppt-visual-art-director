@@ -1,5 +1,5 @@
-# 依赖与运行环境基准的唯一来源（v41）。其他文件（README / SKILL / ops）只引用本文件，不再重复版本号。
-# 发行版本号、契约号的权威在 schemas/deck.schema.json（x-skill-version / x-contract-version）；本文件 version 必须与之相等（独立 QA lint 比对）。
+# 依赖与运行环境基准的唯一来源。其他文件（README / SKILL / ops）只引用本文件，不再重复版本号。
+# 发行版本号、契约号的权威在 schemas/deck.schema.json（x-skill-version / x-contract-version）；本文件 version 必须与之相等（`export.py --doctor` 比对）。
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
@@ -10,8 +10,13 @@ version = "41.0.0"
 description = "HTML 为唯一创作源的演示导出：可编辑 PPTX、图像型 PPTX、PDF。唯一画幅 16:9（1280×720）。"
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.10,<3.13"
-# 精确锁定：发行环境可复现。升级任一项 = 修改本表 + 重跑独立 QA（qa/ 在正式包之外）。
+requires-python = ">=3.10,<3.15"
+# 精确锁定：发行环境可复现；不得把任何精确版本改成 >= / ~= / 区间。依赖升级流程（顺序不可颠倒）：
+#   1. 先在目标 Python 版本上验证该精确版本的安装能力（pip install 全部锁定项）；
+#   2. 再调整具体依赖版本（仍写精确版本）；
+#   3. 重新核对 Playwright 与 Chromium 的对应关系（下方 runtime 表）；
+#   4. 用真实 Chromium 重跑 python scripts/export.py all web/template.html 与 --doctor，通过后才算升级完成。
+# 若某锁定依赖不能支持 Python 3.13 / 3.14，必须如实报告依赖名称、版本、安装错误与可行替代方案，不得静默替换。
 dependencies = [
   "python-pptx==1.0.2",
   "lxml==6.2.1",

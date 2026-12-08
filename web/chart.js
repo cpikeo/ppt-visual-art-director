@@ -21,7 +21,9 @@
   function resolve(c, host) {
     const d = c.data || {}, kind = c.kind, byCat = kind === 'pie' || kind === 'donut';
     const items = byCat ? (d.categories || []).map(String) : (d.series || []).map((s) => String(s.name));
-    const palette = (c.palette?.length ? c.palette : META.palette?.length ? META.palette : PALETTE).map((x) => String(x).toUpperCase());
+    const custom = c.palette?.length ? c.palette : META.palette?.length ? META.palette : null;   // 作者自定义 palette；null = 内置 PALETTE
+    const palette = (custom || PALETTE).map((x) => String(x).toUpperCase());
+    let defaultUsed = false;       // 真正取用了内置 PALETTE 的位置色（color_map / color_system.data / 自定义 palette 都不算）
     const cs = META.brief?.system?.color_system?.data;
     const idMap = cs ? (byCat ? cs.category_map : cs.series_map) || {} : {};
     const ids = byCat ? d.category_ids || [] : (d.series || []).map((s) => s.id);
@@ -33,7 +35,7 @@
         if (id == null || id === '') issues.push(`${n}: 色彩系统按身份取色，缺 ${byCat ? 'category_ids' : 'series.id'}`);
         else if (!idMap[id]) issues.push(`${n}(${id}): color_system.data 中没有该 id`);
         else color_map[n] = String(idMap[id]).toUpperCase();
-      } else color_map[n] = palette[i % palette.length];
+      } else { color_map[n] = palette[i % palette.length]; if (!custom) defaultUsed = true; }
     });
     const multi = (d.series || []).length > 1;
     const units = [...new Set((d.series || []).map((s) => s.unit).filter(Boolean))];
@@ -41,7 +43,7 @@
     const va = c.value_axis || {};
     const axis_min = va.min ?? (['bar', 'line', 'area'].includes(kind) && vals.length && Math.min(...vals) >= 0 ? 0 : null);
     return { kind, items, color_map, issues, legend: c.legend ?? (byCat || multi), data_labels: c.data_labels ?? (byCat || (kind === 'bar' && !multi)),
-      unit: c.unit || (units.length === 1 ? units[0] : ''), axis_min, axis_max: va.max ?? null, horizontal: !!c.horizontal, surface: surface(host) };
+      unit: c.unit || (units.length === 1 ? units[0] : ''), axis_min, axis_max: va.max ?? null, horizontal: !!c.horizontal, surface: surface(host), default_palette_used: defaultUsed };
   }
   const svg = (host, inner, title) => { host.innerHTML = `<svg xmlns="${NS}" viewBox="0 0 ${W} ${H}" width="100%" height="100%" role="img" aria-label="${esc(title || '图表')}" style="font-family:inherit">${inner}</svg>`; };
   const legend = (R, x, y0, ink) => R.items.map((n, i) => `<rect x="${x}" y="${y0 + i * 28}" width="14" height="14" fill="${R.color_map[n]}"/><text x="${x + 22}" y="${y0 + 12 + i * 28}" font-size="${FS.legend}" fill="${ink}">${esc(n)}</text>`).join('');

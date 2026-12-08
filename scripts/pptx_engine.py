@@ -36,7 +36,19 @@ CONTRACT_VERSION = _AUTH["c"]
 CONTRACT_MIN = _AUTH["m"]
 FUSIONS = ("bleed", "cross", "occlude", "edge", "figure")   # data-fusion：全幅出血｜跨边界｜前景遮挡｜有意的明确边界｜摄影与图表融合；Schema $defs.fusion_mode 同名
 BLEED_PX, SEAM_DL = 10, 12.0                  # 近出血容差（px）；图像边缘两侧明度台阶 ΔL* 阈值（经验阈值：只报告可测量事实，不评价美丑）
-ROLES = ("open", "build", "turn", "breathe", "hold", "close")   # Story Spine 页面角色（开放字符串：非标准值只提示）
+def _page_enums() -> Dict[str, Tuple[str, ...]]:
+    """页面属性枚举的唯一来源：Schema 中同时声明 role / density / weight / motion 的页面记录（Python 前置校验与 Schema 同源）。"""
+    defs = json.loads((Path(__file__).resolve().parent.parent / "schemas" / "deck.schema.json").read_text("utf-8"))["$defs"]
+    keys = ("role", "density", "weight", "motion")
+    for d in defs.values():
+        p = d.get("properties", {}) if isinstance(d, dict) else {}
+        if all(isinstance(p.get(k), dict) and "enum" in p[k] for k in keys):
+            return {f"data-{k}": tuple(v for v in p[k]["enum"] if v is not None) for k in keys}
+    raise RuntimeError("schemas/deck.schema.json 中找不到页面属性枚举（role / density / weight / motion）")
+
+
+PAGE_ENUMS = _page_enums()                    # data-role / data-density / data-weight / data-motion 的合法值（browser.py 加载期前置校验使用）
+ROLES = PAGE_ENUMS["data-role"]               # Story Spine 页面角色（枚举，非法值在加载期 E-SCHEMA）
 
 CANVAS_W, CANVAS_H = 1280, 720          # 唯一画布（px）
 EMU_PER_PX = 9525                        # 1px = 0.75pt = 9525 EMU
@@ -436,6 +448,14 @@ def check_legibility(doc: dict, png: bytes) -> Tuple[List[Finding], dict]:
     rec = {"min_pt": round(min_pt, 1) if min_pt is not None else None, "below_14pt": len(small), "low_contrast": len(low),
            "table_min_pt": round(tmin_pt, 1) if tmin_pt is not None else None, "table_below_14pt": tbl_small, "table_low_contrast": tbl_low, "table_cells": cell_rows}
     return out, rec
+
+
+def check_charts(doc: dict) -> List[Finding]:
+    """图表诊断：web/chart.js 的解析结果带 default_palette_used（真正使用了内置 PALETTE，且没有 color_map / color_system.data / 自定义 palette）时给 NOTE，不阻断导出。"""
+    n = sum(1 for x in doc["nodes"] if x["kind"] == "chart" and (x.get("resolved") or {}).get("default_palette_used") is True)
+    if not n:
+        return []
+    return [Finding("W-CHART-DEFAULT-PALETTE", "NOTE", "使用了默认色板，craft.md 禁止直接套用。", f"slide {doc['index'] + 1}", {"charts": n})]
 
 
 def check_scenes(doc: dict) -> List[Finding]:

@@ -221,7 +221,7 @@
     "edge",
     "figure"
    ],
-   "description": "v37 data-fusion：全幅出血｜跨边界｜前景遮挡｜有意的明确边界（抑制 W-SEAM）｜摄影与图表融合。常量与 pptx_engine.FUSIONS 同名，qa/check-contract.mjs 核对"
+   "description": "v37 data-fusion：全幅出血｜跨边界｜前景遮挡｜有意的明确边界（抑制 W-SEAM）｜摄影与图表融合。常量与 pptx_engine.FUSIONS 同名"
   },
   "run": {
    "type": "object",
@@ -1708,11 +1708,16 @@
      "type": "string"
     },
     "role": {
-     "type": [
-      "string",
-      "null"
+     "enum": [
+      "open",
+      "build",
+      "turn",
+      "breathe",
+      "hold",
+      "close",
+      null
      ],
-     "description": "叙事角色 open|build|turn|breathe|hold|close；开放字符串（允许扩展），非标准值只产生 W-STORY 提示"
+     "description": "叙事角色（data-role）：唯一枚举 open|build|turn|breathe|hold|close；非法值在加载期前置校验为 E-SCHEMA（退出码 2）"
     },
     "claim": {
      "type": [

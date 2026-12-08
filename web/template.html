@@ -2,27 +2,46 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>标题</title>
+<title>【待作者定义】标题</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<!-- 画幅：16:9 · 1280×720（唯一）。不要写 deck-meta.page；写了也只能是 1280×720。 -->
+<!-- 画幅：16:9 · 1280×720（唯一）。不要写 deck-meta.page；写了也只能是 1280×720。
+     本文件是冷启动入口：只提供结构与合法占位，不是风格模板，也不是案例。凡标「待作者定义」的字段都是占位，不是事实；须从真实内容推导后整体替换。 -->
 <script type="application/json" id="deck-meta">
-{"title":"标题","audience":"","goal":"","core_claim":"",
- "narrative":{"problem":"","insight":"","refutable_by":"","evidence":[],"gaps":[],"decision":""},
- "space_fusion":{"space_concept":"","light":"","material":"","color_world":"","identity":""}}
+{"title":"【待作者定义】标题",
+ "audience":"【待作者定义】受众（未声明时的默认假设见 SKILL.md，并写入第 1 页 aside.notes）",
+ "goal":"【待作者定义】本稿要让受众形成的判断或行动",
+ "core_claim":"【待作者定义】一句可被反驳的核心主张",
+ "narrative":{"problem":"【待作者定义】观众此刻要解决或判断的问题",
+  "insight":"【待作者定义】观众原以为什么 → 证据说明什么 → 差距在哪",
+  "refutable_by":"【待作者定义】什么证据会推翻核心主张",
+  "evidence":[],
+  "gaps":[{"topic":"【待作者定义】信息缺口","assumption":"【待作者定义】采用的最小假设","impact":"【待作者定义】影响哪条结论"}],
+  "decision":"【待作者定义】要观众带走的决定"},
+ "visual_concept":{"idea":"【待作者定义】由洞察推出的一句话概念",
+  "metaphor":"【待作者定义】数据或论点与画面的同构关系",
+  "default_avoided":"【待作者定义】行业默认视觉及如何避开",
+  "rejected":[{"direction":"【待作者定义】被淘汰方向 A","reason":"【待作者定义】淘汰的是什么关系"},
+              {"direction":"【待作者定义】被淘汰方向 B","reason":"【待作者定义】淘汰的是什么关系"}]},
+ "space_fusion":{"space_concept":"【待作者定义】","light":"【待作者定义】","material":"【待作者定义】","color_world":"【待作者定义】","identity":"【待作者定义】"}}
 </script>
 <style>
-  /* 中文字体随稿提供（OFL 子集生成命令见 examples/minimal/fonts/README.md）：把子集放进 deck 目录后取消注释
-  @font-face{font-family:"Noto Sans SC";font-weight:400;src:url("fonts/NotoSansSC-Regular.subset.woff2") format("woff2")}
-  @font-face{font-family:"Noto Sans SC";font-weight:700;src:url("fonts/NotoSansSC-Bold.subset.woff2") format("woff2")} */
-  :root{--dk-font:"Noto Sans SC","Microsoft YaHei",sans-serif}
-  .slide{font-family:var(--dk-font);background:#0d1226;color:#f3f0e8}
+  /* 字体随稿提供（用户稿件资源，不是 Skill 包依赖）：获取、OFL 许可与子集化命令见 references/ops.md 字体章节。
+     把子集放进 deck 自己的 fonts 目录后取消注释，字重只用 400 / 600：
+  @font-face{font-family:"Noto Sans SC";font-weight:400;src:url("fonts/NotoSansSC-400.subset.woff2") format("woff2")}
+  @font-face{font-family:"Noto Sans SC";font-weight:600;src:url("fonts/NotoSansSC-600.subset.woff2") format("woff2")}
+  @font-face{font-family:"Noto Serif SC";font-weight:600;src:url("fonts/NotoSerifSC-600.subset.woff2") format("woff2")} */
+  /* 以下颜色为中性占位，占位，须由本稿概念推导，不得沿用 */
+  :root{--dk-font:"Noto Sans SC","Microsoft YaHei",sans-serif;
+        --dk-serif:"Source Han Serif SC","Noto Serif SC","Noto Serif CJK SC","Songti SC","SimSun",serif;
+        --dk-bg:#f4f4f4;--dk-ink:#222222;--dk-accent:#666666}   /* 占位，须由本稿概念推导，不得沿用 */
+  .slide{font-family:var(--dk-font);font-weight:400;background:var(--dk-bg);color:var(--dk-ink)}
   .abs{position:absolute}
-  .slide h1,.slide h2{line-break:strict;font-feature-settings:"palt" 0}   /* 观点标题：用 <br> 主动断行（PPTX 与 HTML 断行一致），不依赖 text-wrap:balance */
+  .slide h1,.slide h2{font-family:var(--dk-serif);font-weight:600;line-break:strict;font-feature-settings:"palt" 0}   /* 观点标题：用 <br> 主动断行（PPTX 与 HTML 断行一致），不依赖 text-wrap:balance */
   .nb{white-space:nowrap}                                               /* 数字+单位、英文词组整体不拆：<span class="nb">41%</span> */
   .num{font-variant-numeric:tabular-nums lining-nums}
-  table.t{border-collapse:collapse;width:1088px;font-size:24px}                       /* 表格：细横线、数字右对齐；斑马纹规则见 craft.md 总表 */
-  table.t th,table.t td{padding:14px 18px;border-bottom:1px solid rgba(243,240,232,.28);background:transparent}
-  table.t th{text-align:left;font-size:20px;border-bottom:2px solid #f3f0e8}
+  table.t{border-collapse:collapse;width:1088px;font-size:24px}                       /* 表格：细横线、数字右对齐；斑马纹规则见 references/craft.md 总表 */
+  table.t th,table.t td{padding:14px 18px;border-bottom:1px solid rgba(34,34,34,.28);background:transparent}
+  table.t th{text-align:left;font-size:20px;border-bottom:2px solid var(--dk-ink)}
   table.t .r{text-align:right}
 </style>
 <script src="web/chart.js"></script>
@@ -33,35 +52,39 @@
 <body>
 <main class="deck">
   <!-- 视觉主体｜信息重心｜读路｜主导对比｜空间职责｜与前后页关系｜动静 -->
-  <section class="slide" data-role="open" data-claim="本页唯一核心信息" data-density="low" data-weight="heavy" data-motion="stillness" data-transition="fade">
-    <h1 class="abs" style="left:96px;top:260px;width:900px;margin:0;font-size:72px;line-height:88px">标题</h1>
-    <aside class="notes">备注</aside>
+  <section class="slide" data-role="open" data-claim="【占位】第 1 页的唯一核心信息" data-density="low" data-weight="medium" data-motion="stillness">
+    <h1 class="abs" style="left:96px;top:260px;width:900px;margin:0;font-size:72px;line-height:88px">【待作者定义】标题</h1>
+    <aside class="notes">默认假设：【待作者定义：受众、目标、页数、放映环境】；尚未由委托方确认，后续以真实需求为准。七问答案与概念由作者填写。</aside>
   </section>
 
-  <!-- 图表：data-chart；示例/假设数据必须在图注标明；容器取 16:9 才不会被等比缩小 -->
-  <section class="slide" data-role="build" data-claim="第二页的唯一核心信息" data-density="medium" data-weight="medium" data-motion="stillness" data-transition="fade">
+  <!-- 图表：data-chart；示例/假设数据必须在图注标明；容器取 16:9 才不会被等比缩小。
+       此处刻意不写 color_map / color_system.data / palette：保留默认色板场景，导出报告会给出 W-CHART-DEFAULT-PALETTE（NOTE，不阻断）；作者定义色彩系统后该提示消失。 -->
+  <section class="slide" data-role="build" data-claim="【占位】第 2 页的唯一核心信息" data-density="medium" data-weight="medium" data-motion="stillness">
     <h2 class="abs" style="left:96px;top:72px;width:1088px;margin:0;font-size:48px;line-height:60px">标题写观点，不写话题</h2>
     <div class="abs" style="left:96px;top:176px;width:704px;height:396px"
          data-chart='{"kind":"bar","unit":"%","legend":false,"data_labels":true,"value_axis":{"min":0,"max":100},"data":{"categories":["A","B"],"category_ids":["a","b"],"series":[{"id":"s1","name":"系列","values":[40,60],"unit":"%"}]}}'></div>
-    <div class="abs" style="left:96px;top:600px;width:1088px;font-size:20px">示例数据 · 单位 % · 口径：…</div>
+    <div class="abs" style="left:96px;top:600px;width:1088px;font-size:20px">占位数据，非真实统计 · 单位 % · 口径：【待作者定义】</div>
   </section>
 
-  <!-- 表格：原生 <table> → 原生 PPTX 表格；单元格自带背景，字号 ≥ 14 pt -->
-  <section class="slide" data-role="build" data-claim="第三页的唯一核心信息" data-density="medium" data-weight="medium" data-motion="stillness" data-transition="fade">
+  <!-- 表格：原生 <table> → 原生 PPTX 表格；单元格自带背景，字号不低于信息性文字下限（craft.md 总表） -->
+  <section class="slide" data-role="turn" data-claim="【占位】第 3 页的唯一核心信息" data-density="medium" data-weight="heavy" data-motion="stillness">
     <table class="abs t" style="left:96px;top:188px">
       <thead><tr><th>类别</th><th class="r">数值</th></tr></thead>
       <tbody><tr><td>甲</td><td class="r num">12.5%</td></tr><tr><td>乙</td><td class="r num">8.0%</td></tr></tbody>
     </table>
   </section>
 
+  <section class="slide" data-role="close" data-claim="【占位】第 4 页的唯一核心信息" data-density="low" data-weight="light" data-motion="stillness">
+    <h2 class="abs" style="left:96px;top:260px;width:900px;margin:0;font-size:48px;line-height:60px">【待作者定义】回扣核心主张</h2>
+  </section>
+
   <!-- 图片登记：每张 <img> 写 data-asset（来源、权利、是否作证据）；生成图不得作为证据（E-ASSET）；权利缺失 = W-RIGHTS UNVERIFIED。
-       页级融合声明 data-fusion="bleed|cross|occlude|edge|figure"（写在 <section> 上，非枚举值 = W-FUSION）。
-       <img class="abs" src="assets/photo.jpg" alt="…" style="left:0;top:0;width:1280px;height:720px;object-fit:cover"
+       页级融合声明 data-fusion="bleed|cross|occlude|edge|figure"（写在 section 上，非枚举值 = W-FUSION）。
+       <img class="abs" src="【用户稿件的图片路径】" alt="…" style="left:0;top:0;width:1280px;height:720px;object-fit:cover"
             data-asset='{"source":"…","reference":"…","used_as_evidence":false,"rights":"…","notes":"…"}'> -->
 
   <!-- 三维 / 动态场景：data-scene（必填 id / freeze / poster）+ data-freeze，并在 deck:ready 里逐场景 Deck.registerMotion(el, {pause, play, replay, freeze}, {scene:id})；
-       freeze 必须绘制 freeze.t 帧并 return {t}。完整可运行的 canvas 示例见 examples/minimal/deck.html 第 5 页；
-       用 Three.js 时再加载 web/scene.js 并 Scene3D.mount(el, THREE, {build, update})（契约见 references/web.md）。 -->
+       freeze 必须绘制 freeze.t 帧并 return {t}；用 Three.js 时再加载 web/scene.js 并 Scene3D.mount(el, THREE, {build, update})（契约见 references/web.md）。 -->
 </main>
 <!-- Presentation：直接打开；Design：?design；Export：由 scripts/export.py 使用（?export）。
      Three.js / Canvas / 视频：声明 data-freeze，并在需要时实现 window.DKExport.settle(i, slideEl)。 -->

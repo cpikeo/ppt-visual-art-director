@@ -144,6 +144,7 @@ def run(args: argparse.Namespace) -> int:
                 F["html"] += pe.validate_extract(doc)
                 F["html"] += pe.check_assets(doc)
                 F["html"] += pe.check_scenes(doc)
+                F["html"] += pe.check_charts(doc)
                 for p in doc["problems"]:
                     F["html"].append(Finding(p["code"], "BLOCK" if p["status"] == "BLOCK" else "NOTE", p["detail"], f"slide {i + 1}"))
                 for d in doc["disclosures"]:
