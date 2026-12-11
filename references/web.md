@@ -85,3 +85,7 @@ GSAP、Three.js/WebGL、Canvas、视频、动态图表都可自由使用；库�
 - **页面静止**：`Deck.whenIdle(i, {timeout})` → `{state: IDLE｜INDETERMINATE｜TIMEOUT｜NOT_APPLICABLE, remaining[], evidence[]}`，等待转场、有限 WAAPI、`replay()` 的 Promise、`motion.duration_s`、字体、图片与未决冻结；无限循环 = INDETERMINATE；超时 `E-IDLE-TIMEOUT`。帧级采样窗口（3 个采样、间隔 2 帧）判定 `settled`，export.py 再要求连续 3 张逐字节一致的截图（否则 `W-UNSTABLE`）。
 
 创作能力不因导出而受限；无法原生映射的元素按四局部栅格化或 `W-FX` 披露，不静默丢失。
+
+**3. 页面声明字段（v44 · Schema `$defs.extract` / `composition_relation`）**
+- 每页可选：`data-rhythm`（`order｜tension｜immersion｜detail｜transition`，枚举，非法值加载期 `E-SCHEMA`、退出码 2）、`data-relations`（空白分隔，词取自 `scale｜position｜boundary｜occlusion｜color｜space`，不重复；非法词同样 `E-SCHEMA`）。
+- 实现链路：`web/extract.js` 读取（`doc.rhythm` / `doc.relations`）→ `browser.py` 加载期前置校验（枚举读自 Schema）→ `export.py` 写入 `pages[].rhythm` / `pages[].relations` 与 `story.rhythm` / `story.relations` → `pptx_engine.check_story` 的 `W-RHYTHM`。`--doctor` 核对 Schema 页面字段都被 `extract.js` 读取（字段不得只声明不实现）。这两个字段不改变任何渲染与导出结果。

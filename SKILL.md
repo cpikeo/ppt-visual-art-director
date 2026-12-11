@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
 description: 制作、改稿或评审 PPT / PPTX / 幻灯片 / 演示文稿（路演、融资 BP、工作汇报、发布会、产品介绍、学术答辩、展览讲述、复盘）。先定受众、洞察与原创视觉概念，再做版式、中文排版、配色、图片与图像提示词、图表与动效；以 deck.html 为唯一源，导出可编辑 PPTX、图像型 PPTX 与 PDF（仅 16:9）。不做纯文案与 Word，不直接修改既有 PPTX（可读取其内容重做）。Use for slide decks, pitch decks, keynote-style presentations.
-version: 43.0.0
+version: 44.0.0
 ---
 
 # PPT 视觉艺术指导
@@ -18,7 +18,7 @@ version: 43.0.0
 | 任务 | 读 |
 | --- | --- |
 | 新建整稿 | `design.md` `space-fusion.md` `web.md` `motion.md`；有图加 `imagery.md`；图表/字体/配色加 `craft.md` |
-| 评审、专项 | `review.md`；背景割裂 `space-fusion.md`；动效 `motion.md`；配色/图表 `craft.md` |
+| 评审、专项 | `review.md`（含四层审视）；背景割裂 `space-fusion.md`；动效 `motion.md`；配色/图表 `craft.md` |
 | 导出、发行、字体、诊断码、读取既有 PPTX | `ops.md` |
 
 **输入不足时的默认假设**（不中途提问，按此推进）：
@@ -32,13 +32,13 @@ version: 43.0.0
 整稿：受众与目标 → 内容与洞察 → 品牌主张 → **原创概念** → 视觉世界（空间＋色彩＋图像语言）→ 视觉系统（字阶、网格、母题）→ 页面。每页：内容量 → 页面职责 → 信息秩序 → 空间关系 → 视觉形式；装不下先编辑内容，不压字号、不加容器。每页动笔前用一行 HTML 注释写七件事（`design.md` 五）。
 问题回到六层：①内容与信息架构 ②结构与主导关系 ③空间与节奏 ④排印与层级 ⑤图像与色彩 ⑥工艺与细节。局部阴影、渐变、换色不得掩盖上层问题；停止条件见 `review.md`。
 - **空间融合**（`space-fusion.md`）：背景、主体、材质、光线、文字、图表是同一个连续空间；`data-fusion` 声明，`W-SEAM` / `W-BLEED` 只报告可测量事实。
-- **构图**（`design.md`）：Field ＞ Line ＞ Type ＞ Box，不用卡片墙与均匀网格组织全部页面。
+- **构图**（`design.md`）：Field ＞ Line ＞ Type ＞ Box，不用卡片墙与均匀网格组织全部页面。**不规则构成**不是随机拼贴，而是用关系建立秩序：尺度｜位置｜边界｜遮挡｜色彩｜空间六种关系，整体先于局部、关系先于排列（`space-fusion.md` 五，`data-relations` 声明）；整稿用 秩序｜张力｜沉浸｜细节｜转场 五种页面节奏交替（`design.md` 五，`data-rhythm` 声明）。
 - **排印与色彩**（`craft.md`）：**全部排印数值只在 `craft.md`「排印参数总表」**；色彩是推导不是选板；字号以导出实况为准。
 - **图片与图表**（`imagery.md` `craft.md`）：图片承担 解释｜证明｜展示｜营造｜叙事 之一，承担不了就删；标题说发现，图呈现证据，图注说口径。
 - **反趋同**：把“高级、极简、未来感”转成决策（主体、组织、关系、光、材质、色彩分配、如何避开行业默认），见 `design.md`。
 
 ## 三、内容理解与 Story Spine（落点 `deck-meta`，细则见 `design.md` 三、四）
-顺序不可跳：Audience → Goal → Problem → Facts → Insight → Core Claim → Evidence → Gap → Decision → Story Spine。资料先分 事实｜推断｜观点｜未知；核心主张必须能被反驳（`narrative.refutable_by`）；所有 unknown 登记进 `narrative.gaps[]`。每页 `data-role`（open｜build｜turn｜breathe｜hold｜close）与唯一 `data-claim`；`data-density` low｜medium｜high、`data-weight` light｜medium｜heavy、`data-motion` stillness｜hybrid｜motion；非法枚举值 `E-SCHEMA`（退出码 2）。
+顺序不可跳：Audience → Goal → Problem → Facts → Insight → Core Claim → Evidence → Gap → Decision → Story Spine。资料先分 事实｜推断｜观点｜未知；核心主张必须能被反驳（`narrative.refutable_by`）；所有 unknown 登记进 `narrative.gaps[]`。每页 `data-role`（open｜build｜turn｜breathe｜hold｜close）与唯一 `data-claim`；`data-density` low｜medium｜high、`data-weight` light｜medium｜heavy、`data-motion` stillness｜hybrid｜motion；可选 `data-rhythm` order｜tension｜immersion｜detail｜transition、`data-relations`（scale｜position｜boundary｜occlusion｜color｜space，空白分隔）；非法枚举值 `E-SCHEMA`（退出码 2）。
 
 ## 四、HTML 与运行时（唯一详述处：`web.md`「当前契约」）
 Design `?design`｜Presentation（默认，完整动态）｜Export `?export`（确定性静态终态）。GSAP、Three.js、Canvas、视频都可用，但**PPTX/PDF 导出静态终态，不是 PowerPoint 原生动画（不支持）**。库、字体、素材放 deck 目录内，导出期不联网。动态场景用 `data-scene`、`Deck.registerMotion` 与 `Deck.settle` 的冻结证明；canvas/video/iframe 声明 `data-freeze`，否则 UNVERIFIED。

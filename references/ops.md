@@ -40,6 +40,8 @@ python scripts/export.py editable-pptx|image-pptx|pdf|all deck.html --out dist [
 `<name>.export-report.json`：工具版本、画布契约、浏览器版本、视口与 device_scale_factor、参数、deck 的 SHA-256 与本地资源哈希、逐页状态、三个任务各自的 findings、disclosures、字体映射、产物清单；受 Schema `$defs.report` 约束，不合规 = `E-REPORT`。`SHA256SUMS` 以磁盘实况为准，覆盖该名称下全部现存交付物与报告。`--screenshots` 把每页定格截图写到 `<out>/screenshots/`（与图像型 PPTX 嵌入图字节一致，供 [人] 视觉评审）。逐页 `stable_attempts` = 取得连续 3 张字节一致截图所用次数（最多 8 次；仍不稳定 = `W-UNSTABLE`）。局部图像逐项写入 `disclosures.W-RASTER`。设置 `SOURCE_DATE_EPOCH` 后，PPTX 时间戳与 PDF 的 CreationDate/ModDate 被固定，同一输入重复导出的可编辑 PPTX 与 PDF 字节一致；图像型 PPTX 依赖 Chromium 截图，跨次运行的字节一致只是观察结果，不是保证。
 **发布协议**：构建 → 验证 → 暂存（`.stage-<pid>/`）→ 统一提交；任何 BLOCK 或必要写入失败：不发布正式产物，清除上次遗留的同名旧产物；提交顺序：产物 → 报告 → 截图 → `SHA256SUMS`（最后；它存在 = 提交完成）。
 
+**发布是事务（v44）**：产物先在 `<out>/.stage-<pid>/` 暂存并验证，全部通过才提交；被替换或被清除的旧文件先移入暂存区备份，提交中途失败则撤销本次落盘文件并**还原旧文件**（`SHA256SUMS` 始终与磁盘一致），还原失败会逐项报告；`SHA256SUMS` 最后提交。`serve` 的下载接口对**即将发送的那份字节**计算 SHA-256 并与报告比对，校验与交付之间不再读第二次磁盘。
+
 ## 六、三条独立验证
 - **可编辑 PPTX**：zip/XML/关系完整；`sldSz` = 12192000×6858000 且无 `type`；页数；原生对象计数；无整页单图；字体映射；PowerPoint = UNVERIFIED。
 - **图像型 PPTX**：每页恰一张全幅 PNG、无文字对象、精确铺满无裁切；图像 ≥ 2560×1440 且精确 16:9；嵌入图 SHA-256 与 HTML 定格截图一致。
@@ -182,3 +184,4 @@ NOTE / 披露：`W-ASSET` `W-ASSET-LEGACY` `W-FX` `W-RASTER` `W-SEAM` `W-BLEED` 
 | `POST /api/export/<editable-pptx｜image-pptx｜pdf>` | 格式只取自路径白名单，请求体被忽略；需 `Origin` = 本服务、`X-DK-Token`；同时只跑一个导出，另一个得 409 |
 | `GET /download/<格式>?t=令牌` | 仅当本会话该格式 `done` 且非 BLOCK，且磁盘文件 SHA-256 与报告一致；`Content-Disposition: attachment`，正确 MIME，`X-DK-Verdict`、`X-DK-SHA256` |
 安全：只允许 `127.0.0.1/localhost/::1`；Host 白名单防 DNS rebinding；Origin + 令牌防跨站；响应 `no-store`、`nosniff`、`same-origin`。输出布局：每种格式一个子目录 `dist/<格式>/`（各自独立的报告与 `SHA256SUMS`）。失败语义：开始导出前先删除该格式的旧文件；BLOCK/InputError/浏览器不可用 → 422/422/503，无文件可下载；状态只在内存里，服务停止即失效。UNVERIFIED 照常下载但页面显示风险；PPTX 永远带 `POWERPOINT-RENDER` UNVERIFIED。
+**端口**：`--port 0` = 由系统分配（合法）；`1–65535` 为固定端口；其他值 = 输入错误（退出码 2）。服务绑定后回填真实端口并据此重建 Host 白名单，启动提示打印真实地址（IPv6 回环自动加方括号）。

@@ -51,15 +51,16 @@
 </head>
 <body>
 <main class="deck">
-  <!-- 视觉主体｜信息重心｜读路｜主导对比｜空间职责｜与前后页关系｜动静 -->
-  <section class="slide" data-role="open" data-claim="【占位】第 1 页的唯一核心信息" data-density="low" data-weight="medium" data-motion="stillness">
+  <!-- 视觉主体｜信息重心｜读路｜主导对比｜空间职责｜与前后页关系｜动静
+       data-rhythm（秩序 order｜张力 tension｜沉浸 immersion｜细节 detail｜转场 transition）与 data-relations（尺度 scale｜位置 position｜边界 boundary｜遮挡 occlusion｜色彩 color｜空间 space，一页 1–3 个主导关系）均可选；此处只是合法占位，须按本页内容与视觉概念重写，不要照抄。 -->
+  <section class="slide" data-role="open" data-claim="【占位】第 1 页的唯一核心信息" data-density="low" data-weight="medium" data-motion="stillness" data-rhythm="immersion" data-relations="scale space">
     <h1 class="abs" style="left:96px;top:260px;width:900px;margin:0;font-size:72px;line-height:88px">【待作者定义】标题</h1>
     <aside class="notes">默认假设：【待作者定义：受众、目标、页数、放映环境】；尚未由委托方确认，后续以真实需求为准。七问答案与概念由作者填写。</aside>
   </section>
 
   <!-- 图表：data-chart；示例/假设数据必须在图注标明；容器取 16:9 才不会被等比缩小。
        此处刻意不写 color_map / color_system.data / palette：保留默认色板场景，导出报告会给出 W-CHART-DEFAULT-PALETTE（NOTE，不阻断）；作者定义色彩系统后该提示消失。 -->
-  <section class="slide" data-role="build" data-claim="【占位】第 2 页的唯一核心信息" data-density="medium" data-weight="medium" data-motion="stillness">
+  <section class="slide" data-role="build" data-claim="【占位】第 2 页的唯一核心信息" data-density="medium" data-weight="medium" data-motion="stillness" data-rhythm="order" data-relations="position">
     <h2 class="abs" style="left:96px;top:72px;width:1088px;margin:0;font-size:48px;line-height:60px">标题写观点，不写话题</h2>
     <div class="abs" style="left:96px;top:176px;width:704px;height:396px"
          data-chart='{"kind":"bar","unit":"%","legend":false,"data_labels":true,"value_axis":{"min":0,"max":100},"data":{"categories":["A","B"],"category_ids":["a","b"],"series":[{"id":"s1","name":"系列","values":[40,60],"unit":"%"}]}}'></div>
@@ -67,14 +68,14 @@
   </section>
 
   <!-- 表格：原生 <table> → 原生 PPTX 表格；单元格自带背景，字号不低于信息性文字下限（craft.md 总表） -->
-  <section class="slide" data-role="turn" data-claim="【占位】第 3 页的唯一核心信息" data-density="medium" data-weight="heavy" data-motion="stillness">
+  <section class="slide" data-role="turn" data-claim="【占位】第 3 页的唯一核心信息" data-density="medium" data-weight="heavy" data-motion="stillness" data-rhythm="tension" data-relations="scale occlusion">
     <table class="abs t" style="left:96px;top:188px">
       <thead><tr><th>类别</th><th class="r">数值</th></tr></thead>
       <tbody><tr><td>甲</td><td class="r num">12.5%</td></tr><tr><td>乙</td><td class="r num">8.0%</td></tr></tbody>
     </table>
   </section>
 
-  <section class="slide" data-role="close" data-claim="【占位】第 4 页的唯一核心信息" data-density="low" data-weight="light" data-motion="stillness">
+  <section class="slide" data-role="close" data-claim="【占位】第 4 页的唯一核心信息" data-density="low" data-weight="light" data-motion="stillness" data-rhythm="transition" data-relations="space">
     <h2 class="abs" style="left:96px;top:260px;width:900px;margin:0;font-size:48px;line-height:60px">【待作者定义】回扣核心主张</h2>
   </section>
 

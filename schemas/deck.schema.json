@@ -1,11 +1,11 @@
 {
- "$comment": "PPT Visual Art Director 43.0.0 · contract 43。唯一权威来源：本文件顶层 x-skill-version / x-contract-version / x-contract-min（Python 在导入时读取；pyproject.toml、SKILL.md、README、web/ 文件头与 web/deck.js 的 CONTRACT 只允许与之相等，由 export.py --doctor 逐项比对，运行时再比对 Deck.contract）。更早契约的说明只作为历史，见 x-history。",
- "x-skill-version": "43.0.0",
- "x-contract-version": "43",
+ "$comment": "PPT Visual Art Director 44.0.0 · contract 44。唯一权威来源：本文件顶层 x-skill-version / x-contract-version / x-contract-min（Python 在导入时读取；pyproject.toml、SKILL.md、README、web/ 文件头与 web/deck.js 的 CONTRACT 只允许与之相等，由 export.py --doctor 逐项比对，运行时再比对 Deck.contract）。更早契约的说明只作为历史，见 x-history。",
+ "x-skill-version": "44.0.0",
+ "x-contract-version": "44",
  "x-contract-min": 33,
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "$id": "https://github.com/cpikeo/ppt-visual-art-director/schemas/deck.schema.json",
- "title": "PPT Visual Art Director · deck contract v43",
+ "title": "PPT Visual Art Director · deck contract v44",
  "description": "唯一数据契约：画幅（只允许 16:9 · 1280×720）、deck-meta、DOM 提取表、图片资产简报。Python（pptx_engine.validate_*）与浏览器脚本（web/extract.js）按同一结构读写。",
  "$defs": {
   "canvas": {
@@ -54,8 +54,8 @@
     },
     "schema_version": {
      "type": "string",
-     "pattern": "^(3[3-9]|4[0-3])(\\.\\d+){0,2}$",
-     "description": "可省略（= 当前契约 43，不做版本推断）；写了必须在 33–43 之内（= x-contract-min – x-contract-version；pattern 与区间由 --doctor 逐值核对），否则拒绝并要求按 ops.md 迁移表升级"
+     "pattern": "^(3[3-9]|4[0-4])(\\.\\d+){0,2}$",
+     "description": "可省略（= 当前契约 44，不做版本推断）；写了必须在 33–44 之内（= x-contract-min – x-contract-version；pattern 与区间由 --doctor 逐值核对），否则拒绝并要求按 ops.md 迁移表升级"
     },
     "narrative": {
      "$ref": "#/$defs/narrative"
@@ -1575,6 +1575,22 @@
        "box"
       ]
      }
+    },
+    "rhythm": {
+     "enum": [
+      "order",
+      "tension",
+      "immersion",
+      "detail",
+      "transition",
+      null
+     ]
+    },
+    "relations": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/composition_relation"
+     }
     }
    },
    "required": [
@@ -1801,6 +1817,28 @@
       "gaps": {
        "type": "integer",
        "minimum": 0
+      },
+      "rhythm": {
+       "type": "array",
+       "items": {
+        "enum": [
+         "order",
+         "tension",
+         "immersion",
+         "detail",
+         "transition",
+         null
+        ]
+       }
+      },
+      "relations": {
+       "type": "array",
+       "items": {
+        "type": "array",
+        "items": {
+         "$ref": "#/$defs/composition_relation"
+        }
+       }
       }
      },
      "required": [
@@ -1810,7 +1848,9 @@
       "motion",
       "claims",
       "evidence",
-      "gaps"
+      "gaps",
+      "rhythm",
+      "relations"
      ]
     },
     "pages": {
@@ -2123,6 +2163,24 @@
        "detail"
       ]
      }
+    },
+    "rhythm": {
+     "enum": [
+      "order",
+      "tension",
+      "immersion",
+      "detail",
+      "transition",
+      null
+     ],
+     "description": "v44：页面视觉节奏（data-rhythm）：order 秩序页｜tension 张力页｜immersion 沉浸页｜detail 细节页｜transition 转场页；与叙事角色 data-role 是两条独立的轴。加载期前置校验，W-RHYTHM 报告连续 4 页相同的节奏。"
+    },
+    "relations": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/composition_relation"
+     },
+     "description": "v44：本页构图的主导关系（data-relations，空白分隔的多值）"
     }
    },
    "required": [
@@ -2700,6 +2758,17 @@
     "cols",
     "cells"
    ]
+  },
+  "composition_relation": {
+   "enum": [
+    "scale",
+    "position",
+    "boundary",
+    "occlusion",
+    "color",
+    "space"
+   ],
+   "description": "v44：data-relations 的单个取值（尺度｜位置｜边界｜遮挡｜色彩｜空间）。声明本页由哪几种关系驱动构图；Python 加载期前置校验（非法值 E-SCHEMA），extract.js 读取，进入 pages[].relations 与 story.relations。关系由内容与视觉概念驱动，不要求每页全部声明。"
   }
  },
  "x-versions": {
@@ -2711,6 +2780,11 @@
   "dependencies": "pyproject.toml（python-pptx / lxml / Pillow / Playwright ↔ Chromium 精确锁定）；不在此处重复版本号"
  },
  "x-history": [
+  {
+   "contract": 43,
+   "status": "superseded",
+   "note": "v43：3D 资源预算四层降级、schema_version 区间核对。已知缺陷（v44 修复）：serve 的 --port 0 在帮助文字中声明「系统分配」，ExportService 却以 1–65535 拒绝，初始化逻辑与参数契约矛盾；下载接口先对磁盘文件哈希、再另行读取字节（校验与交付之间存在竞态）；发布提交失败只撤销新文件，不还原被替换的旧产物，SHA256SUMS 可能与磁盘不一致；没有「不规则构成关系」与「页面视觉节奏」的数据契约，构图关系只能写在注释里。"
+  },
   {
    "contract": 42,
    "status": "superseded",

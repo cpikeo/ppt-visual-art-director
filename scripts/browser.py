@@ -23,7 +23,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from pptx_engine import CANVAS_H, CANVAS_W, CONTRACT_VERSION, PAGE_ENUMS, ROOT, Finding, InputError, validate_meta, validate_slide_size
+from pptx_engine import CANVAS_H, CANVAS_W, CONTRACT_VERSION, PAGE_ENUMS, RELATIONS, ROOT, Finding, InputError, validate_meta, validate_slide_size
 
 WEB_DIR = ROOT / "web"
 EXTRACT_JS = (WEB_DIR / "extract.js").read_text("utf-8")
@@ -165,14 +165,18 @@ class DeckPage:
         self.page.add_script_tag(content=EXTRACT_JS)
 
     def check_page_enums(self) -> None:
-        """data-role / data-density / data-weight / data-motion 必须是枚举值（枚举读自 Schema，Python 与 Schema 同源）；非法 → E-SCHEMA，退出码 2。"""
+        """data-role / data-density / data-weight / data-motion / data-rhythm 必须是枚举值，data-relations 的每个词必须属于 composition_relation（枚举读自 Schema，Python 与 Schema 同源）；非法 → E-SCHEMA，退出码 2。"""
         attrs = list(PAGE_ENUMS)
-        rows = self.page.evaluate("(attrs) => [...document.querySelectorAll('.slide')].map((s) => attrs.map((a) => s.getAttribute(a)))", attrs)
+        rows = self.page.evaluate("(attrs) => [...document.querySelectorAll('.slide')].map((s) => [...attrs, 'data-relations'].map((a) => s.getAttribute(a)))", attrs)
         errs = []
         for i, vals in enumerate(rows):
-            for a, v in zip(attrs, vals):
+            for a, v in zip(attrs, vals[:-1]):
                 if v is not None and v not in PAGE_ENUMS[a]:
                     errs.append(f"第 {i + 1} 页 {a}=\"{v}\" 非法；合法值：{' / '.join(PAGE_ENUMS[a])}")
+            toks = (vals[-1] or "").split()
+            bad_t = [t for t in toks if t not in RELATIONS]
+            if bad_t or len(set(toks)) != len(toks):
+                errs.append(f"第 {i + 1} 页 data-relations=\"{vals[-1]}\" 非法（{'未知词 ' + '、'.join(bad_t) if bad_t else '重复词'}）；合法词：{' / '.join(RELATIONS)}，空白分隔、不重复")
         if errs:
             self.ctx.close()
             raise InputError("E-SCHEMA 页面属性不是枚举值（未执行任何截图、冻结或导出）：\n  " + "\n  ".join(errs[:12]) + (f"\n  …另有 {len(errs) - 12} 处" if len(errs) > 12 else ""))
@@ -693,6 +697,15 @@ def package_status(root: Optional[Path] = None) -> Dict[str, Any]:
             bad.append(f"诊断码 {k} 在 DeckPage.DIAG 中有映射，但不在 Schema freeze_diagnosis 枚举里")
         for k in sorted(enum - diag):
             bad.append(f"诊断码 {k} 在 Schema 枚举里，但 DeckPage.DIAG 没有映射")
+        # (h) v44：extract 记录声明的页面字段必须被 web/extract.js 读取；composition_relation / 页面节奏枚举必须被 Python 校验使用（字段不得只声明不实现）
+        ej = (root / "web" / "extract.js").read_text("utf-8")
+        for k in ("role", "claim", "density", "weight", "motion", "fusion", "rhythm", "relations"):
+            if k not in sch["$defs"]["extract"]["properties"]:
+                bad.append(f"Schema extract 缺少页面字段 {k}")
+            if f"S.dataset.{k}" not in ej:
+                bad.append(f"web/extract.js 没有读取 data-{k}：字段只有声明，没有实现")
+        if tuple(sch["$defs"]["composition_relation"]["enum"]) != RELATIONS or "data-rhythm" not in PAGE_ENUMS:
+            bad.append("composition_relation / rhythm 枚举与 Python 校验使用的值不一致")
         # (g) 排印：chart.js 表格字号不得低于 craft.md 总表的信息性文字下限；行距数值只在 craft.md 总表出现一次
         craft = (root / "references" / "craft.md").read_text("utf-8")
         lo = _re.search(r"\|\s*信息性文字下限\s*\|\s*(\d+(?:\.\d+)?)\s*pt", craft)

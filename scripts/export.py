@@ -24,7 +24,7 @@ import sys
 import time
 import urllib.parse
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -176,7 +176,7 @@ def run(args: argparse.Namespace) -> int:
                         pass
                 docs.append(doc); pngs.append(png)
                 pages.append({"slide": i + 1, "title": doc["title"], "role": doc["role"], "state": {k: st[k] for k in ("fonts", "hook", "freeze", "gsap", "animations", "videos", "motion")},
-                              "stable": stable, "stable_attempts": dp.last_attempts, "screenshot_sha256": sha256_bytes(png), "native": doc["counters"]["native"], "raster": doc["counters"]["raster"], "fusion": fus_rec, "legibility": leg_rec,
+                              "stable": stable, "stable_attempts": dp.last_attempts, "screenshot_sha256": sha256_bytes(png), "native": doc["counters"]["native"], "raster": doc["counters"]["raster"], "fusion": fus_rec, "rhythm": doc.get("rhythm"), "relations": doc.get("relations") or [], "legibility": leg_rec,
                               "raster_regions": [{"layer_id": n["layer_id"], "reason": n["reason"], "box": [round(n["x"]), round(n["y"]), round(n["w"]), round(n["h"])]} for n in doc["nodes"] if n["kind"] == "raster"]})
             F["html"] += pe.check_story(meta, docs)
             serif_declared = any((f or "").lower() in pe._CJK_SERIF for d in docs for f in d.get("fonts", []))
@@ -284,26 +284,44 @@ def run(args: argparse.Namespace) -> int:
                 sum_lines.append(f"{sha256_file(out / n_)}  {n_}\n")
     sum_lines.append(f"{sha256_bytes(rb)}  {report_name}\n")
     committed: List[Path] = []
+    backups: List[Tuple[Path, Path]] = []
+    bakdir = stage / ".bak"
+
+    def take(dst: Path) -> None:
+        """被替换 / 被清除的旧文件先移入暂存区备份（同一文件系统内 rename）：提交失败时原样还原，不留半套、也不丢旧产物。"""
+        if dst.is_symlink():
+            raise InputError(f"拒绝覆盖符号链接：{dst}")
+        if dst.exists():
+            bakdir.mkdir(parents=True, exist_ok=True)
+            bk = bakdir / f"{len(backups)}-{dst.name}"
+            os.replace(dst, bk); backups.append((dst, bk))
+
     try:
         write_atomic(stage / report_name, rb)
         write_atomic(stage / "SHA256SUMS", "".join(sum_lines).encode("utf-8"))
         for name in stale_removed:
-            (out / name).unlink()
+            take(out / name)
         for name in published + [report_name]:
-            if (out / name).is_symlink():
-                raise InputError(f"拒绝覆盖符号链接：{out / name}")
+            take(out / name)
             os.replace(stage / name, out / name); committed.append(out / name)
         if (stage / "screenshots").is_dir():
             (out / "screenshots").mkdir(parents=True, exist_ok=True)
             for old in (out / "screenshots").glob(f"{stem}-p*.png"):
-                old.unlink()
+                take(old)
             for shot in sorted((stage / "screenshots").glob("*.png")):
                 os.replace(shot, out / "screenshots" / shot.name); committed.append(out / "screenshots" / shot.name)
-        os.replace(stage / "SHA256SUMS", out / "SHA256SUMS")
+        take(out / "SHA256SUMS")
+        os.replace(stage / "SHA256SUMS", out / "SHA256SUMS"); committed.append(out / "SHA256SUMS")
     except (OSError, InputError) as e:
-        for c_ in committed:                       # 提交中途失败：撤销本次已落盘的全部文件，不留冒充成功的半套产物
+        for c_ in committed:                       # 提交中途失败：撤销本次已落盘的全部文件，并把被替换的旧文件放回原位（SHA256SUMS 与磁盘保持一致）
             c_.unlink(missing_ok=True)
-        print(f"E-PUBLISH 提交失败，已撤销本次已落盘文件：{e}", file=sys.stderr)
+        restore_err = []
+        for dst, bk in reversed(backups):
+            try:
+                os.replace(bk, dst)
+            except OSError as e2:
+                restore_err.append(f"{dst.name}: {e2}")
+        print(f"E-PUBLISH 提交失败，已撤销本次已落盘文件并还原被替换的旧文件：{e}" + (f"；还原失败（请人工核对）：{'; '.join(restore_err)}" if restore_err else ""), file=sys.stderr)
         return EXIT_BLOCK
     finally:
         shutil.rmtree(stage, ignore_errors=True)
@@ -347,8 +365,8 @@ class ExportService:
         import threading
         if host not in LOOPBACK:
             raise InputError(f"serve 只允许绑定本机回环地址（127.0.0.1 / localhost / ::1），得到 {host!r}；不提供远程访问")
-        if not (1 <= port <= 65535):
-            raise InputError(f"端口必须在 1–65535：{port}")
+        if not (0 <= port <= 65535):       # 0 = 由系统分配（与 --port 的帮助文字一致）；真实端口在 serve() 绑定后回填，allowed_hosts 随之重建
+            raise InputError(f"端口必须在 0–65535（0 = 系统分配）：{port}")
         # 复用 run() 的同一套入口校验（deck 必须是 .html、out 不得在受保护目录、name 白名单）；对每种格式的子目录再校验一次
         self.P = resolve_inputs(deck, root, out, name)
         for f in FORMATS:
@@ -524,9 +542,12 @@ def make_handler(svc: ExportService):
             if st.get("status") != "done" or st.get("verdict") == "BLOCK" or not st.get("file"):
                 return self._deny(409, "该格式本次会话尚无成功导出的文件（先导出；BLOCK 的产物不提供下载）")
             f = svc.outdir(fmt) / st["file"]["name"]
-            if not f.is_file() or f.is_symlink() or sha256_file(f) != st["file"]["sha256"]:
+            if not f.is_file() or f.is_symlink():
                 return self._deny(409, "磁盘文件已变化或消失，拒绝提供（请重新导出）")
-            data = f.read_bytes(); name = st["file"]["name"]
+            data = f.read_bytes()                      # 只读一次：对「将要发送的这份字节」校验，校验与交付之间没有第二次读盘（避免竞态）
+            if sha256_bytes(data) != st["file"]["sha256"]:
+                return self._deny(409, "磁盘文件已变化或消失，拒绝提供（请重新导出）")
+            name = st["file"]["name"]
             self._send(200, data, FORMATS[fmt]["mime"], {"Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{up.quote(name)}",
                                                          "X-DK-Verdict": st["verdict"], "X-DK-SHA256": st["file"]["sha256"]})
 
@@ -567,7 +588,7 @@ def serve(args: argparse.Namespace) -> int:
     svc.port = srv.server_address[1]                           # --port 0 = 系统分配
     svc.allowed_hosts = {f"127.0.0.1:{svc.port}", f"localhost:{svc.port}", f"[::1]:{svc.port}"}
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
-    print(f"ppt-visual-art-director {pe.__version__} · 本地预览与导出服务\n  deck : {svc.P['deck']}\n  out  : {svc.P['out']}/<格式>/\n  打开 : http://127.0.0.1:{svc.port}/   （Ctrl+C 停止；服务停止后页面的下载入口会明确提示）", flush=True)
+    print(f"ppt-visual-art-director {pe.__version__} · 本地预览与导出服务\n  deck : {svc.P['deck']}\n  out  : {svc.P['out']}/<格式>/\n  打开 : http://{('[' + args.host + ']') if ':' in args.host else args.host}:{svc.port}/   （Ctrl+C 停止；服务停止后页面的下载入口会明确提示）", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

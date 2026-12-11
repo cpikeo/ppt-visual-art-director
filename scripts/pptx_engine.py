@@ -39,7 +39,7 @@ BLEED_PX, SEAM_DL = 10, 12.0                  # 近出血容差（px）；图像
 def _page_enums() -> Dict[str, Tuple[str, ...]]:
     """页面属性枚举的唯一来源：Schema 中同时声明 role / density / weight / motion 的页面记录（Python 前置校验与 Schema 同源）。"""
     defs = json.loads((Path(__file__).resolve().parent.parent / "schemas" / "deck.schema.json").read_text("utf-8"))["$defs"]
-    keys = ("role", "density", "weight", "motion")
+    keys = ("role", "density", "weight", "motion", "rhythm")
     for d in defs.values():
         p = d.get("properties", {}) if isinstance(d, dict) else {}
         if all(isinstance(p.get(k), dict) and "enum" in p[k] for k in keys):
@@ -47,6 +47,12 @@ def _page_enums() -> Dict[str, Tuple[str, ...]]:
     raise RuntimeError("schemas/deck.schema.json 中找不到页面属性枚举（role / density / weight / motion）")
 
 
+def _relations() -> Tuple[str, ...]:
+    """data-relations 的合法取值（Schema $defs.composition_relation 是唯一来源；Python 与 Schema 同源）。"""
+    return tuple(json.loads((Path(__file__).resolve().parent.parent / "schemas" / "deck.schema.json").read_text("utf-8"))["$defs"]["composition_relation"]["enum"])
+
+
+RELATIONS = _relations()                      # data-relations：scale｜position｜boundary｜occlusion｜color｜space
 PAGE_ENUMS = _page_enums()                    # data-role / data-density / data-weight / data-motion 的合法值（browser.py 加载期前置校验使用）
 ROLES = PAGE_ENUMS["data-role"]               # Story Spine 页面角色（枚举，非法值在加载期 E-SCHEMA）
 
@@ -246,6 +252,12 @@ def check_story(meta: dict, docs: List[dict]) -> List[Finding]:
         run = run + 1 if same else 1
         if run == 4:
             out.append(Finding("W-RHYTHM", "NOTE", f"第 {i - 2}–{i + 1} 页连续 4 页角色、信息密度、视觉重量都相同：节奏没有变化", f"slide {i + 1}"))
+    run = 1
+    for i in range(1, n):          # v44：声明的页面视觉节奏（data-rhythm）连续 4 页相同 = 构成语言塌陷；只比较两页都写了的情况，不替作者推断
+        a, b = docs[i - 1].get("rhythm"), docs[i].get("rhythm")
+        run = run + 1 if (a and a == b) else 1
+        if run == 4:
+            out.append(Finding("W-RHYTHM", "NOTE", f"第 {i - 2}–{i + 1} 页连续 4 页声明的视觉节奏都是 {b}：构成语言没有变化（秩序页｜张力页｜沉浸页｜细节页｜转场页应交替）", f"slide {i + 1}"))
     return out
 
 
@@ -253,7 +265,7 @@ def story_summary(meta: dict, docs: List[dict]) -> dict:
     """写入导出报告的叙事快照：页面角色序列、节奏维度与证据分类计数（事实｜推断｜观点｜未知）。"""
     ev = (meta.get("narrative") or {}).get("evidence") or []
     return {"roles": [d.get("role") for d in docs], "density": [d.get("density") for d in docs], "weight": [d.get("weight") for d in docs],
-            "motion": [d.get("motion") for d in docs], "claims": [d.get("claim") for d in docs],
+            "motion": [d.get("motion") for d in docs], "rhythm": [d.get("rhythm") for d in docs], "relations": [d.get("relations") or [] for d in docs], "claims": [d.get("claim") for d in docs],
             "evidence": {k: sum(1 for e in ev if e.get("kind") == k) for k in ("fact", "inference", "opinion", "unknown")},
             "gaps": len((meta.get("narrative") or {}).get("gaps") or [])}
 
