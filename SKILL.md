@@ -36,6 +36,7 @@ version: 44.1.0
 - **排印与色彩**（`craft.md`）：**全部排印数值只在 `craft.md`「排印参数总表」**；色彩是推导不是选板；字号以导出实况为准。
 - **图片与图表**（`imagery.md` `craft.md`）：图片承担 解释｜证明｜展示｜营造｜叙事 之一，承担不了就删；标题说发现，图呈现证据，图注说口径。
 - **反趋同**：把“高级、极简、未来感”转成决策（主体、组织、关系、光、材质、色彩分配、如何避开行业默认），见 `design.md`。
+- **艺术指导记录与迁移判断**（`design.md` 八）：每稿先写八件事与禁用套路；页面任务决定视觉形式；视觉语法复用时至少改变隐喻 / 主体 / 色彩角色 / 构图中的三项；多稿并行先分配语法、母题与色相配额；3D 先过四问。批量作品的诊断与回归口径见 `review.md` 十。
 
 ## 三、内容理解与 Story Spine（落点 `deck-meta`，细则见 `design.md` 三、四）
 顺序不可跳：Audience → Goal → Problem → Facts → Insight → Core Claim → Evidence → Gap → Decision → Story Spine。资料先分 事实｜推断｜观点｜未知；核心主张必须能被反驳（`narrative.refutable_by`）；所有 unknown 登记进 `narrative.gaps[]`。每页 `data-role`（open｜build｜turn｜breathe｜hold｜close）与唯一 `data-claim`；`data-density` low｜medium｜high、`data-weight` light｜medium｜heavy、`data-motion` stillness｜hybrid｜motion；可选 `data-rhythm` order｜tension｜immersion｜detail｜transition、`data-relations`（scale｜position｜boundary｜occlusion｜color｜space，空白分隔）；非法枚举值 `E-SCHEMA`（退出码 2）。
