@@ -1,23 +1,26 @@
 {
- "_note": "图片资产简报契约的唯一出处（contract 46，= deck.schema.json x-contract-version）。require = 必须由作者写、系统推导不出的字段（'a|b' 表示任一即可）；derive = 系统可由画框/登记来源自动决定的字段——写了不告警，不写不要求。aspect_ratio 描述的是素材画框，不是演示画幅（演示画幅全局只有 16:9）。",
+ "_note": "图片资产简报契约的唯一出处（contract 44，= deck.schema.json x-contract-version）。require = 必须由作者写、系统推导不出的字段（'a|b' 表示任一即可）；derive = 系统可由画框/登记来源自动决定的字段——写了不告警，不写不要求。aspect_ratio 描述的是素材画框，不是演示画幅（演示画幅全局只有 16:9）。",
  "fields": [
   "asset_type",
+  "visual_role",
   "concept",
   "subject",
   "composition",
+  "focal_point",
   "negative_space",
   "lighting",
   "palette",
-  "emotion",
   "material",
   "camera_language",
   "aspect_ratio",
+  "placement",
   "text_safe_area",
-  "negative"
+  "provenance"
  ],
  "types": {
   "background": {
    "label": "PPT 背景图",
+   "visual_role": "环境场：承载空间、气氛与文字",
    "require": [
     "concept",
     "composition",
@@ -27,17 +30,20 @@
    ],
    "derive": {
     "aspect_ratio": "frame",
+    "placement": "frame",
+    "provenance": "asset",
     "negative_space": "text_safe_area|negative_space",
     "text_safe_area": "text_safe_area|negative_space"
-   },
-   "role": "环境场：承载空间、气氛与文字"
+   }
   },
   "hero": {
    "label": "主题视觉",
+   "visual_role": "身份主视觉：代表整份演示的概念",
    "require": [
     "concept",
     "subject",
     "composition",
+    "focal_point",
     "lighting",
     "palette",
     "material",
@@ -45,13 +51,15 @@
    ],
    "derive": {
     "aspect_ratio": "frame",
+    "placement": "frame",
+    "provenance": "asset",
     "text_safe_area": "text_safe_area|negative_space",
     "negative_space": "text_safe_area|negative_space"
-   },
-   "role": "身份主视觉：代表整份演示的概念"
+   }
   },
   "illustration": {
    "label": "插图 / 独立对象图",
+   "visual_role": "可独立使用的对象，融入页面",
    "require": [
     "subject",
     "composition",
@@ -59,15 +67,17 @@
     "material"
    ],
    "derive": {
-    "aspect_ratio": "frame"
+    "aspect_ratio": "frame",
+    "placement": "frame",
+    "provenance": "asset"
    },
    "measurable": [
     "transparent_background"
-   ],
-   "role": "可独立使用的对象，融入页面"
+   ]
   },
   "atmosphere": {
    "label": "氛围 / 情绪图",
+   "visual_role": "情绪、环境与品牌气质",
    "require": [
     "concept",
     "lighting",
@@ -77,10 +87,26 @@
    ],
    "derive": {
     "aspect_ratio": "frame",
+    "placement": "frame",
+    "provenance": "asset",
     "text_safe_area": "text_safe_area|negative_space",
     "negative_space": "text_safe_area|negative_space"
-   },
-   "role": "情绪、环境与品牌气质"
+   }
+  },
+  "scene_poster": {
+   "label": "三维场景定格海报",
+   "visual_role": "静态后备：总览缩略图、WebGL 缓冲不可读时的终态帧，与 data-scene.poster 一致",
+   "require": [
+    "concept",
+    "composition",
+    "lighting",
+    "camera_language"
+   ],
+   "derive": {
+    "aspect_ratio": "frame",
+    "placement": "frame",
+    "provenance": "asset"
+   }
   }
  },
  "measure": {
@@ -89,21 +115,8 @@
  },
  "legacy_fields_removed": [
   "intent",
-  "quiet_zone"
+  "quiet_zone",
+  "reject"
  ],
- "contract_version": "46",
- "compile": {
-  "order": [
-   "subject",
-   "composition+text_safe_area",
-   "lighting",
-   "material",
-   "camera_language",
-   "palette",
-   "emotion",
-   "aspect_ratio",
-   "negative"
-  ],
-  "negative_default": "无文字、无 Logo、无水印、无塑料感、无过度锐化、无过度对称、无反向光、无肢体与结构畸形"
- }
+ "contract_version": "44"
 }

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ppt-visual-art-director"
-version = "46.0.0"
+version = "44.0.0"
 description = "HTML 为唯一创作源的演示导出：可编辑 PPTX、图像型 PPTX、PDF。唯一画幅 16:9（1280×720）。"
 readme = "README.md"
 license = { text = "MIT" }
@@ -36,7 +36,7 @@ chromium = "159.0.8154.6"
 python_tested = "3.11"
 
 [tool.setuptools]
-py-modules = ["export", "browser", "pptx_engine", "probe"]
+py-modules = ["export", "browser", "pptx_engine"]
 
 [tool.setuptools.package-dir]
 "" = "scripts"

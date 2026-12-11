@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · DOM extractor 46.0.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
+/* PPT Visual Art Director · DOM extractor 44.0.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
    把「当前已定格的那一页」读成与 schemas/deck.schema.json $defs.extract 同构的节点表，坐标统一在 1280×720 画布内。
    原则：能原生就原生（文字 / 形状 / 线性渐变 / 图片 / 表格 / 图表）；不能原生的才局部栅格，并写明 reason（导出报告披露）。
    栅格层不由本脚本截图：这里只给元素打 data-dkx 标记，由 browser.py 按 layer_id 隔离截图（own / deep / shadow 三种模式）。 */
@@ -114,12 +114,8 @@
     const lines = Math.max(1, tops.size), align = ({ center: 'center', right: 'right', end: ocs.direction === 'rtl' ? 'left' : 'right', justify: 'left' })[ocs.textAlign] || 'left';
     const ov = extra.override;
     if (!ov && lines > 1) {   // v38 W-ORPHAN：末行只剩 1 个字（孤字）。逐字取矩形、按行顶聚类；只报告事实，处理方式是改文案/主动断行（craft.md 二）
-      const tops = [], chs = []; items.forEach((it) => { if (it.br || !it.node || getComputedStyle(it.el).visibility === 'hidden') return; const d = it.node.data; for (let i = 0; i < d.length && tops.length < 400; i++) { if (!d[i].trim()) continue; const rg = document.createRange(); rg.setStart(it.node, i); rg.setEnd(it.node, i + 1); const q = rg.getClientRects()[0]; if (q && q.width > .5) { tops.push(q.top); chs.push(d[i]); } } });
-      const sample = () => clean.map((r) => r.t || '').join('').slice(0, 24);
-      if (tops.length > 3) { const lastTop = Math.max(...tops); if (tops.filter((t) => lastTop - t < 3).length === 1) flag('W-ORPHAN', 'NOTE', `末行只有 1 个字（孤字）：${sample()}`); }
-      /* v44.1 W-PUNCT：避头尾。行首出现闭合标点 / 行末出现开启标点（按字符行顶聚类，只报告事实；处理 = 手动断行或改文案，craft.md 二·中文细则） */
-      let bad = 0; for (let i = 1; i < tops.length; i++) if (tops[i] - tops[i - 1] > 3) { if (/[，。、；：！？）」』】》〉”’％%]/.test(chs[i])) bad++; if (/[（「『【《〈“‘]/.test(chs[i - 1])) bad++; }
-      if (bad) flag('W-PUNCT', 'NOTE', `${bad} 处标点违反避头尾（行首闭合标点 / 行末开启标点）：${sample()}`);
+      const tops = []; items.forEach((it) => { if (it.br || !it.node || getComputedStyle(it.el).visibility === 'hidden') return; const d = it.node.data; for (let i = 0; i < d.length && tops.length < 400; i++) { if (!d[i].trim()) continue; const rg = document.createRange(); rg.setStart(it.node, i); rg.setEnd(it.node, i + 1); const q = rg.getClientRects()[0]; if (q && q.width > .5) tops.push(q.top); } });
+      if (tops.length > 3) { const lastTop = Math.max(...tops); if (tops.filter((t) => lastTop - t < 3).length === 1) flag('W-ORPHAN', 'NOTE', `末行只有 1 个字（孤字）：${clean.map((r) => r.t || '').join('').slice(0, 24)}`); }
     }
     const box = ov ? rel(ov.rect) : rel({ left: L, top: T, width: R - L, height: B - T });
     if (!ov && (box.x < -2 || box.y < -2 || box.x + box.w > CW + 2 || box.y + box.h > CH + 2)) flag('E-OVERFLOW', 'BLOCK', `文字越出 1280×720 画布（信息会在 HTML 与导出中丢失）：${clean.map((r) => r.t || '').join('').slice(0, 24)}`);
@@ -283,19 +279,7 @@
     if (tk === 'complex' || (tk === 'rotate' && el.children.length)) { layer(el, 'deep', 'transform', rect); return; }
     if (el.dataset.chart !== undefined) {
       let k = null; try { k = JSON.parse(el.dataset.dkResolved || 'null')?.kind; } catch (_) { /* chartFor 统一报错 */ }
-      let rz = null; try { rz = JSON.parse(el.dataset.dkResolved || 'null'); } catch (_) { /* chartFor 统一报错 */ }
-      if (rz && rz.raster) {            // 扩展图种：局部图像 + 数据旁路；读回 = SVG 标记数与 spec 数据点数一致
-        const marks = [...el.querySelectorAll('[data-pt]')].reduce((a, m) => a + (+m.getAttribute('data-pt') || 1), 0);
-        if (el.dataset.chartError || marks !== rz.sidecar_points) flag('E-CHART', 'BLOCK', `栅格图表与旁路数据不一致（${rz.kind}：SVG 标记 ${marks} ≠ spec ${rz.sidecar_points}）`);
-        else { layer(el, 'deep', 'chart:' + rz.kind, clipOf(el, rect)); disclose('W-RASTER', `chart:${rz.kind} 以局部图像进入可编辑 PPTX；数据旁路 = data-chart（${marks} 个标记已读回）`); }
-        return;
-      }
       if (k !== 'table') { shapeFor(el, cs, rect); chartFor(el, op); return; }
-    }
-    if (el.tagName === 'svg' && el.hasAttribute('data-chart-spec')) {      // 作者手绘图表 SVG：必须带旁路数据（可解析 JSON，含 data.series）
-      let sp = null; try { sp = JSON.parse(el.getAttribute('data-chart-spec')); } catch (_) { /* 下面报错 */ }
-      if (!sp || !sp.data || !(sp.data.series || sp.data.rows)) flag('E-CHART', 'BLOCK', '手绘图表 SVG 的 data-chart-spec 无法解析或缺 data.series');
-      else disclose('W-RASTER', `手绘图表 SVG（${sp.kind || '?'}）以局部图像进入；数据旁路 data-chart-spec 已登记`);
     }
     if (RASTER_TAGS.has(el.tagName) || el.tagName === 'svg' || el instanceof SVGElement) {
       const kind = el.tagName.toLowerCase(); layer(el, 'deep', kind, clipOf(el, rect));

@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · Web Presentation runtime 46.0.0
+/* PPT Visual Art Director · Web Presentation runtime 44.0.0
    Contract: <section class="slide" data-role data-transition data-notes> … elements with data-m (motion) / data-step (build).
    Content is visible by default (no JS → slides stack as a readable page); motion is layered on by WAAPI, so a JS failure never hides content.
    State separation: EXPORT (?export) is URL-only and static; IMMERSIVE follows the real fullscreenchange. They never read each other. */
@@ -31,7 +31,7 @@ mqRM.addEventListener?.('change', () => {
   if (slides[cur] && bar) ui();
   document.dispatchEvent(new CustomEvent('deck:motion', { detail: { reduced: RM, paused: mPaused, index: cur } }));
 });
-const CONTRACT = '46';   // 数据契约号：必须等于 schemas/deck.schema.json 的 x-contract-version（export.py --doctor 与 DeckPage 打开时核对）
+const CONTRACT = '44';   // 数据契约号：必须等于 schemas/deck.schema.json 的 x-contract-version（export.py --doctor 与 DeckPage 打开时核对）
 const E = { out: 'cubic-bezier(.16,1,.3,1)', io: 'cubic-bezier(.76,0,.24,1)', soft: 'cubic-bezier(.33,1,.68,1)', lin: 'linear' };
 const CLIP = { l: 'inset(0 100% 0 0)', r: 'inset(0 0 0 100%)', u: 'inset(100% 0 0 0)', d: 'inset(0 0 100% 0)' };
 const PRESET = {

@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · web/scene.js · 46.0.0 —— data-scene → Three.js 的唯一运行时（无外部依赖；THREE 由 deck 目录内的库传入）。
+/* PPT Visual Art Director · web/scene.js · 44.0.0 —— data-scene → Three.js 的唯一运行时（无外部依赖；THREE 由 deck 目录内的库传入）。
    data-scene JSON 是单一事实来源（契约：schemas/deck.schema.json#/$defs/scene，字段与本文件一一对应，未知字段会被 Schema 拒绝）：
    镜头（透视 / 正交 · 焦距 · 关键帧轨迹 · 景深）、光源、PBR 材质、环境光、雾（空间透视）、DPR 与资源预算都从它读取；作者只写几何体（build）与对象运动（update(t)）。
    draw(t) 是 t 的纯函数：自然播放终点 ≡ Reduced Motion ≡ Export 由构造保证（没有随机数、时钟或累积状态；景深核为固定采样盘）。
@@ -399,5 +399,5 @@ function mount(el, THREE, author = {}) {
   return inst;
 }
 
-window.Scene3D = { mount, cameraAt, kelvin, fovFromFocal, focalFromFov, cocPx, ease, get live() { return LIVE.size; }, get maxLive() { return MAX_LIVE; }, stats: (el) => (REG.get(el) ? REG.get(el).getStats() : null), instance: (el) => REG.get(el) || null, version: '46.0.0' };
+window.Scene3D = { mount, cameraAt, kelvin, fovFromFocal, focalFromFov, cocPx, ease, get live() { return LIVE.size; }, get maxLive() { return MAX_LIVE; }, stats: (el) => (REG.get(el) ? REG.get(el).getStats() : null), instance: (el) => REG.get(el) || null, version: '44.0.0' };
 })();

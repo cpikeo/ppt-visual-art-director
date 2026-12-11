@@ -1,24 +1,65 @@
 ---
 name: ppt-visual-art-director
-description: 制作、改稿或评审 PPT / PPTX / 演示文稿（路演、融资、汇报、发布会、答辩、展览）。先定洞察与原创视觉概念，再做构图、排印、配色、图像与图表；以 deck.html 为唯一源，导出可编辑 PPTX、图像型 PPTX、PDF（仅 16:9）。不做纯文案与 Word，不直接改既有 PPTX。Use for slide decks, pitch decks.
-version: 46.0.0
+description: 制作、改稿或评审 PPT / PPTX / 幻灯片 / 演示文稿（路演、融资 BP、工作汇报、发布会、产品介绍、学术答辩、展览讲述、复盘）。先定受众、洞察与原创视觉概念，再做版式、中文排版、配色、图片与图像提示词、图表与动效；以 deck.html 为唯一源，导出可编辑 PPTX、图像型 PPTX 与 PDF（仅 16:9）。不做纯文案与 Word，不直接修改既有 PPTX（可读取其内容重做）。Use for slide decks, pitch decks, keynote-style presentations.
+version: 44.0.0
 ---
+
 # PPT 视觉艺术指导
-**不变量**：`deck.html` 唯一源｜16:9 · 1280×720（否则退出码 2）｜机器只报告可测量事实：PASS / BLOCK / UNVERIFIED（UNVERIFIED ≠ PASS）｜数据真实，生成图不作证据，柱从 0 起｜三格式各自验证、事务发布｜数值只有一个出处，其余写「见 §id」。
-**必读集**：本文件 → `design-core.md` → `craft.md`。其余卡片命中触发词才读，按 `§锚点`：
-| 触发词 | 卡片 |
+
+内容决定形式，洞察产生概念，概念定义**连续的视觉空间**，关系决定构图，系统决定一致性。执行优先级：删除 ＞ 合并 ＞ 简化 ＞ 复用 ＞ 新增。**`deck.html` 是唯一创作源**；`scripts/`（三个 Python 文件）是唯一服务端执行环境。不补造数字，缺口写进 `aside.notes` 与交付回复，不中途提问。
+**画幅铁律**：全项目只有 16:9，画布 1280×720；非 16:9 旧稿被拒绝（退出码 2），不拉伸、不裁切、不留白。
+**职责**：AI——理解、概念、艺术指导、排印与色彩判断、停止｜HTML/JS——创作源、视觉、动态、DOM 提取｜Python——浏览器编排、转换、结构检查、哈希、报告｜人——审美、品牌准确、真实投影、PowerPoint 实机。**[机]** 工程事实｜**[测]** 测得的事实｜**[人]** 看过真实渲染的判断。工程验证只有 PASS / BLOCK / UNVERIFIED；脚本通过 ≠ 作品合格，不宣称原创、高级或“国际水准”。
+
+## 一、选路径
+**轻量路径**（单页、微调、改文案、专项评审、修一个故障）：不建四卡；读 `craft.md`（总表）或对应专项文档 → 直接改 `deck.html` → 只导出受影响的格式 → 回复写清改了什么、没验证什么。
+**标准路径**（新建整稿，默认）：**THINK** 写四卡——Insight / Concept / System / Story Spine，≥2 个差异落在隐喻、主体、构图、空间、色彩或材质上的概念方向，淘汰并写弃选理由 → **BUILD** 样页先行（开场页、最密的一页、转折页先渲染，校准字阶、明度、光向、色彩世界，再展开）→ **VERIFY** 工程（导出报告）｜视觉（已生成 ≠ 已渲染 ≠ 已观察 ≠ 已评审）｜人签收。发现实质缺陷：判因、回到对应层级、定点修、只复看受影响页；主要表达已实现即停，两轮无实质改善交给人。
+**既有 PPTX 重做**：用 python-pptx 读取原稿（命令见 `ops.md`），建立逐页内容清单，区分 事实｜推断｜观点｜未知；保留事实内容，重建叙事与视觉概念；无可靠来源的数字标 unknown 并登记 `narrative.gaps`；最终回到 `deck.html` 统一创作，不直接修改原 PPTX；披露读不到的信息（动画、母版、嵌入字体、SmartArt 等）。
+
+| 任务 | 读 |
 | --- | --- |
-| 图表、数据、色板、小倍数 | `chart.md` |
-| 字体、配对、中西混排 | `type.md` |
-| 叙事、页序、证据 | `narrative.md` |
-| 图片、背景、提示词、probe | `imagery.md` |
-| 融合、割裂、拼贴 | `space-fusion.md` |
-| 导出、命令、诊断码、既有 PPTX | `ops.md` |
-| 评审、验收、交付回复 | `review.md` |
-| 动效、3D、冻结（`data-scene` 才加载） | `extensions/motion-3d/` |
-## 路径
-1. **THINK 一张卡**：洞察｜候选表｜tokens｜Story Spine（design-core §concept）。
-2. **BUILD** 全稿一次生成（原型 `web/archetypes.css`，锚点 `web/gold.html`，冷启动 `web/template.html`）；> 12 页或首建视觉世界先出 3 页样页。
-3. **一次导出** `python scripts/export.py all deck.html --out dist`（附彩色 + 灰度 contact sheet）。
-4. **至多一轮定点修复**（须有证据链，review §chain）。信息不足按默认假设写入 `aside.notes`，不提问；禁止重复分析与无目标修改。
-权威：枚举、字段、图种 → `schemas/deck.schema.json`；数值 → `craft.md` §tokens；诊断码 → `references/tables.generated.md`。
+| 新建整稿 | `design.md` `space-fusion.md` `web.md` `motion.md`；有图加 `imagery.md`；图表/字体/配色加 `craft.md` |
+| 评审、专项 | `review.md`（含四层审视）；背景割裂 `space-fusion.md`；动效 `motion.md`；配色/图表 `craft.md` |
+| 导出、发行、字体、诊断码、读取既有 PPTX | `ops.md` |
+
+**输入不足时的默认假设**（不中途提问，按此推进）：
+- 受众未声明：业务相关方及非专业决策者。
+- 目标未声明：帮助观众理解核心问题并形成下一步判断。
+- 页数未声明：约 10 页，按信息量调整，不机械凑页。
+- 放映环境未声明：普通会议室大屏或投影，16:9，无音频依赖。
+- 所有未经用户确认的假设写入 `aside.notes` 与交付回复，句式：「默认假设：……；尚未由委托方确认，后续以真实需求为准。」
+
+## 二、设计决策链（上层不成立，不得用下层装饰修补）
+整稿：受众与目标 → 内容与洞察 → 品牌主张 → **原创概念** → 视觉世界（空间＋色彩＋图像语言）→ 视觉系统（字阶、网格、母题）→ 页面。每页：内容量 → 页面职责 → 信息秩序 → 空间关系 → 视觉形式；装不下先编辑内容，不压字号、不加容器。每页动笔前用一行 HTML 注释写七件事（`design.md` 五）。
+问题回到六层：①内容与信息架构 ②结构与主导关系 ③空间与节奏 ④排印与层级 ⑤图像与色彩 ⑥工艺与细节。局部阴影、渐变、换色不得掩盖上层问题；停止条件见 `review.md`。
+- **空间融合**（`space-fusion.md`）：背景、主体、材质、光线、文字、图表是同一个连续空间；`data-fusion` 声明，`W-SEAM` / `W-BLEED` 只报告可测量事实。
+- **构图**（`design.md`）：Field ＞ Line ＞ Type ＞ Box，不用卡片墙与均匀网格组织全部页面。**不规则构成**不是随机拼贴，而是用关系建立秩序：尺度｜位置｜边界｜遮挡｜色彩｜空间六种关系，整体先于局部、关系先于排列（`space-fusion.md` 五，`data-relations` 声明）；整稿用 秩序｜张力｜沉浸｜细节｜转场 五种页面节奏交替（`design.md` 五，`data-rhythm` 声明）。
+- **排印与色彩**（`craft.md`）：**全部排印数值只在 `craft.md`「排印参数总表」**；色彩是推导不是选板；字号以导出实况为准。
+- **图片与图表**（`imagery.md` `craft.md`）：图片承担 解释｜证明｜展示｜营造｜叙事 之一，承担不了就删；标题说发现，图呈现证据，图注说口径。
+- **反趋同**：把“高级、极简、未来感”转成决策（主体、组织、关系、光、材质、色彩分配、如何避开行业默认），见 `design.md`。
+
+## 三、内容理解与 Story Spine（落点 `deck-meta`，细则见 `design.md` 三、四）
+顺序不可跳：Audience → Goal → Problem → Facts → Insight → Core Claim → Evidence → Gap → Decision → Story Spine。资料先分 事实｜推断｜观点｜未知；核心主张必须能被反驳（`narrative.refutable_by`）；所有 unknown 登记进 `narrative.gaps[]`。每页 `data-role`（open｜build｜turn｜breathe｜hold｜close）与唯一 `data-claim`；`data-density` low｜medium｜high、`data-weight` light｜medium｜heavy、`data-motion` stillness｜hybrid｜motion；可选 `data-rhythm` order｜tension｜immersion｜detail｜transition、`data-relations`（scale｜position｜boundary｜occlusion｜color｜space，空白分隔）；非法枚举值 `E-SCHEMA`（退出码 2）。
+
+## 四、HTML 与运行时（唯一详述处：`web.md`「当前契约」）
+Design `?design`｜Presentation（默认，完整动态）｜Export `?export`（确定性静态终态）。GSAP、Three.js、Canvas、视频都可用，但**PPTX/PDF 导出静态终态，不是 PowerPoint 原生动画（不支持）**。库、字体、素材放 deck 目录内，导出期不联网。动态场景用 `data-scene`、`Deck.registerMotion` 与 `Deck.settle` 的冻结证明；canvas/video/iframe 声明 `data-freeze`，否则 UNVERIFIED。
+
+## 五、命令与退出码
+```bash
+pip install -e . && python -m playwright install chromium    # 依赖只在 pyproject.toml
+python scripts/export.py --doctor
+python scripts/export.py editable-pptx|image-pptx|pdf|all deck.html --out dist [--screenshots]
+python scripts/export.py serve deck.html --out dist           # 本地预览 + 页内三种真实下载
+```
+三个任务各自验证，互不推断：**可编辑 PPTX**（原生文字/形状/图片/表格/图表，不整页栅格化）｜**图像型 PPTX**（逐页 ≥2560×1440）｜**PDF**（960×540 pt，文字可搜索）。退出码：0 无 BLOCK｜1 工程阻断｜2 参数/配置/输入错误（含非 16:9、非法页面枚举）｜4 环境不可验证；`--doctor` 在发行包自身不一致时也退出 1。被 BLOCK 的产物不发布。
+
+## 六、验收与权威来源
+**PASS｜BLOCK｜UNVERIFIED**（另有只提示的 NOTE）；UNVERIFIED 永远不是 PASS；PowerPoint 实机、目标机字体、真实投影未验证一律如实标 UNVERIFIED。交付回复五段：做了什么（概念一句话＋页数）｜导出报告结论｜局部图像与降级清单｜UNVERIFIED 与风险｜须人看的页与签收状态。
+
+| 内容 | 权威 |
+| --- | --- |
+| 画幅、数据结构、页面枚举、版本号、契约号、兼容下限 | `schemas/deck.schema.json`（`x-skill-version` / `x-contract-version` / `x-contract-min`）；`--doctor` 比对 SKILL / README / pyproject / `web/` 文件头 |
+| 排印数值与 `deck:slide` 监听规则 | `references/craft.md` 总表 |
+| 图片简报字段 | `schemas/asset_types.json` |
+| 图表取色与轴范围 / 页面元素 → 节点表 / `data-scene` 场景 | `web/chart.js` / `web/extract.js` / `web/scene.js` |
+| 运行时行为与工程协议 | `web/deck.js`；说明 `web.md`「当前契约」 |
+| 设计判断 | 本文件 + `references/`。**只有代码里存在的检查才有诊断码**，未标码的要求是 [人] 判断 |
