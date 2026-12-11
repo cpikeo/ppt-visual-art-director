@@ -1,4 +1,4 @@
-# PPT Visual Art Director · v44.0.0
+# PPT Visual Art Director · v44.1.0
 
 以 `deck.html` 为唯一创作源：同一份 HTML 既是可独立演示的完整作品，也是**可编辑 PPTX**、**图像型 PPTX** 与 **PDF** 的唯一来源。全项目唯一画幅 **16:9 · 1280×720**。方法论见 `SKILL.md`，专项知识见 `references/`（8 份）。
 
@@ -88,6 +88,8 @@ ppt-visual-art-director/
 ④ **交付完整性**——下载接口对「将要发送的那份字节」计算 SHA-256（消除校验与读盘之间的竞态）；发布事务化：被替换或清除的旧文件先备份，提交失败即撤销新文件并还原旧文件，`SHA256SUMS` 与磁盘保持一致。
 ⑤ **版本**——发行版本 44.0.0 / 契约 44；`schema_version` pattern 与描述区间 33–44，`x-history` 记录 v43 的已知缺陷。
 v43 及更早（3D 资源预算四层降级、`schema_version` 区间核对、排印一致性、`data-scene` Schema 封闭化、poster 取证、三态冻结等）：详见 GitHub Releases 与 `schemas/deck.schema.json` 的 `x-history`。
+
+**v44.1.0（契约 44）**：无 Schema 变更。由 40 个不同题材的实际项目回归得出，只做删改与合并，不新增脚本或字段。① `design.md` 构图：特殊构图的触发条件由内容决定，装饰层不压文字；② `craft.md` 总表：新增“断行实现”（按框宽估算行数选字号、`text-wrap` 与 PPTX 限制）；③ `review.md`：多稿并行先看封面总览；不得把虚构示例数据呈现为真实统计。未改动 `scripts/`、`web/`、`schemas/` 的任何行为，仅同步版本号。
 
 ## 尚未验证（UNVERIFIED）
 Microsoft PowerPoint 实机（Windows / macOS）、目标机字体替换、人工视觉签收与真实投影、真实触屏与触控板、Safari / Firefox / Edge、WebGL 缓冲在 `preserveDrawingBuffer=false` 下的稳定性探针、真实 GPU 上景深与 MSAA 的画质与性能、不规则构成与页面节奏是否「好看」（只能由人看真实渲染判断）、预算降级在真实 GPU 上的实测数值（v43 的预算回归仅在 SwiftShader 软件渲染的 Chromium 下实测）、`author.degrade` 在复杂真实场景中的效果（取决于作者实现）、Editable PPTX 对象级回读对 v42 未新增覆盖、`W-ORPHAN` 与 `W-CONTRAST` 在更多真实渲染下的阈值校准、含中文衬线字体的 CJK 完整渲染对照。

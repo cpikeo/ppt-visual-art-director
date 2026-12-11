@@ -24,6 +24,7 @@
 | 图表文字 | HTML 图表标签看**缩放后**实测像素；HTML 表格（`kind: table`）不缩放，字号 19 px（≈ 14.25 pt，`web/chart.js` FS.table，`--doctor` 核对不低于信息性文字下限）；PPTX 原生图表的图例、轴标签、数据标签 = max(14 pt, 20 × 容器宽/640 × 0.75) | `pptx_engine.chart_pt`；容器 640 px 宽 = 15 pt，≥ 560 px 才不低于信息性文字下限；标签缩放后约 19 px；[机] |
 | 对比度 | 正文 ≥ 4.5:1；大字 ≥ 3:1 | [人]；`W-CONTRAST` 取文字盒内真实截图像素的中位数作背景（不读祖先 `background-color`），低于阈值仅 NOTE |
 | 系列色对比下限 | 系列色与底面 1.5:1 | `chart.js`，低于 = `E-CHART` BLOCK [机] |
+| 断行实现 | 落笔前按框宽估算行数选字号（汉字 ≈1 em、拉丁与数字 ≈0.56 em，不超过标题 ≤2 行）；Chromium 下标题 `text-wrap: balance`、正文 `text-wrap: pretty`；PPTX 无此能力，须在 HTML 里手工确定断行并披露 | 实测：40 稿 `W-ORPHAN` 23 → 0，固定字号造成的溢出 4 → 0；[机] |
 | `W-ORPHAN` 阈值 | 多行文字（≥ 4 个非空白字符）且末行只剩 **1 个字** | [机] `web/extract.js`，NOTE；[人] 建议末行 ≤ 2 字也重排 |
 | `deck:slide` 监听规则 | 场景一律用 `Deck.registerMotion` 注册，由运行时统一接管离页 pause、进入 replay、回翻 / Reduced Motion / 导出 freeze；**作者不得**监听 `deck:slide` 去启停同一场景；`deck:slide` 只用于与场景生命周期无关的页面逻辑 | 契约在 `web.md`「当前契约」；作者清单见 `motion.md` |
 
