@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · chart runtime 44.1.0
+/* PPT Visual Art Director · chart runtime 44.2.0
    [data-chart='{"kind":"bar|line|area|pie|donut|table", ...}'] → 内联 SVG（内部画布宽 640，高按容器宽高比取 160–640；容器 16:9 时即 640×360）。
    契约权威：schemas/deck.schema.json#/$defs/chart_spec（输入）与 #/$defs/chart_resolved（写入 host.dataset.dkResolved 的解析结果）。
    颜色解析只在这里发生（唯一实现）：chart.color_map ＞ deck-meta.brief.system.color_system.data（按稳定 id）＞ palette 位置色。
@@ -70,7 +70,11 @@
     if (new Set(cats).size !== cats.length) throw new Error('data.categories 有重名：取色与强调按名称 / id 映射，重名会串色');
     const names = ser.map((s) => String(s.name));
     if (new Set(names).size !== k) throw new Error('data.series 有重名：取色按名称映射，重名会串色');
-    ser.forEach((s) => { if (!Array.isArray(s.values) || s.values.length !== cats.length || s.values.some((v) => typeof v !== 'number' || !Number.isFinite(v))) throw new Error(`series「${s.name}」：values 必须是与 categories 等长的有限数字`); });
+    const nullOk = !byCat && !c.stacked;   // null = 缺失值（≠ 0）：折线断开、柱不画、标签不出；饼 / 环 / 堆叠柱不允许（缺失会改变构成与合计）
+    ser.forEach((s) => {
+      if (!Array.isArray(s.values) || s.values.length !== cats.length || s.values.some((v) => !((nullOk && v === null) || (typeof v === 'number' && Number.isFinite(v))))) throw new Error(`series「${s.name}」：values 必须是与 categories 等长的有限数字${nullOk ? '（缺失值写 null，不要写 0）' : '（本图类型不允许 null）'}`);
+      if (s.values.every((v) => v === null)) throw new Error(`series「${s.name}」：全部缺失，没有可绘制的数据`);
+    });
     const items = byCat ? cats : names;
     const custom = c.palette?.length ? c.palette : META.palette?.length ? META.palette : null;   // 作者自定义 palette；null = 内置 PALETTE
     const palette = (custom || PALETTE).map((x) => String(x).toUpperCase());
@@ -93,7 +97,10 @@
     const horizontal = !!c.horizontal, stacked = !!c.stacked;
     if (horizontal && kind !== 'bar') throw new Error('horizontal 只用于 bar');
     if (stacked && kind !== 'bar') throw new Error('stacked 只用于 bar（部分—整体的构成；折线与面积不堆叠，避免基线漂移误读）');
-    const vals = ser.flatMap((s) => s.values);
+    const vals = ser.flatMap((s) => s.values).filter((v) => v !== null);
+    const miss = ser.reduce((a, s) => a + s.values.filter((v) => v === null).length, 0);
+    if (miss) warnings.push({ code: 'W-CHART-MISSING', detail: `${miss} 个缺失值（null）：折线断开、柱不画、不出标签；图注须说明缺失原因` });
+    if (miss && kind === 'area') diff.add('missing-as-zero');
     if (byCat && (vals.some((v) => v < 0) || !vals.some((v) => v > 0))) throw new Error('饼 / 环形图的值必须非负且合计 > 0');
     if (stacked && vals.some((v) => v < 0)) throw new Error('堆叠柱不允许负值');
 
@@ -168,7 +175,7 @@
   /* ---------- SVG 共用 ---------- */
   const svg = (host, inner, c, R) => {
     const id = 'dkc' + Math.random().toString(36).slice(2, 8), title = c.title || '图表';
-    const desc = (c.data.series || []).map((s) => `${s.name}：${(c.data.categories || []).map((t, i) => `${t} ${s.values[i]}`).join('，')}`).join('；').slice(0, 700);
+    const desc = (c.data.series || []).map((s) => `${s.name}：${(c.data.categories || []).map((t, i) => `${t} ${s.values[i] ?? '缺失'}`).join('，')}`).join('；').slice(0, 700);
     host.innerHTML = `<svg xmlns="${NS}" viewBox="0 0 ${W} ${H}" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" role="img" aria-labelledby="${id}t ${id}d" style="font-family:inherit;font-variant-numeric:tabular-nums lining-nums;text-rendering:geometricPrecision"><title id="${id}t">${esc(title)}</title><desc id="${id}d">${esc(`${c.kind}${R.unit ? '，单位 ' + R.unit : ''}。${desc}`)}</desc>${inner}</svg>`;
   };
   const text = (x, y, s, o) => `<text x="${r2(x)}" y="${r2(y)}"${o.a ? ` text-anchor="${o.a}"` : ''} font-size="${o.z || FS.label}"${o.w ? ` font-weight="${o.w}"` : ''} fill="${o.fill}"${o.op ? ` fill-opacity="${o.op}"` : ''}${o.halo ? ` stroke="${o.halo}" stroke-width="4" stroke-linejoin="round" style="paint-order:stroke"` : ''}>${esc(s)}</text>`;
@@ -229,8 +236,8 @@
     const catLines = hor ? cats.map((t) => wrap(t, 176, FS.axis, 2)) : null;
     const L = hor ? Math.min(190, Math.ceil(Math.max(...catLines.flat().map((l) => tw(l, FS.axis)))) + 16) : Math.max(44, Math.ceil(Math.max(...tickTxt.map((t) => tw(t, FS.axis)))) + 16);
     const pw = W - L - Rt, slot0 = pw / n;
-    const vLines = hor ? null : cats.map((t) => wrap(t, slot0 - 6, FS.axis, 2));
-    const every = hor ? 1 : Math.max(1, Math.ceil(46 / slot0));
+    const every = hor ? 1 : Math.max(1, Math.ceil(46 / slot0), Math.ceil((Math.min(60, ...[Math.max(...cats.map((t) => tw(t, FS.axis)))]) + 8) / slot0));   // 类别过密：隔 every 个标一个，标签可用宽度 = 步幅宽（不再按单槽宽折行成 “1/月/…”）
+    const vLines = hor ? null : cats.map((t, i) => (i % every ? [] : wrap(t, slot0 * every - 6, FS.axis, 2)));
     const B = hor ? 42 : 18 + 22 * Math.max(...vLines.map((l) => l.length));
     const ph = H - T - B;
     if (ph < 70 || pw < 140) throw new Error('容器过小，图表无法容纳（至少约 640×260；16:9 最稳妥）');
@@ -267,6 +274,7 @@
       const s = ser[j], fl = R.fills[s.name];
       if (kind === 'bar') {
         s.values.forEach((v, i) => {
+          if (v === null) return;
           const fill = fl[i], off = i * slot + o0 + (stk ? 0 : j * (bsz + gap));
           const a = stk ? ser.slice(0, j).reduce((q, z) => q + z.values[i], 0) : base0, b = stk ? a + v : v;
           if (hor) {
@@ -286,17 +294,20 @@
             const s1 = lab(v, R), w = tw(s1, FS.label), cx = L + off + bsz / 2, room = k === 1 || stk ? slot - 4 : bsz + gap + 4;
             if (stk) { if (len >= 26 && w <= bsz + 6) labs += text(cx, (y0 + y1) / 2 + 7, s1, { a: 'middle', fill: inkOn(fill, ink, S), w: bolder(i, j) }); else thinned = true; }
             else if (w > room && !emph(i, j)) thinned = true;
-            else if (v >= 0 ? y1 - 7 >= 16 : y1 + 24 <= H - 6) labs += text(cx, v >= 0 ? y1 - 7 : y1 + 24, s1, { a: 'middle', fill: ink, w: bolder(i, j), halo: S });
+            else if (v >= 0 ? y1 - 7 >= 16 : y1 + 24 <= T + ph + 2) labs += text(cx, v >= 0 ? y1 - 7 : y1 + 24, s1, { a: 'middle', fill: ink, w: bolder(i, j), halo: S });
             else if (len >= 30) labs += text(cx, v >= 0 ? y1 + 24 : y1 - 10, s1, { a: 'middle', fill: inkOn(fill, ink, S), w: bolder(i, j) });
             else thinned = true;
           }
         });
       } else {
         const col = R.color_map[s.name], isHl = hl.mode === 'series' && hl.indices.length ? hl.indices.includes(j) : true, line = fl[0];
-        const p = s.values.map((v, i) => [L + (i + .5) * slot, Y(v), v]); pts[j] = p;
-        if (kind === 'area') g += `<path d="M${r2(p[0][0])},${r2(Y(base0))}L${p.map((q) => r2(q[0]) + ',' + r2(q[1])).join('L')}L${r2(p.at(-1)[0])},${r2(Y(base0))}Z" fill="${line}" fill-opacity="${isHl ? (k === 1 ? .22 : .16) : .1}"/>`;
-        g += `<polyline points="${p.map((q) => r2(q[0]) + ',' + r2(q[1])).join(' ')}" fill="none" stroke="${line}" stroke-width="${isHl ? 3 : 2}" stroke-linejoin="round" stroke-linecap="round"/>`;
-        p.forEach((q, i) => { const e = hl.mode === 'category' && hl.indices.includes(i); g += `<circle cx="${r2(q[0])}" cy="${r2(q[1])}" r="${e ? 6.5 : isHl ? 4 : 3}" fill="${e ? col : line}" stroke="${S}" stroke-width="${e ? 2.5 : 1.5}"/>`; });
+        const p = s.values.map((v, i) => [L + (i + .5) * slot, v === null ? null : Y(v), v]); pts[j] = p;
+        const segs = []; let cur = []; p.forEach((q) => { if (q[1] === null) { if (cur.length) segs.push(cur); cur = []; } else cur.push(q); }); if (cur.length) segs.push(cur);   // null 把线切成独立片段
+        segs.forEach((sg) => {
+          if (kind === 'area') g += `<path d="M${r2(sg[0][0])},${r2(Y(base0))}L${sg.map((q) => r2(q[0]) + ',' + r2(q[1])).join('L')}L${r2(sg.at(-1)[0])},${r2(Y(base0))}Z" fill="${line}" fill-opacity="${isHl ? (k === 1 ? .22 : .16) : .1}"/>`;
+          if (sg.length > 1) g += `<polyline points="${sg.map((q) => r2(q[0]) + ',' + r2(q[1])).join(' ')}" fill="none" stroke="${line}" stroke-width="${isHl ? 3 : 2}" stroke-linejoin="round" stroke-linecap="round"/>`;
+        });
+        p.forEach((q, i) => { if (q[1] === null) return; const e = hl.mode === 'category' && hl.indices.includes(i); g += `<circle cx="${r2(q[0])}" cy="${r2(q[1])}" r="${e ? 6.5 : isHl ? 4 : 3}" fill="${e ? col : line}" stroke="${S}" stroke-width="${e ? 2.5 : 1.5}"/>`; });
       }
     });
     if (kind === 'bar' && stk && R.data_labels && R.label_scope === 'all') cats.forEach((t, i) => {   // 堆叠合计：构成与总量同时可读
@@ -306,10 +317,10 @@
 
     /* 折线 / 面积的数据标签：同一类别内纵向避让；横向放不下则抽稀（保留首、末、极值与强调点） */
     if (kind !== 'bar' && R.data_labels) {
-      const wmax = Math.max(0, ...Object.values(pts).flat().map((q) => tw(lab(q[2], R), FS.label))), tight = wmax + 8 > slot;
-      const keep = (i, j) => { const vs = ser[j].values, v = vs[i]; return emph(i, j) || i === 0 || i === n - 1 || v === Math.max(...vs) || v === Math.min(...vs); };
+      const wmax = Math.max(0, ...Object.values(pts).flat().filter((q) => q[2] !== null).map((q) => tw(lab(q[2], R), FS.label))), tight = wmax + 8 > slot;
+      const keep = (i, j) => { const vs = ser[j].values.filter((x) => x !== null), v = ser[j].values[i]; return emph(i, j) || i === 0 || i === n - 1 || v === Math.max(...vs) || v === Math.min(...vs); };
       for (let i = 0; i < n; i++) {
-        const want = order.filter((j) => wantLabel(i, j)), use = want.filter((j) => !tight || keep(i, j));
+        const want = order.filter((j) => wantLabel(i, j) && ser[j].values[i] !== null), use = want.filter((j) => !tight || keep(i, j));
         if (use.length < want.length) thinned = true;
         const col = use.map((j) => ({ j, y: pts[j][i][1], v: ser[j].values[i], x: pts[j][i][0] })).sort((p, q) => p.y - q.y);
         col.forEach((o, q) => { o.y = q === 0 ? o.y - 12 : o.y + 26; });
@@ -326,7 +337,7 @@
       } else {
         const y = Y(a.value); g += `<line x1="${L}" x2="${L + pw}" y1="${r2(y)}" y2="${r2(y)}" stroke="${ink}" stroke-opacity=".75" stroke-width="1.5" stroke-dasharray="6 4"/>`;
         if (a.label) {                                  // 标签放在离数据更远的一端（首 / 末类别）
-          const near = (i) => Math.min(...Object.values(pts).map((p) => Math.abs(p[i][1] - y)), ...(kind === 'bar' ? [Math.abs(Y(Math.max(...ser.map((z) => z.values[i]))) - y)] : []));
+          const near = (i) => Math.min(...Object.values(pts).filter((p) => p[i][1] !== null).map((p) => Math.abs(p[i][1] - y)), ...(kind === 'bar' ? ser.filter((z) => z.values[i] !== null).map((z) => Math.abs(Y(z.values[i]) - y)) : []), Infinity);
           const left = near(0) > near(n - 1), w = Math.min(pw - 8, tw(a.label, FS.label));
           labs += text(left ? L + 4 : L + pw - 4, y - 7, fit(a.label, pw - 8, FS.label), { a: left ? 'start' : 'end', fill: ink, halo: S });
         }
@@ -336,7 +347,7 @@
     /* 直标 / 图例 */
     let side = '';
     if (mode === 'direct') {
-      const x0 = L + (n - .5) * slot + 12 + (R.data_labels ? Math.min(34, Math.max(0, ...ser.map((z) => tw(lab(z.values.at(-1), R), FS.label))) * .6 + 2) : 0), ends = ser.map((_, j) => ({ j, y: pts[j].at(-1)[1] + 7 }));
+      const lastOf = (j) => pts[j].findLast((q) => q[1] !== null), x0 = L + (n - .5) * slot + 12 + (R.data_labels ? Math.min(34, Math.max(0, ...ser.map((_, j) => tw(lab(lastOf(j)[2], R), FS.label))) * .6 + 2) : 0), ends = ser.map((_, j) => ({ j, y: lastOf(j)[1] + 7 }));
       side = spread(ends, 24, T + 10, T + ph).map((o) => `<rect x="${r2(x0)}" y="${r2(o.y - 11)}" width="12" height="4" fill="${R.fills[ser[o.j].name][0]}"/>${text(x0 + 18, o.y, fit(ser[o.j].name, W - x0 - 22, FS.legend), { fill: ink, w: hl.mode === 'series' && hl.indices.includes(o.j) ? 600 : 0 })}`).join('');
     } else if (mode === 'legend') side = legend(R, c, W - Rt + 20, T + 4, ink);
     svg(host, g + labs + side, c, R);

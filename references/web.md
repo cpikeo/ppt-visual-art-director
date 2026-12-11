@@ -70,6 +70,7 @@ GSAP、Three.js/WebGL、Canvas、视频、动态图表都可自由使用；库�
 | `label-subset` / `label-thinning` | 只标强调项 / 放不下时抽稀 | 显示全部标签，可能重叠 |
 | `truncation-mark` | 轴上「截轴」标记与说明 | 仅轴起点相同，无标记 |
 | `stack-total` | 堆叠柱顶部合计 | 不含 |
+| `missing-as-zero` | 面积图缺失值（`null`）处断开 | Office 面积图把空单元格按 0 绘制；折线与柱的缺失值（`null`）两侧一致（折线断开、柱不画） |
 
 标签描边（底面色）仅 HTML / PDF。其余（颜色、强调退让色、轴范围与刻度间隔、小数位、千分位、负号、堆叠、占比标签）两侧一致。PowerPoint 实机渲染差异仍是 `UNVERIFIED`。scatter、双轴、组合图请作者绘制为 SVG（披露的局部图像）。
 

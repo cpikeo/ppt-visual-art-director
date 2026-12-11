@@ -1,6 +1,6 @@
 {
- "$comment": "PPT Visual Art Director 44.1.0 · contract 44。唯一权威来源：本文件顶层 x-skill-version / x-contract-version / x-contract-min（Python 在导入时读取；pyproject.toml、SKILL.md、README、web/ 文件头与 web/deck.js 的 CONTRACT 只允许与之相等，由 export.py --doctor 逐项比对，运行时再比对 Deck.contract）。更早契约的说明只作为历史，见 x-history。",
- "x-skill-version": "44.1.0",
+ "$comment": "PPT Visual Art Director 44.2.0 · contract 44。唯一权威来源：本文件顶层 x-skill-version / x-contract-version / x-contract-min（Python 在导入时读取；pyproject.toml、SKILL.md、README、web/ 文件头与 web/deck.js 的 CONTRACT 只允许与之相等，由 export.py --doctor 逐项比对，运行时再比对 Deck.contract）。更早契约的说明只作为历史，见 x-history。",
+ "x-skill-version": "44.2.0",
  "x-contract-version": "44",
  "x-contract-min": 33,
  "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3021,10 +3021,13 @@
          "values": {
           "type": "array",
           "items": {
-           "type": "number"
+           "type": [
+            "number",
+            "null"
+           ]
           },
           "minItems": 1,
-          "description": "长度 = categories；有限数字"
+          "description": "长度 = categories；有限数字。null = 缺失值（≠ 0）：折线断开、柱不画、不出标签；仅 bar（非堆叠）/ line / area；饼 / 环 / 堆叠柱不允许；整条系列全 null = E-CHART"
          }
         }
        }
@@ -3262,7 +3265,8 @@
        "label-subset",
        "label-thinning",
        "truncation-mark",
-       "stack-total"
+       "stack-total",
+       "missing-as-zero"
       ]
      },
      "description": "原生 PPTX 图表无法等价的表达；导出报告 W-CHART-NATIVE-DIFF 披露"
@@ -3339,12 +3343,12 @@
   {
    "contract": 43,
    "status": "superseded",
-   "note": "v43：3D 资源预算四层降级、schema_version 区间核对。已知缺陷（v44 修复）：serve 的 --port 0 在帮助文字中声明「系统分配」，ExportService 却以 1–65535 拒绝，初始化逻辑与参数契约矛盾；下载接口先对磁盘文件哈希、再另行读取字节（校验与交付之间存在竞态）；发布提交失败只撤销新文件，不还原被替换的旧产物，SHA256SUMS 可能与磁盘不一致；没有「不规则构成关系」与「页面视觉节奏」的数据契约，构图关系只能写在注释里。"
+   "note": "v43：3D 资源预算四层降级、schema_version 区间核对。"
   },
   {
    "contract": 42,
    "status": "superseded",
-   "note": "v42：scene 子对象 Schema 封闭化；poster 取证。已知缺陷（v43 修复）：schema_version 的 pattern 仍写 33–41，v42 稿件自身不合法；scene.js 的 max_triangles / max_textures / max_texture_px 只报告不降级，降级阶梯（关景深 / 阴影减半 / DPR）不改变三角面、纹理与 Draw Calls，却被当作应对手段；chart 表格字号（14 px）低于 craft.md 的信息性文字下限；craft.md 行距数值分散在两处且不一致。"
+   "note": "v42：scene 子对象 Schema 封闭化；poster 取证。"
   },
   {
    "contract": 41,

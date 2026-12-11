@@ -946,6 +946,7 @@ def build_editable(meta: dict, docs: List[dict], rasters: Dict[Tuple[int, int], 
         cnt = {"text": 0, "shape": 0, "image": 0, "raster": 0, "table": 0, "chart": 0}
         tmin: List[float] = []
         tspecs: List[dict] = []
+        cspecs: List[dict] = []
         for n in doc["nodes"]:
             k = n["kind"]
             if k == "shape":
@@ -964,10 +965,11 @@ def build_editable(meta: dict, docs: List[dict], rasters: Dict[Tuple[int, int], 
                     tmin.append(round(min(tpx) * 0.75, 2))
             elif k == "chart":
                 _add_chart(slide, n)
+                cd_ = n["chart"]["data"]; cspecs.append({"categories": [str(x) for x in cd_["categories"]], "series": [{"name": str(x["name"]), "values": x["values"]} for x in cd_["series"]]})
             cnt[k] += 1
         if doc.get("notes"):
             slide.notes_slide.notes_text_frame.text = doc["notes"]
-        stats.append({"slide": doc["index"] + 1, "title": doc.get("title", ""), **cnt, **({"table_min_pt": min(tmin)} if tmin else {}), "tables": tspecs})
+        stats.append({"slide": doc["index"] + 1, "title": doc.get("title", ""), **cnt, **({"table_min_pt": min(tmin)} if tmin else {}), "tables": tspecs, "charts": cspecs})
     return finalize(prs, meta), {"slides": stats, "fonts": sorted(fonts.values(), key=lambda f: f["css"])}
 
 
@@ -1209,10 +1211,42 @@ def verify_pptx(data: bytes, mode: str, expected_slides: int, stats: Optional[Li
     if mode == "editable" and tb_total.get("tables"):
         bad_n = tb_total.get("mismatches", 0)
         f.append(Finding("TABLE-READBACK", "BLOCK" if bad_n else "PASS", f"OOXML 回读：{tb_total['tables']} 张表 / {tb_total['cells']} 个单元格 / {tb_total['runs']} 个文本 run 与 HTML 提取逐项比较，不一致 {bad_n} 处", "pptx", dict(tb_total)))
+    if mode == "editable" and stats and any(s_.get("chart") for s_ in stats):
+        try:
+            n_ch, n_pt, bad_c = readback_charts(data, stats)
+            f.append(Finding("CHART-READBACK", "BLOCK" if bad_c else "PASS", f"OOXML 回读：{n_ch} 张原生图表 / {n_pt} 个数据点与 chart_spec 逐项比较，不一致 {len(bad_c)} 处" + (f"：{'；'.join(bad_c[:5])}" if bad_c else ""), "pptx", {"charts": n_ch, "points": n_pt, "mismatches": len(bad_c)}))
+        except Exception as e:      # noqa: BLE001 —— 回读本身失败 = 证据不足，不是通过
+            f.append(Finding("CHART-READBACK", "UNVERIFIED", f"图表回读失败：{type(e).__name__}: {e}", "pptx"))
     if not blocked(f):
         f.append(Finding("OOXML-STRUCTURE", "PASS", f"{len(slides)} 页，zip/XML/关系完整", "pptx"))
     f.append(Finding("POWERPOINT-RENDER", "UNVERIFIED", "未在 Microsoft PowerPoint 实机打开验证（其他软件的结果不能替代）", "pptx"))
     return f
+
+
+def readback_charts(data: bytes, stats: Optional[List[dict]]) -> Tuple[int, int, List[str]]:
+    """图表回读（与表格回读同构）：从成品 PPTX 的原生图表读回类别、系列名与数值，和 HTML 解析前的 chart_spec 逐项比较；缺失值 null 必须读回为空单元格而不是 0。
+    返回 (图表数, 数值点数, 不一致清单)。比较的是数据，不是外观；外观差异由 native_diff 披露。"""
+    from pptx import Presentation
+    prs = Presentation(io.BytesIO(data)); n_ch = n_pt = 0; bad: List[str] = []
+    for i, slide in enumerate(prs.slides):
+        want = ((stats[i].get("charts") if stats and i < len(stats) else None) or [])
+        got = [sh.chart for sh in slide.shapes if getattr(sh, "has_chart", False) and sh.has_chart]
+        if len(got) != len(want):
+            bad.append(f"slide {i + 1}: 图表数 {len(got)} ≠ 期望 {len(want)}"); continue
+        for q, (ch, sp) in enumerate(zip(got, want)):
+            n_ch += 1; pl = ch.plots[0]
+            if [str(x) for x in pl.categories] != sp["categories"]:
+                bad.append(f"slide {i + 1} chart {q + 1}: 类别不一致")
+            if [str(x.name) for x in pl.series] != [x["name"] for x in sp["series"]]:
+                bad.append(f"slide {i + 1} chart {q + 1}: 系列名不一致"); continue
+            for se, ws in zip(pl.series, sp["series"]):
+                for k_, (a, b) in enumerate(zip(se.values, ws["values"])):
+                    n_pt += 1
+                    if (a is None) != (b is None) or (a is not None and abs(a - b) > 1e-9 * max(1.0, abs(b))):
+                        bad.append(f"slide {i + 1} chart {q + 1} 「{ws['name']}」#{k_ + 1}: {a!r} ≠ {b!r}")
+                if len(se.values) != len(ws["values"]):
+                    bad.append(f"slide {i + 1} chart {q + 1} 「{ws['name']}」: 点数 {len(se.values)} ≠ {len(ws['values'])}")
+    return n_ch, n_pt, bad
 
 
 def pin_pdf_dates(data: bytes) -> bytes:
