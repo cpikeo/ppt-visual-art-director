@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+from types import SimpleNamespace
 import base64
 import hashlib
 import json
@@ -115,74 +116,69 @@ def status_of(findings: List[Finding]) -> str:
     return "UNVERIFIED" if any(f.status == "UNVERIFIED" for f in findings) else "PASS"
 
 
-def run(args: argparse.Namespace) -> int:
-    t0 = time.time()
-    P = resolve_inputs(args.deck, args.root, args.out, args.name)
-    tasks = list(TASKS) if args.task == "all" else [args.task]
-    roots = [P["root"]]
-    F: Dict[str, List[Finding]] = {"html": [], **{t: [] for t in tasks}}
-    pages: List[Dict[str, Any]] = []
-    docs: List[dict] = []
-    rasters: Dict[Any, bytes] = {}
-    pngs: List[bytes] = []
-    disclosures: Dict[str, set] = {}
-    resources: Dict[str, str] = {}
-    files: List[Dict[str, Any]] = []
-    meta: dict = {}
+def _page(dp, i: int, P: Dict[str, Any], C: SimpleNamespace) -> None:
+    """单页：冻结 → 提取 → 截图 → 实测检查。结果累加进 C（F/docs/pngs/pages/rasters/disclosures/resources）。"""
+    F, docs, pngs, pages, rasters, disclosures, resources = C.F, C.docs, C.pngs, C.pages, C.rasters, C.disclosures, C.resources
+    st = dp.freeze(i)                      # v41：每页恰好一次冻结；PDF 与其他格式复用这份快照
+    doc = dp.extract(i)
+    F["html"] += pe.validate_extract(doc)
+    F["html"] += pe.check_assets(doc)
+    F["html"] += pe.check_scenes(doc)
+    F["html"] += pe.check_charts(doc)
+    for p in doc["problems"]:
+        F["html"].append(Finding(p["code"], "BLOCK" if p["status"] == "BLOCK" else "NOTE", p["detail"], f"slide {i + 1}"))
+    for d in doc["disclosures"]:
+        disclosures.setdefault(d["code"], set()).add(d["detail"])
+    rasters.update({(i, k): v for k, v in dp.raster_layers(i, doc).items()})
+    dp.page.evaluate("DKExtract.clear()")
+    png, stable = dp.stable_screenshot(i)       # v41：不再固定等待 450 ms——终态由 Deck.settle 的帧级探测与 Deck.whenIdle 证明，此处连续 3 张截图一致是第三重证据
+    F["html"] += dp.freeze_findings(st, stable, dp.poster_evidence(i, st, png, stable))
+    for d in doc["counters"]["dynamic"]:
+        proven = ((st.get("freeze") or {}).get("status") == "PASS") and bool(d["freeze"])     # v39：声明策略 ≠ 证明终态；只有冻结回报的 t = freeze.t 才算
+        F["html"].append(Finding("W-DYNAMIC", "NOTE" if proven else "UNVERIFIED",
+                                 f"{d['kind']}{'#' + d['id'] if d['id'] else ''} " + (f"静态化策略：{d['freeze']}（终态已由冻结回报证明）" if proven else (f"已声明 data-freeze={d['freeze']!r}，但终态未被证明（见 W-FREEZE-UNPROVEN）" if d["freeze"] else "未声明 data-freeze：终态画面无法证明与指定状态一致")), f"slide {i + 1}"))
 
+    F["html"] += pe.verify_png(png, f"slide {i + 1}")
+    fus_f, fus_rec = pe.check_fusion(doc, png)
+    F["html"] += fus_f
+    leg_f, leg_rec = pe.check_legibility(doc, png, (C.meta.get("typography") or {}).get("scale"))          # v38：字号与真实像素对比度（只报告测量值）
+    F["html"] += leg_f
+    if not stable:
+        F["html"].append(Finding("W-UNSTABLE", "UNVERIFIED", f"同一定格状态在 {dp.last_attempts} 次截图内未能连续 {dp.last_need} 张一致（已从 2 帧升到 3 帧复核）：画面不具确定性", f"slide {i + 1}"))
+    for r in doc["resources"]:
+        try:
+            u = urllib.parse.urlparse(r)
+            if u.scheme == "file":
+                rp = Path(urllib.parse.unquote(u.path)).resolve()
+                if rp.is_file():
+                    resources[str(rp.relative_to(P["root"])) if P["root"] in rp.parents else str(rp)] = sha256_file(rp)
+        except OSError:
+            pass
+    docs.append(doc); pngs.append(png)
+    pages.append({"slide": i + 1, "title": doc["title"], "role": doc["role"], "state": {k: st[k] for k in ("fonts", "hook", "freeze", "gsap", "animations", "videos", "motion")},
+                  "stable": stable, "stable_attempts": dp.last_attempts, "screenshot_sha256": sha256_bytes(png), "native": doc["counters"]["native"], "raster": doc["counters"]["raster"], "fusion": fus_rec, "rhythm": doc.get("rhythm"), "relations": doc.get("relations") or [], "legibility": leg_rec,
+                  "raster_regions": [{"layer_id": n["layer_id"], "reason": n["reason"], "box": [round(n["x"]), round(n["y"]), round(n["w"]), round(n["h"])]} for n in doc["nodes"] if n["kind"] == "raster"]})
+
+
+def _capture(args: argparse.Namespace, P: Dict[str, Any], tasks: List[str], roots: List[Path], C: SimpleNamespace) -> None:
+    """一次浏览器会话：逐页采集 + 整稿检查 + PDF 打印；产出写入 C。"""
+    F, docs, pngs = C.F, C.docs, C.pngs
+    meta: dict = {}
     with br.Session(scale=args.scale) as s:
         dp = s.open(P["deck"], roots, "export")
         try:
-            meta = dp.meta()
+            meta = C.meta = dp.meta()
             F["html"] += dp.check_contract()                       # 非 16:9 → InputError（退出码 2）
             n = dp.slide_count()
             if n < 1:
                 raise InputError("E-STRUCTURE 没有找到 .slide 页面")
             for i in range(n):
-                st = dp.freeze(i)                      # v41：每页恰好一次冻结；PDF 与其他格式复用这份快照
-                doc = dp.extract(i)
-                F["html"] += pe.validate_extract(doc)
-                F["html"] += pe.check_assets(doc)
-                F["html"] += pe.check_scenes(doc)
-                F["html"] += pe.check_charts(doc)
-                for p in doc["problems"]:
-                    F["html"].append(Finding(p["code"], "BLOCK" if p["status"] == "BLOCK" else "NOTE", p["detail"], f"slide {i + 1}"))
-                for d in doc["disclosures"]:
-                    disclosures.setdefault(d["code"], set()).add(d["detail"])
-                rasters.update({(i, k): v for k, v in dp.raster_layers(i, doc).items()})
-                dp.page.evaluate("DKExtract.clear()")
-                png, stable = dp.stable_screenshot(i)       # v41：不再固定等待 450 ms——终态由 Deck.settle 的帧级探测与 Deck.whenIdle 证明，此处连续 3 张截图一致是第三重证据
-                F["html"] += dp.freeze_findings(st, stable, dp.poster_evidence(i, st, png, stable))
-                for d in doc["counters"]["dynamic"]:
-                    proven = ((st.get("freeze") or {}).get("status") == "PASS") and bool(d["freeze"])     # v39：声明策略 ≠ 证明终态；只有冻结回报的 t = freeze.t 才算
-                    F["html"].append(Finding("W-DYNAMIC", "NOTE" if proven else "UNVERIFIED",
-                                             f"{d['kind']}{'#' + d['id'] if d['id'] else ''} " + (f"静态化策略：{d['freeze']}（终态已由冻结回报证明）" if proven else (f"已声明 data-freeze={d['freeze']!r}，但终态未被证明（见 W-FREEZE-UNPROVEN）" if d["freeze"] else "未声明 data-freeze：终态画面无法证明与指定状态一致")), f"slide {i + 1}"))
-
-                F["html"] += pe.verify_png(png, f"slide {i + 1}")
-                fus_f, fus_rec = pe.check_fusion(doc, png)
-                F["html"] += fus_f
-                leg_f, leg_rec = pe.check_legibility(doc, png)          # v38：字号与真实像素对比度（只报告测量值）
-                F["html"] += leg_f
-                if not stable:
-                    F["html"].append(Finding("W-UNSTABLE", "UNVERIFIED", f"同一定格状态在 {dp.last_attempts} 次截图内未能连续 3 张一致：画面不具确定性", f"slide {i + 1}"))
-                for r in doc["resources"]:
-                    try:
-                        u = urllib.parse.urlparse(r)
-                        if u.scheme == "file":
-                            rp = Path(urllib.parse.unquote(u.path)).resolve()
-                            if rp.is_file():
-                                resources[str(rp.relative_to(P["root"])) if P["root"] in rp.parents else str(rp)] = sha256_file(rp)
-                    except OSError:
-                        pass
-                docs.append(doc); pngs.append(png)
-                pages.append({"slide": i + 1, "title": doc["title"], "role": doc["role"], "state": {k: st[k] for k in ("fonts", "hook", "freeze", "gsap", "animations", "videos", "motion")},
-                              "stable": stable, "stable_attempts": dp.last_attempts, "screenshot_sha256": sha256_bytes(png), "native": doc["counters"]["native"], "raster": doc["counters"]["raster"], "fusion": fus_rec, "rhythm": doc.get("rhythm"), "relations": doc.get("relations") or [], "legibility": leg_rec,
-                              "raster_regions": [{"layer_id": n["layer_id"], "reason": n["reason"], "box": [round(n["x"]), round(n["y"]), round(n["w"]), round(n["h"])]} for n in doc["nodes"] if n["kind"] == "raster"]})
+                _page(dp, i, P, C)
             F["html"] += pe.check_story(meta, docs)
             serif_declared = any((f or "").lower() in pe._CJK_SERIF for d in docs for f in d.get("fonts", []))
             if serif_declared and not br.cjk_installed(dp.page)["serif"]:        # v37：渲染机没有任何中文衬线字体 → 截图/PDF/图像型 PPTX 里的衬线标题实际由回退字体绘制
                 F["html"].append(Finding("W-FONT-RENDER", "UNVERIFIED", "deck 声明了中文衬线字体，但渲染机没有任何已安装的中文衬线字体：HTML 截图、PDF 与图像型 PPTX 中的衬线实际由回退字体绘制，字重与字形不可信", "html"))
-            pdf_bytes = dp.pdf() if "pdf" in tasks else None
+            pdf_bytes = C.pdf_bytes = dp.pdf() if "pdf" in tasks else None
             if pdf_bytes is not None:
                 F["pdf"].append(Finding("PDF-FREEZE-REUSE", "PASS" if dp.pdf_new_freezes == 0 else "NOTE", f"PDF 复用 {len(dp.frozen)} 页已缓存的冻结快照；PDF 阶段新增冻结 {dp.pdf_new_freezes} 次（目标 0）", "pdf", {"pdf_new_freezes": dp.pdf_new_freezes, "reused_snapshots": len(dp.frozen)}))
             F["html"] += dp.runtime_findings()
@@ -190,12 +186,14 @@ def run(args: argparse.Namespace) -> int:
             dp.close()
         F["html"] += br.check_responsive(s, P["deck"], roots)
         F["html"] += br.check_terminal_consistency(s, P["deck"], roots, pngs)      # v39：播放终态 ≡ Reduced Motion ≡ Export 截图
-        browser_version = s.version
+        C.browser_version = s.version
 
+
+def _build(args: argparse.Namespace, P: Dict[str, Any], tasks: List[str], roots: List[Path], C: SimpleNamespace) -> None:
+    """三种格式各自构建并各自验证（互不推断）。"""
+    F, docs, pngs, rasters, meta, pdf_bytes, stem = C.F, C.docs, C.pngs, C.rasters, C.meta, C.pdf_bytes, P["name"]
+    outputs, extra = C.outputs, C.extra
     titles = [d["title"] for d in docs]
-    outputs: Dict[str, bytes] = {}
-    extra: Dict[str, Any] = {}
-    out = P["out"]; stem = P["name"]
 
     if "editable-pptx" in tasks:
         data, info = pe.build_editable(meta, docs, rasters, lambda src: safe_read(src, roots), args.ea_font)
@@ -224,6 +222,12 @@ def run(args: argparse.Namespace) -> int:
             fp.append(Finding("PDF-MATCHES-HTML", "UNVERIFIED", f"无法完成 PDF 渲染对照：{type(e).__name__}: {e}", "pdf"))
         F["pdf"] += fp; outputs[f"{stem}.pdf"] = pdf_bytes
 
+
+def _publish(args: argparse.Namespace, P: Dict[str, Any], tasks: List[str], C: SimpleNamespace) -> int:
+    """事务式发布：暂存 → 校验报告 → 统一提交（SHA256SUMS 最后）；失败撤销并还原旧文件。"""
+    F, docs, pngs, pages, resources, disclosures, meta = C.F, C.docs, C.pngs, C.pages, C.resources, C.disclosures, C.meta
+    outputs, extra, browser_version = C.outputs, C.extra, C.browser_version
+    out = P["out"]; stem = P["name"]
     # ───── v40 发布协议：构建 → 验证 → 暂存（截图、产物、报告）→ 统一提交 ─────
     # v39 的顺序是“先发布产物、再写截图与报告”：截图/报告写入失败时，正式产物已经落盘，却带着 BLOCK 的整体结论。
     # v40：全部写入先进入同目录暂存区；任何 BLOCK 或必要写入失败 → 不发布任何正式产物并清除旧产物；只有全部就绪才逐个 os.replace（SHA256SUMS 最后落盘 = 完成标记）。
@@ -234,6 +238,9 @@ def run(args: argparse.Namespace) -> int:
         for t in tasks:
             if ok_task[t]:
                 write_atomic(stage / task_file[t], outputs[task_file[t]])
+        if pngs:
+            write_atomic(stage / "screenshots" / f"{stem}-contact.png", pe.contact_sheet(pngs))
+            write_atomic(stage / "screenshots" / f"{stem}-contact-gray.png", pe.contact_sheet(pngs, gray=True))
         if args.screenshots and pngs:
             for k, png in enumerate(pngs, 1):
                 write_atomic(stage / "screenshots" / f"{stem}-p{k:02d}.png", png)
@@ -267,7 +274,7 @@ def run(args: argparse.Namespace) -> int:
         "publish": {"protocol": "stage-verify-commit", "committed_after": "all-verified", "sums_last": True},
         "screenshots": bool(args.screenshots),
         "powerpoint": "UNVERIFIED — 未在 Microsoft PowerPoint 实机验证；LibreOffice/WPS/Keynote 的结果不能替代",
-        "elapsed_s": round(time.time() - t0, 2),
+        "elapsed_s": round(time.time() - C.t0, 2),
     }
     rerr = pe._validate(report, "report")          # 报告本身也受同一份 Schema 约束（serve 与下载面板读取的就是它）
     if rerr:
@@ -306,7 +313,7 @@ def run(args: argparse.Namespace) -> int:
             os.replace(stage / name, out / name); committed.append(out / name)
         if (stage / "screenshots").is_dir():
             (out / "screenshots").mkdir(parents=True, exist_ok=True)
-            for old in (out / "screenshots").glob(f"{stem}-p*.png"):
+            for old in [*(out / "screenshots").glob(f"{stem}-p*.png"), *(out / "screenshots").glob(f"{stem}-contact*.png")]:
                 take(old)
             for shot in sorted((stage / "screenshots").glob("*.png")):
                 os.replace(shot, out / "screenshots" / shot.name); committed.append(out / "screenshots" / shot.name)
@@ -336,6 +343,19 @@ def run(args: argparse.Namespace) -> int:
             print(f"    BLOCK  {f.code} [{f.scope}] {f.detail}")
     print(f"  报告：{out / (stem + '.export-report.json')}")
     return EXIT_BLOCK if any(v == "BLOCK" for v in overall.values()) else EXIT_PASS
+
+
+
+
+def run(args: argparse.Namespace) -> int:
+    P = resolve_inputs(args.deck, args.root, args.out, args.name)
+    tasks = list(TASKS) if args.task == "all" else [args.task]
+    roots = [P["root"]]
+    F: Dict[str, List[Finding]] = {"html": [], **{t: [] for t in tasks}}
+    C = SimpleNamespace(t0=time.time(), F=F, pages=[], docs=[], rasters={}, pngs=[], disclosures={}, resources={}, meta={}, pdf_bytes=None, browser_version="", outputs={}, extra={})
+    _capture(args, P, tasks, roots, C)
+    _build(args, P, tasks, roots, C)
+    return _publish(args, P, tasks, C)
 
 
 # ───────────────────────────── 本地预览与导出服务（serve）─────────────────────────────
@@ -615,12 +635,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--host", default="127.0.0.1", help="serve 绑定地址（只允许回环：127.0.0.1 / localhost / ::1）")
     ap.add_argument("--port", type=int, default=8765, help="serve 端口（0 = 系统分配）")
     ap.add_argument("--doctor", action="store_true", help="环境诊断")
+    ap.add_argument("--prompt", metavar="BRIEF.json", help="把图像简报（JSON）编译成一条图像模型提示词并打印")
     ap.add_argument("--version", action="version", version=f"ppt-visual-art-director {pe.__version__}")
     a = ap.parse_args(argv)
+    if a.prompt:
+        print(pe.compile_image_prompt(json.loads(Path(a.prompt).read_text("utf-8")))); return EXIT_PASS
     if a.doctor:
         info = br.doctor(); print(json.dumps(info, ensure_ascii=False, indent=1))
-        drift = info.get("lock", {}).get("drift", []) + info.get("package", {}).get("mismatches", [])
-        if drift:      # 发行物自身不一致（版本/契约漂移、web 头注释、README 文件树、Python 文件数）：确定性事实，优先于环境问题
+        drift = info.get("lock", {}).get("drift", [])
+        if drift:      # 版本/契约漂移：确定性事实，优先于环境问题；完整发行自检在 dev/release_check.py
             print("DOCTOR 发行包不一致：\n  " + "\n  ".join(drift), file=sys.stderr); return EXIT_BLOCK
         return EXIT_UNVERIFIED if "error" in info else EXIT_PASS
     if not (a.task and a.deck and a.out):

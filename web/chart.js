@@ -1,5 +1,5 @@
-/* PPT Visual Art Director · chart runtime 44.2.0
-   [data-chart='{"kind":"bar|line|area|pie|donut|table", ...}'] → 内联 SVG（内部画布宽 640，高按容器宽高比取 160–640；容器 16:9 时即 640×360）。
+/* PPT Visual Art Director · chart runtime 45.0.0
+   [data-chart='{"kind":"bar|line|area|pie|donut|table|scatter|slope|dumbbell|waterfall|heatmap|stacked-area", ...}'] → 内联 SVG（内部画布宽 640，高按容器宽高比取 160–640；容器 16:9 时即 640×360）。
    契约权威：schemas/deck.schema.json#/$defs/chart_spec（输入）与 #/$defs/chart_resolved（写入 host.dataset.dkResolved 的解析结果）。
    颜色解析只在这里发生（唯一实现）：chart.color_map ＞ deck-meta.brief.system.color_system.data（按稳定 id）＞ palette 位置色。
    坐标轴范围与刻度（nice ticks）、数字精度、强调色（highlight）同样只在这里决定；可编辑 PPTX 导出读取解析结果生成原生图表，Python 不复算。
@@ -28,7 +28,9 @@
   const inkOn = (fill, ink, s) => (contrast(ink, fill) >= contrast(s, fill) ? ink : s);
 
   /* 文字宽度估算（SVG 内不能依赖 DOM 测量：隐藏页、未加载字体）：汉字 1 em，数字 .58，大写 .66，窄字符 .32，其余 .56 */
-  const tw = (s, z) => [...String(s)].reduce((a, ch) => a + z * (ch.codePointAt(0) > 0x2E7F ? 1 : /[0-9]/.test(ch) ? .58 : /[MW]/.test(ch) ? .85 : /[A-Z]/.test(ch) ? .66 : /[ .,:;'|!il%]/.test(ch) ? .32 : .56), 0);
+  const twEst = (s, z) => [...String(s)].reduce((a, ch) => a + z * (ch.codePointAt(0) > 0x2E7F ? 1 : /[0-9]/.test(ch) ? .58 : /[MW]/.test(ch) ? .85 : /[A-Z]/.test(ch) ? .66 : /[ .,:;'|!il%]/.test(ch) ? .32 : .56), 0);
+  let FAM = 'sans-serif'; const MC = (() => { try { return document.createElement('canvas').getContext('2d'); } catch (_) { return null; } })();
+  const tw = (s, z) => { if (!MC) return twEst(s, z); MC.font = `${z}px ${FAM}`; return MC.measureText(String(s)).width || twEst(s, z); };   // 实测（canvas measureText），失败才用启发式
   const wrap = (s, maxW, z, maxLines) => {
     const out = []; let cur = '';
     for (const ch of [...String(s)]) { if (cur && tw(cur + ch, z) > maxW) { out.push(cur); cur = ch; } else cur += ch; }
@@ -63,6 +65,11 @@
   }
 
   /* ---------- 解析：数据校验、取色、轴、强调、诊断 ---------- */
+  function derivedPalette(host) {      // color_system.seed（品牌硬值 / 图像取样 / 材料）→ OKLCH 推导的分类色板；无 seed 才回落内置 PALETTE（W-CHART-DEFAULT-PALETTE）
+    const seed = META.brief?.system?.color_system?.seed; if (!seed || !window.DeckColor) return null;
+    const r = DeckColor.derive(typeof seed === 'string' ? (seed[0] === '#' ? { brand: seed } : { material: seed }) : Array.isArray(seed) ? { samples: seed } : seed); if (!r) return null;
+    return (DeckColor.lum(surface(host)) < .3 ? r.dark : r.light).data.categorical;
+  }
   function resolve(c, host) {
     const d = c.data || {}, kind = c.kind, byCat = kind === 'pie' || kind === 'donut';
     const cats = (d.categories || []).map(String), ser = d.series || [], k = ser.length;
@@ -76,7 +83,7 @@
       if (s.values.every((v) => v === null)) throw new Error(`series「${s.name}」：全部缺失，没有可绘制的数据`);
     });
     const items = byCat ? cats : names;
-    const custom = c.palette?.length ? c.palette : META.palette?.length ? META.palette : null;   // 作者自定义 palette；null = 内置 PALETTE
+    const custom = c.palette?.length ? c.palette : META.palette?.length ? META.palette : derivedPalette(host);   // 作者自定义 palette；null = 内置 PALETTE
     const palette = (custom || PALETTE).map((x) => String(x).toUpperCase());
     let defaultUsed = false;       // 真正取用了内置 PALETTE 的位置色（color_map / color_system.data / 自定义 palette 都不算）
     const cs = META.brief?.system?.color_system?.data;
@@ -363,12 +370,22 @@
     host.innerHTML = `<table style="width:100%;border-collapse:collapse;font:inherit;font-size:${FS.table}px;color:inherit"><thead><tr>${heads.map((h, j) => cell(h, 'th', j, 0)).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr>${r.map((t, j) => cell(t, 'td', j, i)).join('')}</tr>`).join('')}</tbody></table>`;
   }
 
+  function drawExt(host, c, ink) {     // 扩展图种：纯函数 render(spec, theme) → SVG；可编辑 PPTX 中为局部图像 + 数据旁路（data-chart）
+    const w = host.offsetWidth || parseFloat(host.style.width) || 0, h = host.offsetHeight || parseFloat(host.style.height) || 0;
+    H = w && h ? Math.max(160, Math.min(640, Math.round(W * h / w))) : 360;
+    const S = surface(host), map = META.brief?.system?.color_system?.data?.series_map || {}, dp = derivedPalette(host); let def = false;
+    const color = (id, i) => ((c.color_map || {})[id] || map[id] || (c.palette?.length ? c.palette[i % c.palette.length] : null) || (META.palette?.length ? META.palette[i % META.palette.length] : null) || (dp ? dp[i % dp.length] : (def = true, PALETTE[i % PALETTE.length]))).toUpperCase();
+    const out = DeckChartExt.render(c, { surface: S, ink: hex(ink) || '#000000', color, measure: tw, h: H, font: FAM });
+    host.innerHTML = out.svg; host.dataset.dkResolved = JSON.stringify({ ...out.resolved, default_palette_used: def }); delete host.dataset.chartError;
+  }
   function draw(host) {
     try {
       const c = JSON.parse(host.dataset.chart);
       const ink = host.dataset.ink || getComputedStyle(host).color;
+      FAM = getComputedStyle(host).fontFamily || FAM;
+      if (window.DeckChartExt && DeckChartExt.KINDS.includes(c.kind)) { drawExt(host, c, ink); return; }
       if (c.kind === 'table') { table(host, c.data || {}, ink); host.dataset.dkResolved = JSON.stringify({ kind: 'table' }); delete host.dataset.chartError; return; }
-      if (!KINDS.includes(c.kind)) throw new Error('unsupported kind ' + c.kind + '（支持 bar line area pie donut table；其他图表请作者绘制为 SVG，导出为披露的局部图像）');
+      if (!KINDS.includes(c.kind)) throw new Error('unsupported kind ' + c.kind + '（支持 bar line area pie donut table；scatter slope dumbbell waterfall heatmap stacked-area 须加载 web/chart-ext.js；其他图表请作者绘制 SVG 并带 data-chart-spec）');
       const w = host.offsetWidth || parseFloat(host.style.width) || 0, h = host.offsetHeight || parseFloat(host.style.height) || 0;
       H = w && h ? Math.max(160, Math.min(640, Math.round(W * h / w))) : 360;       // 画布高随容器宽高比：不留黑边，与 PPTX 原生图表占满同一个框一致
       const R = resolve(c, host);
@@ -383,5 +400,6 @@
   }
   const run = () => document.querySelectorAll('[data-chart]').forEach(draw);
   window.DeckChart = { redraw: run };
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(run);          // 字体就绪后按实测宽度重排
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
 })();

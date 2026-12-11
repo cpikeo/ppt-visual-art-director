@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · DOM extractor 44.2.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
+/* PPT Visual Art Director · DOM extractor 45.0.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
    把「当前已定格的那一页」读成与 schemas/deck.schema.json $defs.extract 同构的节点表，坐标统一在 1280×720 画布内。
    原则：能原生就原生（文字 / 形状 / 线性渐变 / 图片 / 表格 / 图表）；不能原生的才局部栅格，并写明 reason（导出报告披露）。
    栅格层不由本脚本截图：这里只给元素打 data-dkx 标记，由 browser.py 按 layer_id 隔离截图（own / deep / shadow 三种模式）。 */
@@ -283,7 +283,19 @@
     if (tk === 'complex' || (tk === 'rotate' && el.children.length)) { layer(el, 'deep', 'transform', rect); return; }
     if (el.dataset.chart !== undefined) {
       let k = null; try { k = JSON.parse(el.dataset.dkResolved || 'null')?.kind; } catch (_) { /* chartFor 统一报错 */ }
+      let rz = null; try { rz = JSON.parse(el.dataset.dkResolved || 'null'); } catch (_) { /* chartFor 统一报错 */ }
+      if (rz && rz.raster) {            // 扩展图种：局部图像 + 数据旁路；读回 = SVG 标记数与 spec 数据点数一致
+        const marks = [...el.querySelectorAll('[data-pt]')].reduce((a, m) => a + (+m.getAttribute('data-pt') || 1), 0);
+        if (el.dataset.chartError || marks !== rz.sidecar_points) flag('E-CHART', 'BLOCK', `栅格图表与旁路数据不一致（${rz.kind}：SVG 标记 ${marks} ≠ spec ${rz.sidecar_points}）`);
+        else { layer(el, 'deep', 'chart:' + rz.kind, clipOf(el, rect)); disclose('W-RASTER', `chart:${rz.kind} 以局部图像进入可编辑 PPTX；数据旁路 = data-chart（${marks} 个标记已读回）`); }
+        return;
+      }
       if (k !== 'table') { shapeFor(el, cs, rect); chartFor(el, op); return; }
+    }
+    if (el.tagName === 'svg' && el.hasAttribute('data-chart-spec')) {      // 作者手绘图表 SVG：必须带旁路数据（可解析 JSON，含 data.series）
+      let sp = null; try { sp = JSON.parse(el.getAttribute('data-chart-spec')); } catch (_) { /* 下面报错 */ }
+      if (!sp || !sp.data || !(sp.data.series || sp.data.rows)) flag('E-CHART', 'BLOCK', '手绘图表 SVG 的 data-chart-spec 无法解析或缺 data.series');
+      else disclose('W-RASTER', `手绘图表 SVG（${sp.kind || '?'}）以局部图像进入；数据旁路 data-chart-spec 已登记`);
     }
     if (RASTER_TAGS.has(el.tagName) || el.tagName === 'svg' || el instanceof SVGElement) {
       const kind = el.tagName.toLowerCase(); layer(el, 'deep', kind, clipOf(el, rect));

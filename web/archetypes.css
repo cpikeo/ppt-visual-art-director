@@ -1,0 +1,49 @@
+/* PPT Visual Art Director · 构图原型库 45.0.0 —— 10 个参数化非对称原型。新稿先选原型再改，不从空白 absolute 坐标起步。
+   用法：<section class="slide arch-golden-l" style="--gx:494px"> 内用 z-* 区块类放内容；变量即参数，覆盖即可。
+   坐标全在 1280×720 画布内；锚点：黄金分割 x=494 / 786、三分点 427 / 853 × 240 / 480、96px 轴线。
+   ┌ 原型            适用 data-role / data-rhythm        文字安全区                 失败信号
+   │ golden-l        open·build / tension·order          右侧 x≥494+48              主体与文字等重；494 被居中替代
+   │ golden-r        build·turn / order·detail           左侧 x≤786−48              两侧都放字
+   │ thirds          build·hold / order                  对角空侧                   主体压在交叉点正中
+   │ axis96          build·close / order                 x≥96 一条轴；右半留白        出现第二条文字轴
+   │ throughline     open·turn / tension·transition      线两侧各 ≥48               线只是装饰、不连接元素
+   │ bleed-crop      open·turn / immersion·tension       裁切对侧                    差一点出血（距边 1–10px）
+   │ offset          build·hold / detail·order           主体对角                    主体居中；字与主体抢入口
+   │ negative        breathe·hold·close / immersion      留白内不放字（≥55% 空）        空白里没有主角
+   │ depth3          open·turn / immersion               前景不遮字；字落中景安静区      三层同明度；靠阴影造深度
+   │ giant-num       open·turn / tension                 数字右侧 / 下方              数字 <200px；单位与数字同档
+   └ 使用后在页内注释写：选了哪个原型、改了哪个变量、为什么。 */
+.slide[class*="arch-"] > [class*="z-"]{position:absolute;margin:0}
+.arch-golden-l{--gx:494px;--pad:96px}
+.arch-golden-l>.z-hero{left:0;top:0;width:var(--gx);height:720px}
+.arch-golden-l>.z-text{left:calc(var(--gx) + 48px);top:var(--pad);width:calc(1280px - var(--gx) - 48px - var(--pad));height:calc(720px - 2*var(--pad))}
+.arch-golden-r{--gx:786px;--pad:96px}
+.arch-golden-r>.z-hero{left:var(--gx);top:0;width:calc(1280px - var(--gx));height:720px}
+.arch-golden-r>.z-text{left:var(--pad);top:var(--pad);width:calc(var(--gx) - 48px - var(--pad));height:calc(720px - 2*var(--pad))}
+.arch-thirds{--tx:427px;--ty:240px}
+.arch-thirds>.z-hero{left:calc(var(--tx) - 180px);top:calc(var(--ty) - 120px);width:360px;height:240px}
+.arch-thirds>.z-text{left:calc(2*var(--tx) + 48px);top:calc(2*var(--ty));width:calc(1280px - 2*var(--tx) - 48px - 96px);height:200px}
+.arch-axis96{--ax:96px}
+.arch-axis96>.z-title{left:var(--ax);top:72px;width:640px}
+.arch-axis96>.z-body{left:var(--ax);top:300px;width:540px}
+.arch-axis96>.z-note{left:var(--ax);top:620px;width:1088px}
+.arch-throughline{--lx:786px;--lw:2px}
+.arch-throughline::before{content:"";position:absolute;left:var(--lx);top:0;width:var(--lw);height:720px;background:var(--dk-line,currentColor);opacity:.5}
+.arch-throughline>.z-l{left:96px;top:96px;width:calc(var(--lx) - 96px - 48px)}
+.arch-throughline>.z-r{left:calc(var(--lx) + 48px);top:96px;width:calc(1280px - var(--lx) - 48px - 96px)}
+.arch-bleed-crop{--bx:-96px;--by:-72px;--bw:820px;--bh:560px}
+.arch-bleed-crop>.z-hero{left:var(--bx);top:var(--by);width:var(--bw);height:var(--bh)}
+.arch-bleed-crop>.z-text{left:788px;top:392px;width:396px}
+.arch-offset{--ox:640px;--oy:216px}
+.arch-offset>.z-hero{left:var(--ox);top:var(--oy);width:544px;height:408px}
+.arch-offset>.z-text{left:96px;top:96px;width:480px}
+.arch-negative>.z-hero{left:96px;bottom:96px;width:384px;height:216px}   /* 主体 ≤ 画布 10%；其余 ≥ 55% 留空 */
+.arch-negative>.z-text{right:96px;top:96px;width:320px}
+.arch-depth3>.z-back{left:0;top:0;width:1280px;height:720px}
+.arch-depth3>.z-mid{left:320px;top:160px;width:640px;height:400px}
+.arch-depth3>.z-fore{left:-48px;bottom:-32px;width:420px;height:200px}
+.arch-depth3>.z-text{left:96px;top:96px;width:480px}
+.arch-giant-num{--ngx:96px;--ngy:120px}
+.arch-giant-num>.z-num{left:var(--ngx);top:var(--ngy);font-size:202px;line-height:230px;font-weight:600;letter-spacing:-.02em;white-space:nowrap}
+.arch-giant-num>.z-unit{left:calc(var(--ngx) + 400px);top:calc(var(--ngy) + 40px);font-size:85px;line-height:96px}
+.arch-giant-num>.z-text{left:calc(var(--ngx) + 8px);top:calc(var(--ngy) + 280px);width:560px}

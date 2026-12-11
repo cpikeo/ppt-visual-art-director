@@ -39,22 +39,24 @@
   .slide h1,.slide h2{font-family:var(--dk-serif);font-weight:600;line-break:strict;font-feature-settings:"palt" 0}   /* 观点标题：用 <br> 主动断行（PPTX 与 HTML 断行一致），不依赖 text-wrap:balance */
   .nb{white-space:nowrap}                                               /* 数字+单位、英文词组整体不拆：<span class="nb">41%</span> */
   .num{font-variant-numeric:tabular-nums lining-nums}
-  table.t{border-collapse:collapse;width:1088px;font-size:24px}                       /* 表格：细横线、数字右对齐；斑马纹规则见 references/craft.md 总表 */
+  table.t{border-collapse:collapse;width:1088px;font-size:27px}                       /* 表格：细横线、数字右对齐；斑马纹规则见 references/craft.md 总表 */
   table.t th,table.t td{padding:14px 18px;border-bottom:1px solid rgba(34,34,34,.28);background:transparent}
   table.t th{text-align:left;font-size:20px;border-bottom:2px solid var(--dk-ink)}
   table.t .r{text-align:right}
 </style>
+<script src="web/color.js"></script>
 <script src="web/chart.js"></script>
+<script src="web/chart-ext.js"></script>   <!-- scatter slope dumbbell waterfall heatmap stacked-area；不用可删 -->
 <script src="web/deck.js"></script>
-<!-- <script src="web/scene.js"></script>   用 Three.js 的 data-scene 才需要 -->
 <link rel="stylesheet" href="web/deck.css">
+<link rel="stylesheet" href="web/archetypes.css">   <!-- 构图原型：先选原型再改，见 references/design-core.md -->
 </head>
 <body>
 <main class="deck">
   <!-- 视觉主体｜信息重心｜读路｜主导对比｜空间职责｜与前后页关系｜动静
        data-rhythm（秩序 order｜张力 tension｜沉浸 immersion｜细节 detail｜转场 transition）与 data-relations（尺度 scale｜位置 position｜边界 boundary｜遮挡 occlusion｜色彩 color｜空间 space，一页 1–3 个主导关系）均可选；此处只是合法占位，须按本页内容与视觉概念重写，不要照抄。 -->
   <section class="slide" data-role="open" data-claim="【占位】第 1 页的唯一核心信息" data-density="low" data-weight="medium" data-motion="stillness" data-rhythm="immersion" data-relations="scale space">
-    <h1 class="abs" style="left:96px;top:260px;width:900px;margin:0;font-size:72px;line-height:88px">【待作者定义】标题</h1>
+    <h1 class="abs" style="left:96px;top:260px;width:900px;margin:0;font-size:64px;line-height:78px">【待作者定义】标题</h1>
     <aside class="notes">默认假设：【待作者定义：受众、目标、页数、放映环境】；尚未由委托方确认，后续以真实需求为准。七问答案与概念由作者填写。</aside>
   </section>
 
@@ -84,8 +86,7 @@
        <img class="abs" src="【用户稿件的图片路径】" alt="…" style="left:0;top:0;width:1280px;height:720px;object-fit:cover"
             data-asset='{"source":"…","reference":"…","used_as_evidence":false,"rights":"…","notes":"…"}'> -->
 
-  <!-- 三维 / 动态场景：data-scene（必填 id / freeze / poster）+ data-freeze，并在 deck:ready 里逐场景 Deck.registerMotion(el, {pause, play, replay, freeze}, {scene:id})；
-       freeze 必须绘制 freeze.t 帧并 return {t}；用 Three.js 时再加载 web/scene.js 并 Scene3D.mount(el, THREE, {build, update})（契约见 references/web.md）。 -->
+  <!-- 三维 / 动态场景是可选扩展：见 extensions/motion-3d/（默认路径不读、不加载）。 -->
 </main>
 <!-- Presentation：直接打开；Design：?design；Export：由 scripts/export.py 使用（?export）。
      Three.js / Canvas / 视频：声明 data-freeze，并在需要时实现 window.DKExport.settle(i, slideEl)。 -->
