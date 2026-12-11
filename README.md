@@ -1,4 +1,4 @@
-# PPT Visual Art Director · v44.0.0
+# PPT Visual Art Director · v44.1.0
 
 以 `deck.html` 为唯一创作源：同一份 HTML 既是可独立演示的完整作品，也是**可编辑 PPTX**、**图像型 PPTX** 与 **PDF** 的唯一来源。全项目唯一画幅 **16:9 · 1280×720**。方法论见 `SKILL.md`，专项知识见 `references/`（8 份）。
 
@@ -81,6 +81,12 @@ ppt-visual-art-director/
 
 ## 发行记录
 历史发行记录见 GitHub Releases。
+**v44.1.0（契约 44）**：向后兼容，只增可选字段。
+① **图表引擎重写（`web/chart.js`）**——nice 刻度与统一数字精度（千分位、`−`、固定小数位）｜`highlight` 强调色（其余数据向底面退让，仍 ≥ 系列色对比下限）｜`reference` 参考线、`band` 参考区间｜`stacked` 堆叠柱（含合计）｜`legend:"direct"` 直标｜`label_mode:"percent"`｜标签避让（同类别纵向避让、横向抽稀、柱内 / 柱外自适应、描边保证可读）｜画布高随容器宽高比，不再留黑边｜校验：重名、数据被轴裁切、截轴未声明、非法组合全部 `E-CHART`。
+② **Schema 补齐（唯一契约）**——新增 `$defs.chart_spec`（输入，封闭）与 `$defs.chart_resolved`（解析结果）；`node.chart / resolved` 引用二者；`meta.brief.system.color_system.data` 由「代码读取、Schema 未声明」改为显式声明。`pptx_engine.number_format` 取代会把整数显示成 `40.` 的 `#,##0.##`。
+③ **原生图表与 HTML 一致**——PPTX 读取 `fills`（含强调退让色）、`axis_step`、`decimals`、`stacked`、`label_mode`；无法等价的表达写入 `native_diff` 并披露为 `W-CHART-NATIVE-DIFF`（NOTE），不虚报。
+④ **排印检测**——`extract.js` 新增 `W-PUNCT`（避头尾：行首闭合标点 / 行末开启标点），与 `W-ORPHAN` 同为只报告事实的 NOTE。
+⑤ **设计规范深化**——`craft.md` 一·图表设计体系（认知任务 → 图形、编码、强调、注解、轴与数字、标签、直标、SVG 几何）；`imagery.md` 八·证据分层、授权边界、文字安全区与统一视觉语言；`space-fusion.md` 六·图表与空间融合（图表属于场，不是卡片）。
 **v44.0.0（契约 44）**：
 ① **设计智能**——新增「不规则构成 × 图像融合 × 空间艺术指导」体系（`space-fusion.md` 五）：尺度｜位置｜边界｜遮挡｜色彩｜空间六种关系、三项依据（视觉重量｜阅读顺序｜空间依据）与七步判断流程；`design.md` 增加五种页面视觉节奏（秩序｜张力｜沉浸｜细节｜转场）；`imagery.md` 建立图像职责体系（背景视觉场｜主视觉｜辅助图像｜细节特写）、裁切与主体保护、遮挡与色彩呼应；`craft.md` 补充中英混排字体角色、段落节奏、文本框比例与跨图像色彩呼应；`review.md` 增加缩略图｜正常尺寸｜投影阅读｜局部细节四层审视与六问、删除测试。
 ② **数据契约（Schema → JS → Python 同链实现）**——新增页面字段 `data-rhythm`、`data-relations`：Schema（`composition_relation`、`extract`、`page_record`、`report.story`）→ `web/extract.js` 读取 → `browser.py` 加载期枚举校验（非法值 `E-SCHEMA`）→ `export.py` 写入报告 → `W-RHYTHM` 扩展（连续 4 页声明相同节奏）；`--doctor` 新增「Schema 页面字段必须被 `extract.js` 读取」核对，字段不得只声明不实现。

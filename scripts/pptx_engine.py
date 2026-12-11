@@ -464,10 +464,19 @@ def check_legibility(doc: dict, png: bytes) -> Tuple[List[Finding], dict]:
 
 def check_charts(doc: dict) -> List[Finding]:
     """图表诊断：web/chart.js 的解析结果带 default_palette_used（真正使用了内置 PALETTE，且没有 color_map / color_system.data / 自定义 palette）时给 NOTE，不阻断导出。"""
-    n = sum(1 for x in doc["nodes"] if x["kind"] == "chart" and (x.get("resolved") or {}).get("default_palette_used") is True)
-    if not n:
-        return []
-    return [Finding("W-CHART-DEFAULT-PALETTE", "NOTE", "使用了默认色板，craft.md 禁止直接套用。", f"slide {doc['index'] + 1}", {"charts": n})]
+    out: List[Finding] = []
+    label = f"slide {doc['index'] + 1}"
+    charts = [x.get("resolved") or {} for x in doc["nodes"] if x["kind"] == "chart"]
+    n = sum(1 for R in charts if R.get("default_palette_used") is True)
+    if n:
+        out.append(Finding("W-CHART-DEFAULT-PALETTE", "NOTE", "使用了默认色板，craft.md 禁止直接套用。", label, {"charts": n}))
+    for R in charts:                      # chart.js 解析期的诊断：只转述，不在 Python 重算
+        for w in R.get("warnings") or []:
+            out.append(Finding(w["code"], "NOTE", w["detail"], label))
+    diffs = sorted({d for R in charts for d in R.get("native_diff") or []})
+    if diffs:
+        out.append(Finding("W-CHART-NATIVE-DIFF", "NOTE", "可编辑 PPTX 的原生图表与 HTML / PDF 的图表表达不完全等价（" + "、".join(diffs) + "）；差异项见 web.md 五·原生差异表，需在 PowerPoint 中人工核对", label, {"diff": diffs}))
+    return out
 
 
 def check_scenes(doc: dict) -> List[Finding]:
@@ -834,6 +843,17 @@ def _mix(a: str, b: str, t: float) -> str:
     return "".join(f"{round(x + (y - x) * t):02X}" for x, y in zip(ca, cb))
 
 
+def _dec_of(x) -> int:
+    t = repr(float(x)).rstrip("0")
+    return len(t.split(".")[1]) if "." in t else 0
+
+
+def number_format(decimals: int, unit: str = "") -> str:
+    """Excel 数字格式：千分位、固定小数位（与 chart.js 的 decimals 同一来源）、负号 −。不再用 `#,##0.##`（整数会显示成 `40.`）。"""
+    pos = "#,##0" + ("." + "0" * int(decimals) if decimals else "") + (f'"{unit}"' if unit else "")
+    return f'{pos};"−"{pos}'
+
+
 def _add_chart(slide, n: dict) -> None:
     """原生图表。颜色、图例、数据标签、轴起点全部取自浏览器侧 chart.js 的解析结果（唯一实现），这里不复算。"""
     from pptx.chart.data import CategoryChartData
@@ -848,13 +868,15 @@ def _add_chart(slide, n: dict) -> None:
     cd = CategoryChartData(); cd.categories = [str(x) for x in d["categories"]]
     for s in d["series"]:
         cd.add_series(str(s["name"]), s["values"])
-    ct = {"bar": XL_CHART_TYPE.BAR_CLUSTERED if R.get("horizontal") else XL_CHART_TYPE.COLUMN_CLUSTERED, "line": XL_CHART_TYPE.LINE_MARKERS,
+    stacked, horiz = bool(R.get("stacked")), bool(R.get("horizontal"))
+    bar_t = (XL_CHART_TYPE.BAR_STACKED if horiz else XL_CHART_TYPE.COLUMN_STACKED) if stacked else (XL_CHART_TYPE.BAR_CLUSTERED if horiz else XL_CHART_TYPE.COLUMN_CLUSTERED)
+    ct = {"bar": bar_t, "line": XL_CHART_TYPE.LINE_MARKERS,
           "area": XL_CHART_TYPE.AREA, "pie": XL_CHART_TYPE.PIE, "donut": XL_CHART_TYPE.DOUGHNUT}[kind]
     gf = slide.shapes.add_chart(ct, _emu(n["x"]), _emu(n["y"]), _emu(n["w"]), _emu(n["h"]), cd)
     ch = gf.chart
     ch.has_title = False
     ch.font.size = Pt(cpt); ch.font.color.rgb = RGBColor.from_string(ink)
-    ch.has_legend = bool(R["legend"])
+    ch.has_legend = bool(R["legend"])           # legend_mode=direct 的直标在原生图表里回退为图例（resolved.native_diff 披露）
     if ch.has_legend:
         ch.legend.position = XL_LEGEND_POSITION.RIGHT; ch.legend.include_in_layout = False
         ch.legend.font.size = Pt(cpt); ch.legend.font.color.rgb = RGBColor.from_string(ink)
@@ -865,24 +887,39 @@ def _add_chart(slide, n: dict) -> None:
         dl = plot.data_labels
         dl.show_value = True
         dl.font.size = Pt(cpt); dl.font.color.rgb = RGBColor.from_string(ink)
-        dl.number_format = "#,##0.##" + (f'"{unit}"' if unit else ""); dl.number_format_is_linked = False
+        if R.get("label_mode") == "percent":     # 饼 / 环按占比显示：与 chart.js 的 label_mode 一致
+            dl.show_value = False; dl.show_percentage = True
+            dec = int(R.get("decimals", 0)); dl.number_format = "0" + ("." + "0" * dec if dec else "") + "%"
+        else:
+            dl.number_format = number_format(R.get("decimals", 0), unit)
+        dl.number_format_is_linked = False
     if kind in ("pie", "donut"):
+        fl = R["fills"][str(d["series"][0]["name"])]
         for i, cat in enumerate(d["categories"]):
-            pt = plot.series[0].points[i]; pt.format.fill.solid(); pt.format.fill.fore_color.rgb = RGBColor.from_string(R["color_map"][str(cat)].lstrip("#"))
+            pt = plot.series[0].points[i]; pt.format.fill.solid(); pt.format.fill.fore_color.rgb = RGBColor.from_string(fl[i].lstrip("#"))
     else:
         for i, s in enumerate(d["series"]):
-            col = RGBColor.from_string(R["color_map"][str(s["name"])].lstrip("#"))
+            fl = R["fills"][str(s["name"])]            # chart.js 的最终显示色（含 highlight 退让色）
+            col = RGBColor.from_string(fl[0].lstrip("#"))
             ser = plot.series[i]
             if kind == "line":
                 ser.format.line.color.rgb = col; ser.format.line.width = Pt(2.25); ser.smooth = False
                 ser.marker.format.fill.solid(); ser.marker.format.fill.fore_color.rgb = col
             else:
                 ser.format.fill.solid(); ser.format.fill.fore_color.rgb = col
+                if kind == "bar" and len(set(fl)) > 1:     # 类别强调：逐点着色
+                    for q, f in enumerate(fl):
+                        pt = ser.points[q]; pt.format.fill.solid(); pt.format.fill.fore_color.rgb = RGBColor.from_string(f.lstrip("#"))
+        if kind == "bar" and stacked:
+            plot.overlap = 100
         va, ca = ch.value_axis, ch.category_axis
         if R.get("axis_min") is not None:
             va.minimum_scale = R["axis_min"]
         if R.get("axis_max") is not None:
             va.maximum_scale = R["axis_max"]
+        if R.get("axis_step"):
+            va.major_unit = R["axis_step"]
+        va.tick_labels.number_format = number_format(max(0, _dec_of(R["axis_step"])) if R.get("axis_step") else 0); va.tick_labels.number_format_is_linked = False
         grid = RGBColor.from_string(_mix(surface, ink, 0.15))
         va.major_gridlines.format.line.color.rgb = grid
         for ax in (va, ca):

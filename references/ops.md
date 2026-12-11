@@ -139,7 +139,7 @@ PY
 ## 九、诊断码
 `E-CANVAS` 画幅｜`E-SCHEMA` 契约与页面枚举｜`E-RUNTIME` 页面未就绪｜`E-RESOURCE` 外部/越界资源｜`E-IMAGE` 图片未加载｜`E-FONT` 字体超时｜`E-CHART` 图表解析/颜色｜`E-OVERFLOW` 文字越出画布｜`E-ASSET` 资产（生成图作证据、Schema）｜`E-MOTION-STATE` 终态动效未稳定｜`E-FREEZE-HOOK`｜`E-VIDEO`｜`E-OOXML`｜`E-PAGES`｜`E-IMAGE-PPTX`｜`E-FAKE-EDITABLE`｜`E-REPORT`｜`E-WRITE`｜`E-INTERNAL`；`E-BROWSER-CRASH`（退出码 4）；`E-STORY-REF`、`E-SCENE`（BLOCK）。
 UNVERIFIED：`W-DYNAMIC` `W-LOOP-FROZEN` `W-UNSTABLE` `W-RIGHTS` `FONT-SUBSTITUTION` `POWERPOINT-RENDER` `W-FONT-RENDER` `W-SCENE-FREEZE` `W-SCENE-POSTER`；`W-TYPE-SIZE`（低于总表·非信息 chrome 下限 UNVERIFIED，低于总表·信息性文字下限 NOTE）。
-NOTE / 披露：`W-ASSET` `W-ASSET-LEGACY` `W-FX` `W-RASTER` `W-SEAM` `W-BLEED` `W-FUSION` `W-CONCEPT` `W-STORY` `W-RHYTHM` `W-CONTRAST`（阈值见总表·对比度）`W-ORPHAN` `W-SCENE-LOOP` `W-SCENE-CAMERA` `W-SCENE-LIGHT` `W-CHART-DEFAULT-PALETTE`（使用了默认色板，craft.md 禁止直接套用；不阻断导出）。这些只报告可测量事实，不判断美丑。**诊断码以代码为准**：文档里出现、代码里不存在的码必须删除。
+NOTE / 披露：`W-ASSET` `W-ASSET-LEGACY` `W-FX` `W-RASTER` `W-SEAM` `W-BLEED` `W-FUSION` `W-CONCEPT` `W-STORY` `W-RHYTHM` `W-CONTRAST`（阈值见总表·对比度）`W-ORPHAN` `W-SCENE-LOOP` `W-SCENE-CAMERA` `W-SCENE-LIGHT` `W-CHART-DEFAULT-PALETTE`（使用了默认色板，craft.md 禁止直接套用；不阻断导出）。这些只报告可测量事实，不判断美丑。**诊断码以代码为准**：文档里出现、代码里不存在的码必须删除。。v44.1 图表与排印新增：`W-CHART-NATIVE-DIFF`（原生图表与 HTML 表达不等价，列出差异项）`W-CHART-PIE-CATEGORIES`（饼 / 环 > 5 类）`W-CHART-TRUNCATED-AXIS`（已声明的截轴）`W-PUNCT`（避头尾）；`E-CHART` 另含：数据被轴裁切、截轴未声明、重名、非法组合（stacked / horizontal / direct / reference 与图类型不符）、`highlight` 无匹配、容器过小
 
 **冻结、终态与表格诊断码**（协议见 `web.md`「当前契约」；枚举 = Schema `$defs.freeze_diagnosis`）
 | 码 | 状态 | 含义 |

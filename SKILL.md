@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
 description: 制作、改稿或评审 PPT / PPTX / 幻灯片 / 演示文稿（路演、融资 BP、工作汇报、发布会、产品介绍、学术答辩、展览讲述、复盘）。先定受众、洞察与原创视觉概念，再做版式、中文排版、配色、图片与图像提示词、图表与动效；以 deck.html 为唯一源，导出可编辑 PPTX、图像型 PPTX 与 PDF（仅 16:9）。不做纯文案与 Word，不直接修改既有 PPTX（可读取其内容重做）。Use for slide decks, pitch decks, keynote-style presentations.
-version: 44.0.0
+version: 44.1.0
 ---
 
 # PPT 视觉艺术指导

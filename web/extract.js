@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · DOM extractor 44.0.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
+/* PPT Visual Art Director · DOM extractor 44.1.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
    把「当前已定格的那一页」读成与 schemas/deck.schema.json $defs.extract 同构的节点表，坐标统一在 1280×720 画布内。
    原则：能原生就原生（文字 / 形状 / 线性渐变 / 图片 / 表格 / 图表）；不能原生的才局部栅格，并写明 reason（导出报告披露）。
    栅格层不由本脚本截图：这里只给元素打 data-dkx 标记，由 browser.py 按 layer_id 隔离截图（own / deep / shadow 三种模式）。 */
@@ -114,8 +114,12 @@
     const lines = Math.max(1, tops.size), align = ({ center: 'center', right: 'right', end: ocs.direction === 'rtl' ? 'left' : 'right', justify: 'left' })[ocs.textAlign] || 'left';
     const ov = extra.override;
     if (!ov && lines > 1) {   // v38 W-ORPHAN：末行只剩 1 个字（孤字）。逐字取矩形、按行顶聚类；只报告事实，处理方式是改文案/主动断行（craft.md 二）
-      const tops = []; items.forEach((it) => { if (it.br || !it.node || getComputedStyle(it.el).visibility === 'hidden') return; const d = it.node.data; for (let i = 0; i < d.length && tops.length < 400; i++) { if (!d[i].trim()) continue; const rg = document.createRange(); rg.setStart(it.node, i); rg.setEnd(it.node, i + 1); const q = rg.getClientRects()[0]; if (q && q.width > .5) tops.push(q.top); } });
-      if (tops.length > 3) { const lastTop = Math.max(...tops); if (tops.filter((t) => lastTop - t < 3).length === 1) flag('W-ORPHAN', 'NOTE', `末行只有 1 个字（孤字）：${clean.map((r) => r.t || '').join('').slice(0, 24)}`); }
+      const tops = [], chs = []; items.forEach((it) => { if (it.br || !it.node || getComputedStyle(it.el).visibility === 'hidden') return; const d = it.node.data; for (let i = 0; i < d.length && tops.length < 400; i++) { if (!d[i].trim()) continue; const rg = document.createRange(); rg.setStart(it.node, i); rg.setEnd(it.node, i + 1); const q = rg.getClientRects()[0]; if (q && q.width > .5) { tops.push(q.top); chs.push(d[i]); } } });
+      const sample = () => clean.map((r) => r.t || '').join('').slice(0, 24);
+      if (tops.length > 3) { const lastTop = Math.max(...tops); if (tops.filter((t) => lastTop - t < 3).length === 1) flag('W-ORPHAN', 'NOTE', `末行只有 1 个字（孤字）：${sample()}`); }
+      /* v44.1 W-PUNCT：避头尾。行首出现闭合标点 / 行末出现开启标点（按字符行顶聚类，只报告事实；处理 = 手动断行或改文案，craft.md 二·中文细则） */
+      let bad = 0; for (let i = 1; i < tops.length; i++) if (tops[i] - tops[i - 1] > 3) { if (/[，。、；：！？）」』】》〉”’％%]/.test(chs[i])) bad++; if (/[（「『【《〈“‘]/.test(chs[i - 1])) bad++; }
+      if (bad) flag('W-PUNCT', 'NOTE', `${bad} 处标点违反避头尾（行首闭合标点 / 行末开启标点）：${sample()}`);
     }
     const box = ov ? rel(ov.rect) : rel({ left: L, top: T, width: R - L, height: B - T });
     if (!ov && (box.x < -2 || box.y < -2 || box.x + box.w > CW + 2 || box.y + box.h > CH + 2)) flag('E-OVERFLOW', 'BLOCK', `文字越出 1280×720 画布（信息会在 HTML 与导出中丢失）：${clean.map((r) => r.t || '').join('').slice(0, 24)}`);

@@ -55,8 +55,23 @@ GSAP、Three.js/WebGL、Canvas、视频、动态图表都可自由使用；库�
 | 字体 | 字体栈按 `ops.md` 映射到 `latin` / `ea` 字体名 | 映射有损，目标机字体未实测 = UNVERIFIED（`FONT-SUBSTITUTION`）；PowerPoint 重新断行 |
 整页单图冒充可编辑页 = `E-FAKE-EDITABLE`（BLOCK）。栈序按 z-index/定位近似，复杂叠放请用截图复看。`object-position` 支持关键字（1–4 值）、`%`、`px`、`calc()`，无法解析 = `W-OBJPOS-UNPARSED`（披露）。
 
-## 五、图表（`chart.js`，唯一颜色实现）
-`data-chart='{"kind":"bar|line|area|pie|donut|table","unit","legend","data_labels","value_axis":{"min","max"},"palette","color_map","data":{"categories","category_ids","series":[{"id","name","values","unit"}]}}'`。取色优先级：`color_map` ＞ `color_system.data`（按 id，缺 id = `E-CHART`）＞ palette 位置色；系列色与底面对比低于总表·系列色对比下限 → `E-CHART`。实际使用内置默认色板（无 `color_map`、`color_system.data`、自定义 palette）时，解析结果记 `default_palette_used: true`，导出报告 `W-CHART-DEFAULT-PALETTE`（NOTE，不阻断）。scatter 等不支持的图表请作者绘制为 SVG（披露的局部图像）。内部画布 640×360（16:9），标签字号 20（按容器宽/640 缩放；PPTX 原生图表文字换算见 `craft.md` 总表·图表文字）；容器不是 16:9 时按 contain 等比缩小居中（700×150 的容器只得约 270×150 的图），请直接把容器设为 16:9。
+## 五、图表（`chart.js`，颜色 / 轴 / 精度 / 强调的唯一实现）
+**契约**：输入 `deck.schema.json#/$defs/chart_spec`（封闭），解析结果 `#/$defs/chart_resolved`（写入 `data-dk-resolved`，`extract.js` 原样带入页面记录，`pptx_engine` 只读不算）。
+`data-chart='{"kind":"bar|line|area|pie|donut|table","title","unit","decimals","legend":true|false|"direct","data_labels":true|false|"highlight","horizontal","stacked","label_mode":"value|percent","highlight":[...],"value_axis":{"min","max","step","truncated"},"reference":[{"value","label"}],"band":[{"from","to","label"}],"palette","color_map","data":{"categories","category_ids","series":[{"id","name","values","unit"}]}}'`（table：`data:{headers,rows}`）。
+**取色**：`color_map` ＞ `color_system.data`（按 id，缺 id = `E-CHART`）＞ palette 位置色；系列色与底面对比低于总表·系列色对比下限 → `E-CHART`。实际使用内置默认色板 → `default_palette_used:true` → `W-CHART-DEFAULT-PALETTE`（NOTE）。`highlight` 之外的数据向底面混合（`fills` 为最终显示色，`color_map` 保持身份色）。
+**轴与数字**：nice 刻度（`axis_step`），自动范围向外取整；作者固定的 `min / max` 不动；数据或参考线超出轴、bar / area 不从 0 起而未写 `truncated:true`、重名、`stacked` 含负值、非法组合 → `E-CHART`。`decimals` 缺省取数据最大小数位（≤ 2），全图统一。
+**画布**：内部宽 640、高 = 640 × 容器高 / 容器宽（160–640），因此容器可以是任意比例而不留黑边；标签字号 20（按容器宽 / 640 缩放；PPTX 原生图表文字换算见 `craft.md` 总表·图表文字）。容器过小无法容纳 = `E-CHART`。
+**HTML / PDF 与原生 PPTX 的差异（`resolved.native_diff` → `W-CHART-NATIVE-DIFF`，NOTE）**：
+
+| native_diff | HTML / PDF | 可编辑 PPTX 原生图表 |
+| --- | --- | --- |
+| `direct-labels` | 名称直标在数据旁 | 回退为右侧图例 |
+| `reference-lines` / `bands` | 参考线、参考区间 | 不含，需在 PowerPoint 手动补 |
+| `label-subset` / `label-thinning` | 只标强调项 / 放不下时抽稀 | 显示全部标签，可能重叠 |
+| `truncation-mark` | 轴上「截轴」标记与说明 | 仅轴起点相同，无标记 |
+| `stack-total` | 堆叠柱顶部合计 | 不含 |
+
+标签描边（底面色）仅 HTML / PDF。其余（颜色、强调退让色、轴范围与刻度间隔、小数位、千分位、负号、堆叠、占比标签）两侧一致。PowerPoint 实机渲染差异仍是 `UNVERIFIED`。scatter、双轴、组合图请作者绘制为 SVG（披露的局部图像）。
 
 ## 六、三维场景契约（`data-scene`；Schema：`deck.schema.json#/$defs/scene`）
 `canvas`（或其容器）上写 `data-scene='{json}'`，**脚本与 Python 读同一份 JSON / Schema**（`deck.schema.json#/$defs/scene`）。必填 `id`、`freeze`（`strategy` `t`）、`poster`（相对 deck 的静态后备图）；其余按需（`camera.range_deg` ≤ 45｜`lighting.key.dir` 写光向｜`layers`｜`material[]`｜`motion` 及 `motion.md` 契约字段）。

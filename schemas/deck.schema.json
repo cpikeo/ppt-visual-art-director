@@ -1,6 +1,6 @@
 {
- "$comment": "PPT Visual Art Director 44.0.0 · contract 44。唯一权威来源：本文件顶层 x-skill-version / x-contract-version / x-contract-min（Python 在导入时读取；pyproject.toml、SKILL.md、README、web/ 文件头与 web/deck.js 的 CONTRACT 只允许与之相等，由 export.py --doctor 逐项比对，运行时再比对 Deck.contract）。更早契约的说明只作为历史，见 x-history。",
- "x-skill-version": "44.0.0",
+ "$comment": "PPT Visual Art Director 44.1.0 · contract 44。唯一权威来源：本文件顶层 x-skill-version / x-contract-version / x-contract-min（Python 在导入时读取；pyproject.toml、SKILL.md、README、web/ 文件头与 web/deck.js 的 CONTRACT 只允许与之相等，由 export.py --doctor 逐项比对，运行时再比对 Deck.contract）。更早契约的说明只作为历史，见 x-history。",
+ "x-skill-version": "44.1.0",
  "x-contract-version": "44",
  "x-contract-min": 33,
  "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -71,7 +71,42 @@
      }
     },
     "brief": {
-     "type": "object"
+     "type": "object",
+     "description": "设计简报。当前被 chart.js 消费的子树：system.color_system.data.{series_map, category_map}（稳定 id → #RRGGBB）；其余字段自由。",
+     "properties": {
+      "system": {
+       "type": "object",
+       "properties": {
+        "color_system": {
+         "type": "object",
+         "properties": {
+          "data": {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "series_map": {
+             "type": "object",
+             "additionalProperties": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "description": "chart.js 要求 #RRGGBB（对比度与混色计算按此解析）"
+             }
+            },
+            "category_map": {
+             "type": "object",
+             "additionalProperties": {
+              "type": "string",
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "description": "chart.js 要求 #RRGGBB（对比度与混色计算按此解析）"
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
     },
     "space_fusion": {
      "$ref": "#/$defs/space_fusion"
@@ -578,10 +613,10 @@
        "const": "chart"
       },
       "chart": {
-       "type": "object"
+       "$ref": "#/$defs/chart_spec"
       },
       "resolved": {
-       "type": "object"
+       "$ref": "#/$defs/chart_resolved"
       }
      },
      "required": [
@@ -2769,6 +2804,527 @@
     "space"
    ],
    "description": "v44：data-relations 的单个取值（尺度｜位置｜边界｜遮挡｜色彩｜空间）。声明本页由哪几种关系驱动构图；Python 加载期前置校验（非法值 E-SCHEMA），extract.js 读取，进入 pages[].relations 与 story.relations。关系由内容与视觉概念驱动，不要求每页全部声明。"
+  },
+  "chart_spec": {
+   "description": "data-chart 的输入契约（web/chart.js 实际消费的全部字段；封闭：未知字段 = 契约漂移）。取色优先级 color_map ＞ deck-meta.brief.system.color_system.data（按 id）＞ palette ＞ 内置色板（W-CHART-DEFAULT-PALETTE）。",
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "kind",
+    "data"
+   ],
+   "properties": {
+    "kind": {
+     "enum": [
+      "bar",
+      "line",
+      "area",
+      "pie",
+      "donut",
+      "table"
+     ]
+    },
+    "title": {
+     "type": "string",
+     "description": "无障碍标题（SVG <title>）；不渲染为可见文字，页面标题写观点"
+    },
+    "unit": {
+     "type": "string",
+     "description": "数据标签与轴说明的单位；缺省取各系列唯一的 unit"
+    },
+    "legend": {
+     "oneOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "const": "direct"
+      }
+     ],
+     "description": "缺省：饼 / 环 / 多系列 = 图例，其余无。'direct' = 直标（仅 line / area / pie / donut）；原生 PPTX 回退为图例，记入 native_diff"
+    },
+    "data_labels": {
+     "oneOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "const": "highlight"
+      }
+     ],
+     "description": "缺省：饼 / 环 / 单系列柱 / 堆叠柱 = true。'highlight' = 只标强调项（需 highlight）；原生 PPTX 显示全部标签，记入 native_diff"
+    },
+    "decimals": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 4,
+     "description": "数据标签小数位；缺省 = 数据中最大小数位（≤ 2），同一图内统一；饼 / 环占比模式缺省 0（合计不为 100 时 1）"
+    },
+    "horizontal": {
+     "type": "boolean",
+     "description": "仅 bar：横条（比排名、长类别名）"
+    },
+    "stacked": {
+     "type": "boolean",
+     "description": "仅 bar：堆叠柱（部分—整体；不允许负值）"
+    },
+    "label_mode": {
+     "enum": [
+      "value",
+      "percent"
+     ],
+     "description": "仅 pie / donut：标签显示原值或占比"
+    },
+    "highlight": {
+     "oneOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "minItems": 1
+      }
+     ],
+     "description": "强调的类别（单系列 / 饼环）或系列（多系列），匹配名称或 id；其余数据向底面混合退到结构层。匹配不到 = E-CHART"
+    },
+    "value_axis": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "min": {
+       "type": "number"
+      },
+      "max": {
+       "type": "number"
+      },
+      "step": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "truncated": {
+       "type": "boolean",
+       "description": "bar / area 轴起点 > 0 时必须为 true（图上标注「截轴」）；否则 E-CHART"
+      }
+     },
+     "description": "缺省：自动 nice 刻度，bar / area / line 轴包含 0。数据超出 min / max = E-CHART（不裁切数据）"
+    },
+    "reference": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "value"
+      ],
+      "properties": {
+       "value": {
+        "type": "number"
+       },
+       "label": {
+        "type": "string"
+       }
+      }
+     },
+     "description": "参考线（目标、基准）；原生 PPTX 不含，记入 native_diff"
+    },
+    "band": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "from",
+       "to"
+      ],
+      "properties": {
+       "from": {
+        "type": "number"
+       },
+       "to": {
+        "type": "number"
+       },
+       "label": {
+        "type": "string"
+       }
+      }
+     },
+     "description": "参考区间（from < to）；原生 PPTX 不含，记入 native_diff"
+    },
+    "palette": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}$",
+      "description": "chart.js 要求 #RRGGBB（对比度与混色计算按此解析）"
+     },
+     "minItems": 1
+    },
+    "color_map": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}$",
+      "description": "chart.js 要求 #RRGGBB（对比度与混色计算按此解析）"
+     },
+     "description": "系列名（pie / donut 为类别名）→ 颜色"
+    },
+    "data": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "categories": {
+       "type": "array",
+       "items": {
+        "type": [
+         "string",
+         "number"
+        ]
+       },
+       "minItems": 1,
+       "description": "不得重名"
+      },
+      "category_ids": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "饼 / 环按稳定 id 取色时必填（color_system.data.category_map）"
+      },
+      "series": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "name",
+         "values"
+        ],
+        "properties": {
+         "id": {
+          "type": "string",
+          "description": "按稳定 id 取色时必填（color_system.data.series_map）"
+         },
+         "name": {
+          "type": [
+           "string",
+           "number"
+          ],
+          "description": "不得重名"
+         },
+         "unit": {
+          "type": "string"
+         },
+         "values": {
+          "type": "array",
+          "items": {
+           "type": "number"
+          },
+          "minItems": 1,
+          "description": "长度 = categories；有限数字"
+         }
+        }
+       }
+      },
+      "headers": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "仅 table"
+      },
+      "rows": {
+       "type": "array",
+       "items": {
+        "type": "array",
+        "items": {
+         "type": [
+          "string",
+          "number"
+         ]
+        }
+       },
+       "description": "仅 table；每行长度 = headers"
+      }
+     }
+    }
+   },
+   "if": {
+    "properties": {
+     "kind": {
+      "const": "table"
+     }
+    }
+   },
+   "then": {
+    "properties": {
+     "data": {
+      "required": [
+       "headers",
+       "rows"
+      ]
+     }
+    }
+   },
+   "else": {
+    "properties": {
+     "data": {
+      "required": [
+       "categories",
+       "series"
+      ]
+     }
+    }
+   }
+  },
+  "chart_resolved": {
+   "description": "chart.js 写入 data-dk-resolved 的解析结果（颜色、轴、强调、精度、诊断的唯一实现；Python 只读取，不复算）。table 只有 kind。",
+   "type": "object",
+   "required": [
+    "kind"
+   ],
+   "properties": {
+    "kind": {
+     "enum": [
+      "bar",
+      "line",
+      "area",
+      "pie",
+      "donut",
+      "table"
+     ]
+    },
+    "items": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "color_map": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}$",
+      "description": "chart.js 要求 #RRGGBB（对比度与混色计算按此解析）"
+     },
+     "description": "身份色（不随 highlight 变化）"
+    },
+    "fills": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^#[0-9A-Fa-f]{6}$",
+       "description": "chart.js 要求 #RRGGBB（对比度与混色计算按此解析）"
+      }
+     },
+     "description": "最终显示色：系列名 → 按类别的颜色（含 highlight 退让色）；pie / donut 取 series[0].name。PPTX 原生图表按此着色"
+    },
+    "issues": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "highlight": {
+     "type": "object",
+     "properties": {
+      "mode": {
+       "enum": [
+        "category",
+        "series"
+       ]
+      },
+      "indices": {
+       "type": "array",
+       "items": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "names": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      }
+     },
+     "required": [
+      "mode",
+      "indices",
+      "names"
+     ]
+    },
+    "legend": {
+     "type": "boolean"
+    },
+    "legend_mode": {
+     "enum": [
+      "none",
+      "legend",
+      "direct"
+     ]
+    },
+    "data_labels": {
+     "type": "boolean"
+    },
+    "label_scope": {
+     "enum": [
+      "all",
+      "highlight"
+     ]
+    },
+    "label_mode": {
+     "enum": [
+      "value",
+      "percent"
+     ]
+    },
+    "decimals": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 4
+    },
+    "unit": {
+     "type": "string"
+    },
+    "axis_min": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "axis_max": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "axis_step": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "description": "刻度间隔；PPTX major_unit 取同值"
+    },
+    "truncated": {
+     "type": "boolean"
+    },
+    "horizontal": {
+     "type": "boolean"
+    },
+    "stacked": {
+     "type": "boolean"
+    },
+    "surface": {
+     "type": "string",
+     "pattern": "^#[0-9A-Fa-f]{6}$",
+     "description": "chart.js 要求 #RRGGBB（对比度与混色计算按此解析）"
+    },
+    "ink": {
+     "type": "string",
+     "pattern": "^#[0-9A-Fa-f]{6}$",
+     "description": "chart.js 要求 #RRGGBB（对比度与混色计算按此解析）"
+    },
+    "default_palette_used": {
+     "type": "boolean"
+    },
+    "warnings": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "required": [
+       "code",
+       "detail"
+      ],
+      "properties": {
+       "code": {
+        "type": "string",
+        "pattern": "^W-CHART-"
+       },
+       "detail": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "native_diff": {
+     "type": "array",
+     "items": {
+      "enum": [
+       "direct-labels",
+       "reference-lines",
+       "bands",
+       "label-subset",
+       "label-thinning",
+       "truncation-mark",
+       "stack-total"
+      ]
+     },
+     "description": "原生 PPTX 图表无法等价的表达；导出报告 W-CHART-NATIVE-DIFF 披露"
+    },
+    "annotations": {
+     "type": "object",
+     "properties": {
+      "reference": {
+       "type": "array"
+      },
+      "band": {
+       "type": "array"
+      }
+     }
+    },
+    "canvas": {
+     "type": "object",
+     "properties": {
+      "w": {
+       "const": 640
+      },
+      "h": {
+       "type": "integer",
+       "minimum": 160,
+       "maximum": 640
+      }
+     },
+     "required": [
+      "w",
+      "h"
+     ]
+    }
+   },
+   "if": {
+    "properties": {
+     "kind": {
+      "const": "table"
+     }
+    }
+   },
+   "else": {
+    "required": [
+     "items",
+     "color_map",
+     "fills",
+     "highlight",
+     "legend",
+     "legend_mode",
+     "data_labels",
+     "label_mode",
+     "decimals",
+     "unit",
+     "axis_min",
+     "axis_max",
+     "axis_step",
+     "surface",
+     "ink",
+     "warnings",
+     "native_diff",
+     "canvas"
+    ]
+   }
   }
  },
  "x-versions": {
