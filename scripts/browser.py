@@ -248,37 +248,37 @@ class DeckPage:
     # v40：逐场景诊断。code 由 web/deck.js 的 freezeOne 产生；此表是 code → (Finding 码, 状态, 说明) 的唯一映射。
     # BLOCK = 明确的工程错误（产物不发布）；UNVERIFIED = 证据不足（永远不是 PASS）。
     DIAG = {
-        "scene-json-invalid": ("E-SCENE-ID", "BLOCK", "data-scene 不是合法 JSON"),
-        "duplicate-scene-id": ("E-SCENE-ID", "BLOCK", "场景 id 重复：冻结状态无法按 id 独立管理，一个场景的回报可能被当作另一个的证明"),
-        "freeze-t-declaration-conflict": ("E-FREEZE-DECL", "BLOCK", "freeze.t 与 data-freeze-t 同时声明且不一致（优先级：data-scene.freeze.t ＞ 场景元素 data-freeze-t；两者矛盾不做静默取舍）"),
-        "ack-mismatch": ("E-FREEZE-CONFLICT", "BLOCK", "回报不一致：场景回报实际绘制的 t 与声明的 freeze.t 不同，画面不是指定终态"),
-        "hook-ack-mismatch": ("E-FREEZE-CONFLICT", "BLOCK", "DKExport.settle 回报的 t 与声明的 freeze.t 不同"),
-        "freeze-threw": ("E-FREEZE-FAILED", "BLOCK", "冻结失败：控制器 freeze 抛出异常或其 Promise 被拒绝"),
-        "hook-error": ("E-FREEZE-HOOK", "BLOCK", "DKExport.settle 适配器失败"),
-        "freeze-timeout": ("E-FREEZE-TIMEOUT", "BLOCK", "冻结超时：freeze 的 Promise 在限定时间内未完成，场景终态不可信"),
-        "freeze-t-undeclared": ("W-FREEZE-UNPROVEN", "UNVERIFIED", "freeze.t 未声明：终态没有确定的时刻"),
-        "no-controller": ("W-FREEZE-UNPROVEN", "UNVERIFIED", "该场景没有 Deck.registerMotion 控制器：运行时无从冻结"),
-        "ambiguous-controller": ("W-FREEZE-UNPROVEN", "UNVERIFIED", "多场景页只有页级控制器：无法证明它冻结了哪个场景（请对每个 data-scene 元素各自 registerMotion）"),
-        "pause-is-not-freeze": ("W-FREEZE-UNPROVEN", "UNVERIFIED", "控制器只有 pause：暂停当前帧不是指定终态"),
-        "no-ack": ("W-FREEZE-UNPROVEN", "UNVERIFIED", "freeze / settle 没有回报所绘的 t：无法证明画面就是 freeze.t 帧"),
-        "unstable-render": ("W-UNSTABLE-SCENE", "UNVERIFIED", "冻结之后画面仍在变化：渲染循环没有真正停止"),
-        "freeze-cancelled": ("W-FREEZE-CANCELLED", "UNVERIFIED", "冻结任务被取消或被更新的任务取代：迟到的回报已被丢弃，此结果不能当作终态证明"),
+        "scene-json-invalid": ("E-SCENE", "BLOCK", "data-scene 不是合法 JSON"),
+        "duplicate-scene-id": ("E-SCENE", "BLOCK", "场景 id 重复：冻结状态无法按 id 独立管理，一个场景的回报可能被当作另一个的证明"),
+        "freeze-t-declaration-conflict": ("E-SCENE", "BLOCK", "freeze.t 与 data-freeze-t 同时声明且不一致（优先级：data-scene.freeze.t ＞ 场景元素 data-freeze-t；两者矛盾不做静默取舍）"),
+        "ack-mismatch": ("E-SCENE", "BLOCK", "回报不一致：场景回报实际绘制的 t 与声明的 freeze.t 不同，画面不是指定终态"),
+        "hook-ack-mismatch": ("E-SCENE", "BLOCK", "DKExport.settle 回报的 t 与声明的 freeze.t 不同"),
+        "freeze-threw": ("E-SCENE", "BLOCK", "冻结失败：控制器 freeze 抛出异常或其 Promise 被拒绝"),
+        "hook-error": ("E-SCENE", "BLOCK", "DKExport.settle 适配器失败"),
+        "freeze-timeout": ("E-SCENE", "BLOCK", "冻结超时：freeze 的 Promise 在限定时间内未完成，场景终态不可信"),
+        "freeze-t-undeclared": ("W-SCENE", "UNVERIFIED", "freeze.t 未声明：终态没有确定的时刻"),
+        "no-controller": ("W-SCENE", "UNVERIFIED", "该场景没有 Deck.registerMotion 控制器：运行时无从冻结"),
+        "ambiguous-controller": ("W-SCENE", "UNVERIFIED", "多场景页只有页级控制器：无法证明它冻结了哪个场景（请对每个 data-scene 元素各自 registerMotion）"),
+        "pause-is-not-freeze": ("W-SCENE", "UNVERIFIED", "控制器只有 pause：暂停当前帧不是指定终态"),
+        "no-ack": ("W-SCENE", "UNVERIFIED", "freeze / settle 没有回报所绘的 t：无法证明画面就是 freeze.t 帧"),
+        "unstable-render": ("W-SCENE", "UNVERIFIED", "冻结之后画面仍在变化：渲染循环没有真正停止"),
+        "freeze-cancelled": ("W-SCENE", "UNVERIFIED", "冻结任务被取消或被更新的任务取代：迟到的回报已被丢弃，此结果不能当作终态证明"),
         "webgl-buffer-unreadable": ("W-RENDER-UNVERIFIED", "UNVERIFIED", "WebGL drawing buffer 不可读（未设 preserveDrawingBuffer:true 或已被合成清空）：已收到完成确认，但渲染结果无法由页内探测验证"),
         "canvas-blank": ("W-RENDER-UNVERIFIED", "UNVERIFIED", "Canvas 完全透明/空白：无法证明已绘制 freeze.t 帧"),
         "canvas-unreadable": ("W-RENDER-UNVERIFIED", "UNVERIFIED", "Canvas 像素不可读（跨域污染或尺寸为 0）：稳定性与渲染结果不可探测"),
         # v42：Poster 降级取证（页内 probePoster + 整页截图区域比对）。poster 缺失 / 加载失败 = 降级后画面是空的（BLOCK）；其余缺证据 = UNVERIFIED
-        "poster-missing": ("E-POSTER", "BLOCK", "场景已降级为 poster，但页面里没有对应的 <img data-scene-for>：降级后该区域是空的"),
-        "poster-load-failed": ("E-POSTER", "BLOCK", "poster 图片未能加载 / 解码（路径错误、文件损坏或被资源锁拦截）：降级后该区域是空的"),
-        "poster-hidden": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "poster 图片不可见（visibility / display / opacity / 尺寸为 0）"),
-        "poster-size-mismatch": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "poster 显示尺寸小于场景盒（< 90%）或小于 64 px：降级后画面没有覆盖场景区域"),
-        "poster-low-res": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "poster 原图分辨率不足显示盒的一半：会被明显放大发虚，请提供更高分辨率的 poster"),
-        "poster-unstable": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "poster 在采样窗口内尺寸 / 位置 / 像素发生变化：画面不稳定"),
-        "poster-blank": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "poster 像素为纯色：无法证明它承载了画面信息"),
-        "poster-pixels-unreadable": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "页内无法读取 poster 像素（file:// 跨源污染）：需要整页截图区域比对作为渲染证据"),
-        "poster-shot-missing": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "没有整页截图区域比对：无法证明 poster 真的出现在最终画面里"),
-        "poster-shot-blank": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "整页截图中 poster 所在区域几乎是纯色：最终画面里没有可见内容"),
-        "poster-shot-mismatch": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "整页截图中 poster 区域与 poster 原图差异过大：被其他元素遮盖、被叠加着色，或显示的不是声明的 poster"),
-        "poster-shot-unstable": ("W-POSTER-UNVERIFIED", "UNVERIFIED", "整页截图未连续一致：poster 区域在截图期间仍在变化"),
+        "poster-missing": ("E-SCENE", "BLOCK", "场景已降级为 poster，但页面里没有对应的 <img data-scene-for>：降级后该区域是空的"),
+        "poster-load-failed": ("E-SCENE", "BLOCK", "poster 图片未能加载 / 解码（路径错误、文件损坏或被资源锁拦截）：降级后该区域是空的"),
+        "poster-hidden": ("W-SCENE", "UNVERIFIED", "poster 图片不可见（visibility / display / opacity / 尺寸为 0）"),
+        "poster-size-mismatch": ("W-SCENE", "UNVERIFIED", "poster 显示尺寸小于场景盒（< 90%）或小于 64 px：降级后画面没有覆盖场景区域"),
+        "poster-low-res": ("W-SCENE", "UNVERIFIED", "poster 原图分辨率不足显示盒的一半：会被明显放大发虚，请提供更高分辨率的 poster"),
+        "poster-unstable": ("W-SCENE", "UNVERIFIED", "poster 在采样窗口内尺寸 / 位置 / 像素发生变化：画面不稳定"),
+        "poster-blank": ("W-SCENE", "UNVERIFIED", "poster 像素为纯色：无法证明它承载了画面信息"),
+        "poster-pixels-unreadable": ("W-SCENE", "UNVERIFIED", "页内无法读取 poster 像素（file:// 跨源污染）：需要整页截图区域比对作为渲染证据"),
+        "poster-shot-missing": ("W-SCENE", "UNVERIFIED", "没有整页截图区域比对：无法证明 poster 真的出现在最终画面里"),
+        "poster-shot-blank": ("W-SCENE", "UNVERIFIED", "整页截图中 poster 所在区域几乎是纯色：最终画面里没有可见内容"),
+        "poster-shot-mismatch": ("W-SCENE", "UNVERIFIED", "整页截图中 poster 区域与 poster 原图差异过大：被其他元素遮盖、被叠加着色，或显示的不是声明的 poster"),
+        "poster-shot-unstable": ("W-SCENE", "UNVERIFIED", "整页截图未连续一致：poster 区域在截图期间仍在变化"),
     }
 
     def freeze_findings(self, st: Dict[str, Any], shot_stable: Optional[bool] = None, poster_shots: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Finding]:
@@ -301,13 +301,13 @@ class DeckPage:
                 # v43：预算记录如实进入报告。degraded = 有实测下降的降级步骤；over = 仍超限（保留记录，未被降级掩盖）；poster = 因超限降级为 poster；warn = 只报告。
                 eff = [x for x in (bd.get("log") or []) if x.get("effective")]
                 ineff = [x for x in (bd.get("log") or []) if not x.get("effective")]
-                out.append(Finding("W-SCENE-OVERBUDGET" if bd["status"] != "degraded" else "W-SCENE-BUDGET-DEGRADED", "NOTE",
+                out.append(Finding("W-SCENE" if bd["status"] != "degraded" else "W-SCENE", "NOTE",
                                    f"场景 {r['id']} 资源预算 {bd['status']}：超限 {bd.get('over_budget') or '无（已降级到预算内）'}；有效降级 {len(eff)} 步，无效 / 被拒 {len(ineff)} 步；实测 {bd.get('usage')}", where, ev))
             if r.get("mode") == "poster":
                 # v42：Poster 模式的 PASS 必须同时具备页内证据（已加载 / 尺寸 / 稳定 / 非纯色）与整页截图证据（区域非空白、与原图一致、连续截图一致）；缺任何一项 = UNVERIFIED
                 posters += 1
                 why_fb = r.get("fallback_why") or "未记录原因"
-                out.append(Finding("W-SCENE-DEGRADED", "NOTE", f"场景 {r['id']} 已降级为 poster（{why_fb}）：画面是静态图片，不是 3D 渲染结果；3D 渲染本身没有被验证", where, ev))
+                out.append(Finding("W-SCENE", "NOTE", f"场景 {r['id']} 已降级为 poster（{why_fb}）：画面是静态图片，不是 3D 渲染结果；3D 渲染本身没有被验证", where, ev))
                 code = r.get("code")
                 if code == "poster-pixels-unreadable" and r.get("settled") == "STABLE" and ps is not None:
                     code = None                                            # 页内不可读像素 → 由截图区域比对取证（独立测量，不是推断）
@@ -315,7 +315,7 @@ class DeckPage:
                     pass
                 elif r.get("status") != "PASS":
                     code = r.get("code") or "unknown"
-                    fcode, status, why = self.DIAG.get(code, ("W-POSTER-UNVERIFIED", "UNVERIFIED", code))
+                    fcode, status, why = self.DIAG.get(code, ("W-SCENE", "UNVERIFIED", code))
                     if r.get("status") == "BLOCK":
                         status = "BLOCK"
                     out.append(Finding(fcode, status, f"场景 {r['id']}：{why}；ack={r.get('ack')} settled={r.get('settled')} render={r.get('render')}", where, ev))
@@ -334,7 +334,7 @@ class DeckPage:
                 out.append(Finding("FREEZE-PROVEN", "PASS", f"场景 {r['id']} 终态已证明：ack={r['ack']}（{r.get('via')} 回报 t={r.get('t')} = freeze.t={r.get('want')}，来源 {r.get('source')}）· settled={r['settled']} · render={r['render']} · {shot}；reduced={fz.get('reduced')}；任务 {r['task']['id']} {r['task']['duration_ms']} ms", where, ev))
                 continue
             code = r.get("code") or "unknown"
-            fcode, status, why = self.DIAG.get(code, ("W-FREEZE-UNPROVEN", "UNVERIFIED", code))
+            fcode, status, why = self.DIAG.get(code, ("W-SCENE", "UNVERIFIED", code))
             if r.get("status") == "BLOCK":
                 status = "BLOCK"
             detail = f"场景 {r['id']}：{why}" + (f"（{r['why']}）" if r.get("why") else "") + f"；ack={r.get('ack')} settled={r.get('settled')} render={r.get('render')} want={r.get('want')} 回报 t={r.get('t')} promise={r.get('promise')}；{shot}"
@@ -349,22 +349,22 @@ class DeckPage:
             else:
                 out.append(Finding("FREEZE-PAGE", "NOTE", f"整页不宣称冻结验证通过：仅 {proven}/{n} 个场景证明了终态（任一场景无法证明 → 整页不通过）", sc, {"freeze": {"count": n, "proven": proven, "stats": stats}}))
             if stats.get("freezes", 0) > 1:
-                out.append(Finding("E-FREEZE-DUP", "BLOCK", f"同一页被冻结 {stats['freezes']} 次（应恰好 1 次）：导航/冻结入口重复，registerMotion.freeze 会被重复调用", sc, {"stats": stats}))
+                out.append(Finding("E-SCENE", "BLOCK", f"同一页被冻结 {stats['freezes']} 次（应恰好 1 次）：导航/冻结入口重复，registerMotion.freeze 会被重复调用", sc, {"stats": stats}))
             else:
                 out.append(Finding("FREEZE-ONCE", "PASS", f"本页冻结 {stats.get('freezes', 0)} 次，复用 {stats.get('reused', 0)} 次，取消 {stats.get('cancelled', 0)} 次", sc, {"stats": stats}))
         idle = st.get("idle") or {}
         if idle.get("state") == "TIMEOUT":
-            out.append(Finding("E-IDLE-TIMEOUT", "BLOCK", f"页面在限定时间内没有静止：{idle.get('remaining')}", sc, {"idle": idle}))
+            out.append(Finding("E-SCENE", "BLOCK", f"页面在限定时间内没有静止：{idle.get('remaining')}", sc, {"idle": idle}))
         elif idle.get("state") == "INDETERMINATE":
-            out.append(Finding("W-LOOP-FROZEN", "UNVERIFIED", "存在无限循环场景：静止状态不可判定，终态画面只代表 freeze.t 帧", sc, {"idle": idle}))
+            out.append(Finding("W-SCENE", "UNVERIFIED", "存在无限循环场景：静止状态不可判定，终态画面只代表 freeze.t 帧", sc, {"idle": idle}))
         if any(not v["ok"] for v in st["videos"]):
             out.append(Finding("E-VIDEO", "BLOCK", "视频未能 seek 到指定帧", sc))
         bad = {k: v for k, v in st["motion"].items() if k in ("revealing", "pending")}
         if bad:
-            out.append(Finding("E-MOTION-STATE", "BLOCK", f"终态仍有未稳定的动效元素：{bad}", sc))
+            out.append(Finding("E-SCENE", "BLOCK", f"终态仍有未稳定的动效元素：{bad}", sc))
         loops = st["animations"]["paused_infinite"] + ((st["gsap"] or {}).get("paused_loops", 0))
         if loops:
-            out.append(Finding("W-LOOP-FROZEN", "UNVERIFIED", f"{loops} 个无限循环动画被定格在 t=0；终态画面代表 t=0，不代表其他时刻", sc))
+            out.append(Finding("W-SCENE", "UNVERIFIED", f"{loops} 个无限循环动画被定格在 t=0；终态画面代表 t=0，不代表其他时刻", sc))
         return out
 
     def poster_evidence(self, i: int, st: Dict[str, Any], png: Optional[bytes], stable: Optional[bool] = None) -> Dict[str, Dict[str, Any]]:
@@ -608,12 +608,12 @@ def check_terminal_consistency(s: Session, html: Path, roots: List[Path], export
             idle_r = dpr.page.evaluate("(i) => Deck.whenIdle(i, { timeout: 15000 })", i)
             rec["idle_rm"] = idle_r
             if idle_r["state"] == "TIMEOUT":
-                out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", f"Reduced Motion 终态在 15 s 内没有静止：{idle_r['remaining']}", sc, rec))
+                out.append(Finding("W-SCENE", "UNVERIFIED", f"Reduced Motion 终态在 15 s 内没有静止：{idle_r['remaining']}", sc, rec))
                 continue
             rec["rm"] = _diff(export_pngs[i], dpr.screenshot(i))
             # ② 自然播放：真实触发进入动效 + 真实翻到最后一个构建步骤，逐步等待“静止”事实
             if p["needs"] and (p["loop"] or p["dur"] <= 0 and not p["dm"]):
-                out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", "场景无限循环或未声明 motion.duration_s：播放终点不确定，无法证明“播放终态 = 定格终态”", sc, rec))
+                out.append(Finding("W-SCENE", "UNVERIFIED", "场景无限循环或未声明 motion.duration_s：播放终点不确定，无法证明“播放终态 = 定格终态”", sc, rec))
                 continue
             dpn.page.evaluate("(i) => Deck.go(i, { instant: true, force: true })", i)
             idle_n = None
@@ -623,18 +623,18 @@ def check_terminal_consistency(s: Session, html: Path, roots: List[Path], export
             idle_n = dpn.page.evaluate("(i) => Deck.whenIdle(i, { timeout: 20000 })", i)
             rec["idle_playback"] = idle_n
             if idle_n["state"] != "IDLE":
-                out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", f"自然播放没有到达可证明的静止终点：state={idle_n['state']} remaining={idle_n['remaining']}（INDETERMINATE = 无限循环；TIMEOUT = 超时）", sc, rec))
+                out.append(Finding("W-SCENE", "UNVERIFIED", f"自然播放没有到达可证明的静止终点：state={idle_n['state']} remaining={idle_n['remaining']}（INDETERMINATE = 无限循环；TIMEOUT = 超时）", sc, rec))
                 continue
             rec["playback"] = _diff(export_pngs[i], dpn.screenshot(i))
             bad = {k: v for k, v in rec.items() if k in ("rm", "playback") and v and (v["mean"] > TERMINAL_MEAN_MAX or v["frac"] > TERMINAL_FRAC_MAX)}
             if bad:
-                out.append(Finding("W-TERMINAL-DIFF", "UNVERIFIED", f"终态不一致：{ {k: v for k, v in bad.items()} }（与 Export 截图比较；mean ≤ {TERMINAL_MEAN_MAX}、差异像素 ≤ {TERMINAL_FRAC_MAX:.1%}）。生成式随机内容请固定种子", sc, rec))
+                out.append(Finding("W-SCENE", "UNVERIFIED", f"终态不一致：{ {k: v for k, v in bad.items()} }（与 Export 截图比较；mean ≤ {TERMINAL_MEAN_MAX}、差异像素 ≤ {TERMINAL_FRAC_MAX:.1%}）。生成式随机内容请固定种子", sc, rec))
             else:
                 out.append(Finding("TERMINAL-CONSISTENT", "PASS", f"播放终态 = Reduced Motion 终态 = Export 截图（{rec}）", sc, rec))
     except InputError:
         raise
     except Exception as e:      # noqa: BLE001 —— 比较本身失败 = 无法证明，不是通过
-        out.append(Finding("W-TERMINAL-PLAYBACK", "UNVERIFIED", f"终态一致性检查未能完成：{type(e).__name__}: {str(e)[:160]}", "html"))
+        out.append(Finding("W-SCENE", "UNVERIFIED", f"终态一致性检查未能完成：{type(e).__name__}: {str(e)[:160]}", "html"))
     finally:
         for dp in (dpn, dpr):
             if dp is not None:

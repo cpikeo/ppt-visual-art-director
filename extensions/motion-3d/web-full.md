@@ -76,7 +76,7 @@ GSAP、Three.js/WebGL、Canvas、视频、动态图表都可自由使用；库�
 
 ## 六、三维场景契约（`data-scene`；Schema：`deck.schema.json#/$defs/scene`）
 `canvas`（或其容器）上写 `data-scene='{json}'`，**脚本与 Python 读同一份 JSON / Schema**（`deck.schema.json#/$defs/scene`）。必填 `id`、`freeze`（`strategy` `t`）、`poster`（相对 deck 的静态后备图）；其余按需（`camera.range_deg` ≤ 45｜`lighting.key.dir` 写光向｜`layers`｜`material[]`｜`motion` 及 `motion.md` 契约字段）。
-规则：`freeze.strategy` 必须等于元素 `data-freeze`（否则 `E-SCENE` BLOCK）；`poster` 必须真实存在且 ≥ 640×360、比例接近 16:9（否则 `W-SCENE-POSTER` UNVERIFIED）；`camera.focal_mm` 与 `fov` 必须一致、`camera.path.t` 严格递增、正交不得配 `dof`（`E-SCENE` BLOCK）；`motion.to` 是完整可读终态；离页必须停 rAF；导出与 reduced-motion 只渲染 `freeze.t` 那一帧并实现 `DKExport.settle`。机器另核对 `W-SCENE-FREEZE`、`W-SCENE-LIGHT/CAMERA/LOOP/BUDGET/TERMINAL`。Schema 对 `scene` 及其 `camera / lighting / material / budget / assets / fog / background` 是**封闭**的（`additionalProperties:false`）：运行时读取的每个字段都有定义，不再允许用未知字段承载契约。
+规则：`freeze.strategy` 必须等于元素 `data-freeze`（否则 `E-SCENE` BLOCK）；`poster` 必须真实存在且 ≥ 640×360、比例接近 16:9（否则 `W-SCENE` UNVERIFIED）；`camera.focal_mm` 与 `fov` 必须一致、`camera.path.t` 严格递增、正交不得配 `dof`（`E-SCENE` BLOCK）；`motion.to` 是完整可读终态；离页必须停 rAF；导出与 reduced-motion 只渲染 `freeze.t` 那一帧并实现 `DKExport.settle`。机器另核对 `W-SCENE`、`W-SCENE/CAMERA/LOOP/BUDGET/TERMINAL`。Schema 对 `scene` 及其 `camera / lighting / material / budget / assets / fog / background` 是**封闭**的（`additionalProperties:false`）：运行时读取的每个字段都有定义，不再允许用未知字段承载契约。
 **运行时 `web/scene.js`（`window.Scene3D`）**：`Scene3D.mount(el, THREE, {build(ctx), update(t, state, ctx)})` 读取同一份 `data-scene` JSON（透视 / 正交镜头、焦距、关键帧、景深、光源、PBR 材质、环境光、雾、DPR 与资源预算）；作者只写几何体（`build`）与 `t` 的纯函数 `update`。预算（几何 / 纹理 / Draw Calls / GPU 渲染质量四层）见 `motion.md` 七·附，作者降级接口为 `mount(el, THREE, {build, update, degrade})`；WebGL 不可用、上下文丢失、构建失败或预算仍超限回退 `poster`（真实 `<img data-scene-for>`，取证协议见 `motion.md` 八），逐场景调用 `Deck.registerMotion(el, ctl, {scene:id})`；`THREE` 由 deck 目录内的库传入，`scene.js` 不联网。**作者负责**：离页停渲染循环、不重复加载模型与纹理、DPR 上限（建议 `min(devicePixelRatio, 2)`）、中文文字留在 2D 层、poster 取自 `--screenshots` 的真实终态帧。字段声明、代码实现、真实运行验证是三件事。
 
 ## 当前契约（工程协议只写在这一节，与其他文件冲突时以本节与 `schemas/deck.schema.json` 为准）
@@ -89,16 +89,16 @@ GSAP、Three.js/WebGL、Canvas、视频、动态图表都可自由使用；库�
 - `Deck.show(i)` 给出第 i 页最终静态状态（构建步全可见、无动画、数字终值）。
 
 **2. 场景身份与 freeze.t**
-- 场景 id：`data-scene.id` ＞ `data-scene-id` ＞ 元素 `id` ＞ 自动 `scene-{页}-{序}`；同页重复 = `E-SCENE-ID`（BLOCK）。冻结状态按 id 独立记录，一个场景的回报不证明另一个场景。
-- `freeze.t`：`data-scene.freeze.t` ＞ 场景元素 `data-freeze-t`；两者不一致 = `E-FREEZE-DECL`（BLOCK）；页级 `data-freeze-t` 只对本页 ≤1 个场景生效。
+- 场景 id：`data-scene.id` ＞ `data-scene-id` ＞ 元素 `id` ＞ 自动 `scene-{页}-{序}`；同页重复 = `E-SCENE`（BLOCK）。冻结状态按 id 独立记录，一个场景的回报不证明另一个场景。
+- `freeze.t`：`data-scene.freeze.t` ＞ 场景元素 `data-freeze-t`；两者不一致 = `E-SCENE`（BLOCK）；页级 `data-freeze-t` 只对本页 ≤1 个场景生效。
 - 回报才算证明：`freeze(slide, ctx)` / `DKExport.settle(i, slide, ctx)`（每个场景各调一次，`ctx.sceneId` / `ctx.scene`）必须**绘制 freeze.t 帧并回报所绘的 t**（number 或 `{t}`，可为 Promise）；`|回报 − freeze.t| ≤ 1e-6` 才是 `FREEZE-PROVEN`。矛盾、抛错、超时、无控制器、只有 pause、无回报、freeze.t 未声明的状态与诊断码见 `ops.md` 冻结诊断码表。`data-freeze` 只是策略名，不是证明。**任一场景无法证明终态，整页不得宣称冻结验证通过**（`FREEZE-PAGE`）；逐场景证据 `Deck.freezeState(i).scenes[]`。
-- 被作者接管的页不再被全局 GSAP 扫描改写；未接管的页：有限时间轴 `progress(1)`，无限循环停在 t=0 并报 `W-LOOP-FROZEN`。
+- 被作者接管的页不再被全局 GSAP 扫描改写；未接管的页：有限时间轴 `progress(1)`，无限循环停在 t=0 并报 `W-SCENE`。
 
 **3. `Deck.settle` 单入口（每页恰好冻结一次）**
-- `Deck.settle(i, {timeout, force})`（`settleSlide` 为别名）→ 导航（defer）→ `document.fonts.ready` + `img.decode()` → 恰好一次 `freezeScene` → 等待终态 → 帧级探测 → 返回 `freeze_record`；Reduced Motion、回翻与导出共用 `freezeScene`。同一页未离开时再次调用复用记录，`force:true` 才重新冻结。`Deck.freezeStats(i)` 返回 `{freezes, reused, cancelled, settles, settle_reused}`，导出时 `freezes` 必须为 1（否则 `E-FREEZE-DUP`）；PDF 复用快照（`PDF-FREEZE-REUSE`）。
+- `Deck.settle(i, {timeout, force})`（`settleSlide` 为别名）→ 导航（defer）→ `document.fonts.ready` + `img.decode()` → 恰好一次 `freezeScene` → 等待终态 → 帧级探测 → 返回 `freeze_record`；Reduced Motion、回翻与导出共用 `freezeScene`。同一页未离开时再次调用复用记录，`force:true` 才重新冻结。`Deck.freezeStats(i)` 返回 `{freezes, reused, cancelled, settles, settle_reused}`，导出时 `freezes` 必须为 1（否则 `E-SCENE`）；PDF 复用快照（`PDF-FREEZE-REUSE`）。
 - **三个独立状态**（逐场景）：`ack`（回报 t = freeze.t → CONFIRMED）≠ `settled`（STABLE｜UNSTABLE｜UNVERIFIED｜NOT_APPLICABLE）≠ `render`（VERIFIABLE｜UNVERIFIED｜NOT_APPLICABLE）；`PASS` 需要 CONFIRMED 且 STABLE|NOT_APPLICABLE 且 VERIFIABLE|NOT_APPLICABLE。WebGL 缓冲不可读（未设 `preserveDrawingBuffer:true`）、Canvas 空白、跨域污染 → UNVERIFIED（`W-RENDER-UNVERIFIED`），**绝不是 PASS**；DOM/SVG 场景无 canvas → NOT_APPLICABLE（由整页截图稳定性取证）。
-- **任务身份与取消**：每次冻结领取单调的 `gen` 与 `AbortController`（`ctx.signal` / `ctx.gen` / `ctx.taskId`）；离页、被取代、超时都会 abort，迟到回报被丢弃（`ack=CANCELLED|TIMEOUT` 不翻案，`W-FREEZE-CANCELLED`）；控制器应在耗时步骤后检查 `ctx.signal.aborted`。
-- **页面静止**：`Deck.whenIdle(i, {timeout})` → `{state: IDLE｜INDETERMINATE｜TIMEOUT｜NOT_APPLICABLE, remaining[], evidence[]}`，等待转场、有限 WAAPI、`replay()` 的 Promise、`motion.duration_s`、字体、图片与未决冻结；无限循环 = INDETERMINATE；超时 `E-IDLE-TIMEOUT`。帧级采样窗口（3 个采样、间隔 2 帧）判定 `settled`，export.py 再要求连续 3 张逐字节一致的截图（否则 `W-UNSTABLE`）。
+- **任务身份与取消**：每次冻结领取单调的 `gen` 与 `AbortController`（`ctx.signal` / `ctx.gen` / `ctx.taskId`）；离页、被取代、超时都会 abort，迟到回报被丢弃（`ack=CANCELLED|TIMEOUT` 不翻案，`W-SCENE`）；控制器应在耗时步骤后检查 `ctx.signal.aborted`。
+- **页面静止**：`Deck.whenIdle(i, {timeout})` → `{state: IDLE｜INDETERMINATE｜TIMEOUT｜NOT_APPLICABLE, remaining[], evidence[]}`，等待转场、有限 WAAPI、`replay()` 的 Promise、`motion.duration_s`、字体、图片与未决冻结；无限循环 = INDETERMINATE；超时 `E-SCENE`。帧级采样窗口（3 个采样、间隔 2 帧）判定 `settled`，export.py 再要求连续 3 张逐字节一致的截图（否则 `W-UNSTABLE`）。
 
 创作能力不因导出而受限；无法原生映射的元素按四局部栅格化或 `W-FX` 披露，不静默丢失。
 

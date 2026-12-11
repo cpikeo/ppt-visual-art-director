@@ -81,7 +81,7 @@ PKG_PT_ALLOW = (      # 非 craft.md 文件中允许出现 pt 的片段（文件
 )
 PKG_REQUIRED = ("references/design-core.md", "references/craft.md", "SKILL.md", "README.md", "LICENSE", "pyproject.toml", "schemas/deck.schema.json", "schemas/asset_types.json",
                 "scripts/export.py", "scripts/browser.py", "scripts/pptx_engine.py",
-                "web/deck.js", "web/deck.css", "web/chart.js", "web/chart-ext.js", "web/color.js", "web/extract.js", "web/gold.html", "web/archetypes.css", "web/template.html", "extensions/motion-3d/scene.js")
+                "web/deck.js", "web/deck.css", "web/chart.js", "web/chart-ext.js", "web/chart-core.js", "web/color.js", "scripts/probe.py", "extensions/motion-3d/motion.schema.json", "web/archetypes.svg", "web/extract.js", "web/gold.html", "web/archetypes.css", "web/template.html", "extensions/motion-3d/scene.js")
 PKG_REF_EXT = (".md", ".json", ".py", ".js", ".css", ".html", ".toml", ".pptx", ".pdf", ".woff2", ".ttf", ".otf", ".txt", ".png", ".jpg", ".jpeg", ".svg")
 PKG_REF_ROOTS = ("references", "schemas", "scripts", "web", "extensions", "dev")
 PKG_TREE_LINE = re.compile(r"^((?:│   |    )*)([├└])── (\S+)\s*$")
@@ -166,16 +166,17 @@ def package_status(root: Optional[Path] = None) -> Dict[str, Any]:
         # (d) README 必须有当前版本的发行记录
         if sv and f"**v{sv}（契约 {cv_i}）**" not in (root / "README.md").read_text("utf-8"):
             bad.append(f"README 发行记录缺少当前版本 **v{sv}（契约 {cv_i}）**")
+        msch = json.loads((root / "extensions" / "motion-3d" / "motion.schema.json").read_text("utf-8"))   # v46：动效定义只在扩展 Schema
         # (e) 预算契约：Schema budget 字段 = scene.js 实际读取的字段
         sj = ((root / "extensions" / "motion-3d" / "scene.js")).read_text("utf-8")
-        for k in sch["$defs"]["scene"]["properties"]["budget"]["properties"]:
+        for k in msch["$defs"]["scene"]["properties"]["budget"]["properties"]:
             if not _re.search(r"\b" + k + r"\b", sj):
                 bad.append(f"Schema budget.{k} 没有被 web/scene.js 读取：契约漂移（字段只有声明，没有实现）")
         for k in set(_re.findall(r"\bbudget\.(\w+)", sj)):
-            if k not in sch["$defs"]["scene"]["properties"]["budget"]["properties"]:
+            if k not in msch["$defs"]["scene"]["properties"]["budget"]["properties"]:
                 bad.append(f"web/scene.js 读取了 Schema 未声明的 budget.{k}")
         # (f) 冻结诊断码：Schema 枚举 = DeckPage.DIAG（Python 映射）
-        enum = set(sch["$defs"]["freeze_diagnosis"]["enum"])
+        enum = set(msch["$defs"]["freeze_diagnosis"]["enum"])
         diag = set(DeckPage.DIAG)
         for k in sorted(diag - enum):
             bad.append(f"诊断码 {k} 在 DeckPage.DIAG 中有映射，但不在 Schema freeze_diagnosis 枚举里")

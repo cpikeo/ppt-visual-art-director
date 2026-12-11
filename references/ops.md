@@ -1,7 +1,11 @@
 > 触发：导出、字体落地、诊断码、既有 PPTX、serve、发行。
 # 导出与运维
 ## §files 文件职责
-`scripts/export.py` 唯一 CLI（参数、编排 capture→build→publish、路径安全、原子写入、SHA-256、serve）｜`browser.py` 一次 Chromium 会话（资源锁、枚举前置校验、确定性定格、DOM 提取、截图、PDF、doctor）｜`pptx_engine.py`（Schema 校验、资产 / 图表 / 字阶 / 对比度检查、两种 PPTX、验证、contact sheet、提示词编译）。`web/`：`deck.js deck.css chart.js chart-ext.js color.js extract.js archetypes.css template.html gold.html`。发行自检与度量在 `dev/`（不进运行时）。
+`scripts/export.py` 唯一 CLI（参数、编排 capture→build→publish、路径安全、原子写入、SHA-256、serve）｜`browser.py` 一次 Chromium 会话（资源锁、枚举前置校验、确定性定格、DOM 提取、截图、PDF、doctor）｜`pptx_engine.py`（Schema 校验、资产 / 图表 / 字阶 / 对比度检查、两种 PPTX、验证、contact sheet、提示词编译）。`probe.py` 图像取样 / 光向 / 可测量验收。`web/`：`deck.js deck.css color.js chart-core.js chart.js chart-ext.js extract.js archetypes.css|svg template.html gold.html samples/`（`chart-core` 是 chart / chart-ext 共享的纯函数）。动效只在检测到 `data-scene` 时加载 `extensions/motion-3d/`（含 `motion.schema.json`、`scene_poster` 资产类型）。发行自检与度量在 `dev/`（不进运行时）。
+## §cmd 命令
+`pip install -e . && python -m playwright install chromium`｜`python scripts/export.py --doctor`｜`python scripts/export.py all|editable-pptx|image-pptx|pdf deck.html --out dist [--screenshots]`｜`--prompt brief.json` 编译图像提示词｜`python scripts/probe.py img`。退出码 0 无 BLOCK｜1 阻断｜2 输入错误｜4 环境不可验证。
+## §ci 回归（`dev/`，产物不入库）
+`node --test dev/tests/*.test.js`（derive 12 种子、color_map id / name 双测、孪生取色、排序、共享刻度）｜`node dev/tests/ext_snapshot.js`｜`python dev/tests/test_probe.py`｜`python dev/check_consumers.py`（x-consumer：路径存在且符号可 grep）｜`python dev/golden.py`（真实 Chromium）｜`python dev/release_check.py`。`dev/baseline.json`、`after.json` 由 CI 生成并被 `.gitignore` 排除。
 ## §exit 退出码与稳定性
 0 无 BLOCK｜1 阻断（不发布，清除旧同名产物）｜2 输入 / 配置错误（非 16:9、页面枚举非法）｜4 环境不可验证。`--doctor` 只做环境探测与版本一致性（漂移 → 1，环境 → 4）。稳定性截图默认 2 帧字节一致，仅在不一致时升到 3 帧，仍不稳定 = `W-UNSTABLE`。输出：三格式 + `*.export-report.json`（受 Schema `report` 约束）+ `SHA256SUMS`（最后写，= 提交完成）+ `screenshots/*-contact.png` 与 `*-contact-gray.png`（默认），`--screenshots` 另出逐页图。发布是事务：暂存 → 验证 → 提交，失败还原旧文件。
 ## §verify 三条独立验证

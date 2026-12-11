@@ -136,7 +136,7 @@ def _page(dp, i: int, P: Dict[str, Any], C: SimpleNamespace) -> None:
     for d in doc["counters"]["dynamic"]:
         proven = ((st.get("freeze") or {}).get("status") == "PASS") and bool(d["freeze"])     # v39：声明策略 ≠ 证明终态；只有冻结回报的 t = freeze.t 才算
         F["html"].append(Finding("W-DYNAMIC", "NOTE" if proven else "UNVERIFIED",
-                                 f"{d['kind']}{'#' + d['id'] if d['id'] else ''} " + (f"静态化策略：{d['freeze']}（终态已由冻结回报证明）" if proven else (f"已声明 data-freeze={d['freeze']!r}，但终态未被证明（见 W-FREEZE-UNPROVEN）" if d["freeze"] else "未声明 data-freeze：终态画面无法证明与指定状态一致")), f"slide {i + 1}"))
+                                 f"{d['kind']}{'#' + d['id'] if d['id'] else ''} " + (f"静态化策略：{d['freeze']}（终态已由冻结回报证明）" if proven else (f"已声明 data-freeze={d['freeze']!r}，但终态未被证明（见 W-SCENE）" if d["freeze"] else "未声明 data-freeze：终态画面无法证明与指定状态一致")), f"slide {i + 1}"))
 
     F["html"] += pe.verify_png(png, f"slide {i + 1}")
     fus_f, fus_rec = pe.check_fusion(doc, png)
@@ -276,7 +276,7 @@ def _publish(args: argparse.Namespace, P: Dict[str, Any], tasks: List[str], C: S
         "powerpoint": "UNVERIFIED — 未在 Microsoft PowerPoint 实机验证；LibreOffice/WPS/Keynote 的结果不能替代",
         "elapsed_s": round(time.time() - C.t0, 2),
     }
-    rerr = pe._validate(report, "report")          # 报告本身也受同一份 Schema 约束（serve 与下载面板读取的就是它）
+    rerr = pe._validate(report, "report", motion=any(pg.get("freeze") or pg.get("idle") for pg in report.get("pages", [])))          # 报告本身也受同一份 Schema 约束（serve 与下载面板读取的就是它）
     if rerr:
         print("E-REPORT 导出报告不符合 schemas/deck.schema.json#/$defs/report：" + "; ".join(rerr), file=sys.stderr); return EXIT_BLOCK
     rb = json.dumps(report, ensure_ascii=False, indent=1).encode("utf-8")

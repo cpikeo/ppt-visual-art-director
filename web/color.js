@@ -1,5 +1,5 @@
-/* PPT Visual Art Director · color 45.0.0 —— OKLCH 推导 + 色彩自检（纯函数，无 DOM；浏览器 window.DeckColor，Node module.exports）
-   输入：品牌硬值 | 图像取样 | 材料名 → 输出：世界 / 结构 / 事件 三层 + 分类 / 顺序 / 发散 三类数据色板，深浅场孪生。
+/* PPT Visual Art Director · color 46.0.0 —— OKLCH 推导 + 色彩自检（纯函数，无 DOM；浏览器 window.DeckColor，Node module.exports）
+   输入：品牌硬值 | 图像取样（scripts/probe.py）| 材料名 → 输出：世界 / 结构 / 事件 三层 + 分类 / 顺序 / 发散 三类数据色板，深浅场孪生。
    阈值 CHECK 与 references/craft.md「Design Tokens」同值（改数值先改总表）。 */
 (function (root, factory) { if (typeof module === 'object' && module.exports) module.exports = factory(); else root.DeckColor = factory(); })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
@@ -35,7 +35,7 @@
   const cvd = (h, type) => { const lin = parse(h).map((v) => toLin(v / 255)), M = CVD[type]; return hex(M.map((row) => fromLin(clamp(row[0] * lin[0] + row[1] * lin[1] + row[2] * lin[2])) * 255)); };
   const warm = (h) => h < 110 || h >= 330;
 
-  /* 输入归一：brand（#hex）| samples（#hex[]，取彩度加权主色）| material（名称）→ [h, C, 来源] */
+  /* 输入归一：brand（#hex）| samples（#hex[]，scripts/probe.py 产出，取彩度加权主色）| material（名称）→ { h, C, from, hard? } */
   function seedOf(inp) {
     if (inp.brand) { const [, C, h] = toOklch(inp.brand); return { h, C, from: 'brand', hard: inp.brand.toUpperCase() }; }
     if (inp.samples && inp.samples.length) {
@@ -45,31 +45,64 @@
     const m = MATERIAL[String(inp.material || '').toLowerCase()]; return m ? { h: m[0], C: m[1], from: 'material' } : null;
   }
 
-  /* derive(input) → 三层 + 三类数据色板 + 深浅孪生。无输入返回 null（调用方回落默认色板并报 W-CHART-DEFAULT-PALETTE）。 */
+  /* 把颜色沿明度推到与 bg 对比 ≥ need（保持色相与彩度，超色域自动降彩）；已达标原样返回 */
+  function ensureContrast(c, bg, need) {
+    if (contrast(c, bg) >= need) return c;
+    const [L0, C, h] = toOklch(c), up = lum(bg) < .3; let L = L0, out = c;
+    for (let i = 0; i < 60 && contrast(out, bg) < need; i++) { L = clamp(L + (up ? .015 : -.015), .04, .98); out = fromOklch(L, C, h); }
+    return out;
+  }
+
+  /* 分类色板：明度 ±.06 交错；色相取 30° 网格，按「正常 + 三类色觉缺陷下两两 ΔE 的最小值」搜索最优顺序（槽 0 = 事件色相）。
+     生成后仍不达 cvdDeltaE 的色对写入 needs_direct_label：这些系列必须直标或加线型。 */
+  function categorical(bg, dark, evH) {
+    const base = dark ? .72 : .54, hues = Array.from({ length: 12 }, (_, k) => (evH + 30 * k) % 360);
+    const col = (k, lv) => ensureContrast(fromOklch(base + (lv ? .06 : -.06), .12, hues[k]), bg, CHECK.graphic);
+    const cs = hues.map((_, k) => [col(k, 1), col(k, 0)]), views = (h) => [h, cvd(h, 'protan'), cvd(h, 'deutan'), cvd(h, 'tritan')];
+    const vw = cs.map((p) => p.map(views)), pd = (a, la, b, lb) => Math.min(...[0, 1, 2, 3].map((v) => deltaE(vw[a][la][v], vw[b][lb][v])));
+    let best = { s: -1, o: [0, 1, 2, 3, 4, 5] };
+    (function dfs(o, used, s) {
+      if (s <= best.s) return;
+      if (o.length === 6) { best = { s, o: o.slice() }; return; }
+      for (let k = 1; k < 12; k++) if (!used[k]) {
+        let m = s; for (let i = 0; i < o.length && m > best.s; i++) m = Math.min(m, pd(o[i], i % 2 ? 0 : 1, k, o.length % 2 ? 0 : 1));
+        used[k] = 1; o.push(k); dfs(o, used, m); o.pop(); used[k] = 0;
+      }
+    })([0], { 0: 1 }, 99);
+    const colors = best.o.map((k, i) => cs[k][i % 2 ? 1 : 0]), needs = [];
+    for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) if (Math.min(...['protan', 'deutan', 'tritan'].map((t) => deltaE(cvd(colors[i], t), cvd(colors[j], t)))) < CHECK.cvdDeltaE) needs.push([i, j]);
+    return { colors, needs_direct_label: needs };
+  }
+
+  /* derive(input) → 世界 / 结构 / 事件 三层 + 三类数据色板 + 深浅孪生。无输入返回 null（调用方回落默认色板并报 W-CHART-DEFAULT-PALETTE）。
+     冷暖只出现在「世界层 vs 事件层」：事件层 = 品牌硬值（无硬值时取种子的相反色温）；世界层 = 相反色温的低彩中性（暖种子 → 冷灰蓝 250°，冷种子 → 暖沙 60°）。 */
   function derive(inp) {
     const seed = seedOf(inp || {}); if (!seed) return null;
+    const evH = seed.hard ? seed.h : (warm(seed.h) ? 235 : 45), evWarm = warm(evH), wH = evWarm ? 250 : 60, wC = .016;
     const twin = (mode) => {
-      const dark = mode === 'dark', bg = fromOklch(dark ? .17 : .965, Math.min(.03, .012 + seed.C * .15), seed.h);
-      const ink = fromOklch(dark ? .95 : .2, .01, seed.h), ink2 = fromOklch(dark ? .76 : .42, .015, seed.h);
+      const dark = mode === 'dark', bg = fromOklch(dark ? .17 : .965, wC, wH);
+      const ink = fromOklch(dark ? .95 : .2, .01, wH), ink2 = fromOklch(dark ? .76 : .42, .015, wH);
       const structure = { line: mix(bg, ink, .16), mute: mix(bg, ink, .42), panel: mix(bg, ink, .06) };
-      let evH = inp.brand ? seed.h : (warm(seed.h) ? 235 : 45), L = dark ? .74 : .52, ev = inp.brand ? seed.hard : fromOklch(L, .17, evH);
-      for (let i = 0; i < 40 && contrast(ev, bg) < CHECK.graphic; i++) { L += dark ? .02 : -.02; ev = fromOklch(clamp(L, .1, .95), .17, evH); }
-      const Lc = dark ? .72 : .54, hues = [0, 60, 120, 180, 240, 300].map((d) => (evH + d) % 360);
-      const categorical = hues.map((h) => fromOklch(Lc, .12, h));
+      const accent = ensureContrast(seed.hard || fromOklch(dark ? .74 : .52, .17, evH), bg, CHECK.graphic);
+      const cat = categorical(bg, dark, evH);
       const sequential = [0, 1, 2, 3, 4, 5, 6].map((i) => { const t = i / 6; return fromOklch(dark ? .28 + .6 * t : .95 - .62 * t, .02 + .13 * Math.sin(Math.PI * (.15 + .7 * t)), evH); });
-      const hB = (evH + 180) % 360, diverging = [0, 1, 2, 3, 4, 5, 6].map((i) => { const t = Math.abs(i - 3) / 3, h = i < 3 ? evH : hB; return i === 3 ? fromOklch(dark ? .3 : .93, .01, seed.h) : fromOklch(dark ? .3 + .45 * t : .93 - .42 * t, .02 + .13 * t, h); });
-      return { world: { bg, ink, ink2 }, structure, event: { accent: ev }, data: { categorical, sequential, diverging } };
+      const hB = (evH + 180) % 360, diverging = [0, 1, 2, 3, 4, 5, 6].map((i) => { const t = Math.abs(i - 3) / 3; return i === 3 ? fromOklch(dark ? .3 : .93, .01, wH) : fromOklch(dark ? .3 + .45 * t : .93 - .42 * t, .02 + .13 * t, i < 3 ? evH : hB); });
+      return { world: { bg, ink, ink2 }, structure, event: { accent, hard: !!seed.hard && accent === seed.hard }, data: { categorical: cat.colors, needs_direct_label: cat.needs_direct_label, sequential, diverging } };
     };
     return { source: seed.from, hue: Math.round(seed.h), dark: twin('dark'), light: twin('light') };
   }
 
-  /* audit：返回问题列表（空 = 通过）。graphic/muted 阈值见 CHECK；CVD 不足且未直标 → 提示须直标/线型兜底。 */
+  /* 把 derive 结果写成 deck-meta 可直接粘贴的深浅孪生映射：ids 按序取分类色。 */
+  function seriesMap(r, ids) { const o = { dark: {}, light: {} }; ids.forEach((id, i) => { o.dark[id] = r.dark.data.categorical[i % 6]; o.light[id] = r.light.data.categorical[i % 6]; }); return o; }
+
+  /* audit：返回问题列表（空 = 通过）。主系列 ≥ graphic(3:1)，退让系列 ≥ muted 且必须直标；CVD 不足且未直标 → 须直标 / 线型兜底。
+     resolve()（web/chart.js）与 drawExt 经 web/chart-core.js 调用：主系列不足 3:1 自动 ensureContrast。 */
   function audit(series, bg, opts) {
     const o = opts || {}, issues = [];
     series.forEach((s, i) => {
       const c = contrast(s.color, bg), need = s.muted ? CHECK.muted : CHECK.graphic;
       if (c < need) issues.push({ code: 'CONTRAST', series: s.id || i, detail: `${c.toFixed(2)}:1 < ${need}:1` });
-      if (s.muted && !s.direct_label) issues.push({ code: 'MUTED-NEEDS-LABEL', series: s.id || i, detail: '退让系列必须直标' });
+      if (s.muted && !(s.direct_label || o.direct_labels)) issues.push({ code: 'MUTED-NEEDS-LABEL', series: s.id || i, detail: '退让系列必须直标' });
     });
     for (let i = 1; i < series.length; i++) {
       const a = series[i - 1], b = series[i], de = deltaE(a.color, b.color);
@@ -81,5 +114,5 @@
     }
     return issues;
   }
-  return { CHECK, toOklch, fromOklch, contrast, deltaE, dL, mix, cvd, derive, audit, lum };
+  return { CHECK, toOklch, fromOklch, contrast, deltaE, dL, mix, cvd, derive, seriesMap, ensureContrast, audit, lum, warm };
 });

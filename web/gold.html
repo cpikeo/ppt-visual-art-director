@@ -23,7 +23,7 @@
   "default_avoided":"增长类默认是蓝紫渐变 + 向上折线；这里用深场、单一暖色、静态大数字，并让曲线向下。",
   "rejected":[{"direction":"漏斗隐喻（逐层变窄的几何漏斗）","reason":"淘汰了「入口到出口的单向损耗」关系：它把留存讲成获客的下游，与洞察相反。"},
               {"direction":"植物生长隐喻（摄影 + 绿色）","reason":"淘汰了「时间推移 = 变好」的关系：证据显示的是断崖，不是生长。"}]},
- "brief":{"system":{"color_system":{"seed":"#E8743B","data":{"series_map":{"ret":"#E8743B","m1":"#8FA3B8","m2":"#8FA3B8","m3":"#B8461A"}}}}},
+ "brief":{"system":{"color_system":{"seed":"#E8743B","data":{"series_map":{"dark":{"ret":"#E8743B","m1":"#8FA3B8","m2":"#8FA3B8","m3":"#B8461A"},"light":{"ret":"#DE6B30","m1":"#798CA0","m2":"#798CA0","m3":"#B8461A"}}}}}},
  "space_fusion":{"space_concept":"深色冷场 + 一条贯穿线","light":"单一冷侧光，阴影不使用","material":"哑光纸面，无反光","color_world":"冷灰蓝世界层，暖橙事件层","identity":"x=786 的贯穿线、202px 数字、衬线标题"}}
 </script>
 <style>
@@ -41,6 +41,7 @@
   .num{font-variant-numeric:tabular-nums lining-nums;font-family:var(--dk-serif)}
 </style>
 <script src="color.js"></script>
+<script src="chart-core.js"></script>
 <script src="chart.js"></script>
 <script src="chart-ext.js"></script>
 <script src="deck.js"></script>

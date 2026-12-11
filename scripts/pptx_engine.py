@@ -94,19 +94,36 @@ def blocked(findings: List[Finding]) -> bool:
 
 # ───────────────────────────── 2. Schema 校验 ─────────────────────────────
 
-_SCHEMA: Optional[dict] = None
+_SCHEMA: Dict[bool, dict] = {}
+MOTION_DIR = ROOT / "extensions" / "motion-3d"
 
 
-def schema() -> dict:
-    global _SCHEMA
-    if _SCHEMA is None:
-        _SCHEMA = json.loads((SCHEMAS / "deck.schema.json").read_text("utf-8"))
-    return _SCHEMA
+def schema(motion: bool = False) -> dict:
+    """核心 Schema；motion=True（deck 含 data-scene）才合并 extensions/motion-3d/motion.schema.json，并把 x-ext 占位节点换成 $ref。"""
+    if motion not in _SCHEMA:
+        s = json.loads((SCHEMAS / "deck.schema.json").read_text("utf-8"))
+        if motion:
+            m = json.loads((MOTION_DIR / "motion.schema.json").read_text("utf-8"))
+            s["$defs"].update(m["$defs"])
+
+            def bind(o):
+                if isinstance(o, dict):
+                    ext = o.pop("x-ext", None)
+                    if ext and ext.startswith("motion-3d:"):
+                        o["$ref"] = "#/$defs/" + ext.split(":", 1)[1]
+                    for v in o.values():
+                        bind(v)
+                elif isinstance(o, list):
+                    for v in o:
+                        bind(v)
+            bind(s["$defs"])
+        _SCHEMA[motion] = s
+    return _SCHEMA[motion]
 
 
-def _validate(instance: Any, name: str) -> List[str]:
+def _validate(instance: Any, name: str, motion: bool = False) -> List[str]:
     from jsonschema import Draft202012Validator
-    s = schema()
+    s = schema(motion)
     v = Draft202012Validator({"$ref": f"#/$defs/{name}", "$defs": s["$defs"]})
     out = []
     for e in sorted(v.iter_errors(instance), key=lambda e: list(map(str, e.absolute_path))):
@@ -142,21 +159,31 @@ def validate_slide_size(w: float, h: float, index: int) -> Optional[Finding]:
 
 
 def validate_extract(doc: dict) -> List[Finding]:
-    errs = _validate(doc, "extract")
+    errs = _validate(doc, "extract", motion=bool(doc.get("scenes")))
     return [Finding("E-SCHEMA", "BLOCK", e, f"slide {doc.get('index', 0) + 1}") for e in errs]
 
 
 _ASSET_TYPES: Optional[dict] = None
 
 
+def asset_types() -> dict:
+    global _ASSET_TYPES
+    if _ASSET_TYPES is None:
+        _ASSET_TYPES = json.loads((SCHEMAS / "asset_types.json").read_text("utf-8"))
+    return _ASSET_TYPES
+
+
+def enable_motion_assets() -> None:
+    """仅在检测到 data-scene 时并入扩展资产类型 scene_poster。"""
+    ext = json.loads((MOTION_DIR / "asset_types.motion.json").read_text("utf-8"))
+    asset_types()["types"].update(ext["types"])
+
+
 def compile_image_prompt(brief: dict, palette_fallback: Optional[List[str]] = None) -> str:
     """简报字段 → 一条可直接投喂图像模型的提示词。顺序与默认负面约束见 schemas/asset_types.json 的 compile。
     模板：主体｜构图与文字安全区｜光向 / 色温 / 软硬｜材质微观｜镜头（焦段 / 光圈 / 视角）｜色板 hex｜情绪｜比例｜负面约束。
     感官张力（优雅、神秘、诱惑）只经轮廓、姿态、肌理、光影进入「情绪」字段；不写裸露与低俗符号。"""
-    global _ASSET_TYPES
-    if _ASSET_TYPES is None:
-        _ASSET_TYPES = json.loads((SCHEMAS / "asset_types.json").read_text("utf-8"))
-    cfg = _ASSET_TYPES["compile"]; b = brief or {}
+    cfg = asset_types()["compile"]; b = brief or {}
     pal = b.get("palette") or palette_fallback
     pal = "、".join(pal) if isinstance(pal, list) else pal
     safe = "；".join(x for x in (b.get("composition"), (f"文字安全区：{b['text_safe_area']}" if b.get("text_safe_area") else (f"留白：{b['negative_space']}" if b.get("negative_space") else None))) if x)
@@ -168,10 +195,9 @@ def compile_image_prompt(brief: dict, palette_fallback: Optional[List[str]] = No
 
 
 def check_assets(doc: dict) -> List[Finding]:
-    """图片资产：来源 / 权利 / 简报完整度。现代 15 字段格式是唯一格式——完整的新格式资产不产生任何告警。"""
-    global _ASSET_TYPES
-    if _ASSET_TYPES is None:
-        _ASSET_TYPES = json.loads((SCHEMAS / "asset_types.json").read_text("utf-8"))
+    """图片资产：来源 / 权利 / 简报完整度。现代 13 字段格式是唯一格式——完整的新格式资产不产生任何告警。"""
+    if doc.get("scenes"):
+        enable_motion_assets()
     out: List[Finding] = []
     sc = f"slide {doc['index'] + 1}"
     for n in doc["nodes"]:
@@ -191,15 +217,15 @@ def check_assets(doc: dict) -> List[Finding]:
         if not (a.get("rights") or data.get("rights")):
             out.append(Finding("W-RIGHTS", "UNVERIFIED", f"权利未确认（须在交付说明披露）：…{label}", sc))
         brief = (gen or {}).get("brief") or {}
-        legacy = [k for k in _ASSET_TYPES.get("legacy_fields_removed", []) if k in brief]
+        legacy = [k for k in asset_types().get("legacy_fields_removed", []) if k in brief]
         if legacy:
-            out.append(Finding("W-ASSET-LEGACY", "NOTE", f"旧简报字段已移除：{legacy}（intent→concept，quiet_zone→text_safe_area）", sc))
+            out.append(Finding("W-ASSET", "NOTE", f"旧简报字段已移除：{legacy}（intent→concept，quiet_zone→text_safe_area）", sc))
         if gen and gen.get("prompt") and brief and gen["prompt"] != compile_image_prompt(brief):
-            out.append(Finding("W-ASSET-PROMPT", "NOTE", f"generation.prompt 与简报编译结果不一致（简报改过而提示词没更新？）：…{label}", sc))
+            out.append(Finding("W-ASSET", "NOTE", f"generation.prompt 与简报编译结果不一致（简报改过而提示词没更新？）：…{label}", sc))
         t = brief.get("asset_type")
-        spec = _ASSET_TYPES["types"].get(t) if t else None
+        spec = asset_types()["types"].get(t) if t else None
         if gen and not spec:
-            out.append(Finding("W-ASSET", "NOTE", f"生成图缺少合法 asset_type（{'|'.join(_ASSET_TYPES['types'])}）：…{label}", sc))
+            out.append(Finding("W-ASSET", "NOTE", f"生成图缺少合法 asset_type（{'|'.join(asset_types()['types'])}）：…{label}", sc))
         elif spec:
             missing = [r for r in spec["require"] if not any(brief.get(alt) for alt in r.split("|"))]
             if missing:
@@ -208,7 +234,7 @@ def check_assets(doc: dict) -> List[Finding]:
             m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*[:/]\s*(\d+(?:\.\d+)?)\s*", str(ar or ""))
             if m and n.get("natural"):
                 want, got = float(m[1]) / float(m[2]), n["natural"][0] / n["natural"][1]
-                if abs(want - got) / want > _ASSET_TYPES["measure"]["aspect_tolerance"]:
+                if abs(want - got) / want > asset_types()["measure"]["aspect_tolerance"]:
                     out.append(Finding("W-ASSET", "NOTE", f"素材画框声明 {ar}，实际像素比 {got:.3f}", sc))
     return out
 
@@ -398,7 +424,7 @@ class _Leg:
         self.min_pt: Optional[float] = None; self.tmin_pt: Optional[float] = None
         self.tbl_small = self.tbl_low = self.tbl_k = 0
         self.cell_rows: List[dict] = []
-        self.sizes: Dict[float, str] = {}                  # size_px → 首个文字样例（W-TYPE-SCALE）
+        self.sizes: Dict[float, str] = {}                  # size_px → 首个文字样例（W-TYPE-SIZE）
         sc = {**TYPE_SCALE, **(scale or {})}
         self.steps, self.tol = sc["steps_px"], sc["tolerance"]
 
@@ -495,7 +521,7 @@ class _Leg:
 def check_legibility(doc: dict, png: bytes, scale: Optional[dict] = None) -> Tuple[List[Finding], dict]:
     """字号、字阶与对比度的**实测**（不评价设计）：
     · W-TYPE-SIZE：实际 pt = size_px×0.75；低于总表·非信息 chrome 下限 UNVERIFIED，其间 NOTE（只有非信息 chrome 可以如此，[人] 判断）；图表标签按缩放后实测。
-    · W-TYPE-SCALE：字号偏离 Schema typography.scale 的任一阶（NOTE；阈值与阶值只在 Schema）。
+    · W-TYPE-SIZE：字号偏离 Schema typography.scale 的任一阶（NOTE；阈值与阶值只在 Schema）。
     · W-CONTRAST：文字/图表墨色与**真实截图像素**的对比度（文字盒内像素中位数，不读祖先 backgroundColor）。仅 NOTE。"""
     import io
     from PIL import Image
@@ -516,7 +542,7 @@ def check_legibility(doc: dict, png: bytes, scale: Optional[dict] = None) -> Tup
         out.append(Finding("W-TYPE-SIZE", "NOTE", f"{len(soft)} 处文字在 {MIN_CHROME_PT:g}–{MIN_INFO_PT:g} pt：{[h[1] for h in soft[:4]]}；只有非信息 chrome 可以如此，信息性文字应 ≥ {MIN_INFO_PT:g} pt（[人] 判断）", L.label))
     off = L.off_scale()
     if off:
-        out.append(Finding("W-TYPE-SCALE", "NOTE", f"{len(off)} 个字号不在字阶上（容差 ±{L.tol:.0%}）：{off[:5]}；阶值 = Schema typography.scale", L.label))
+        out.append(Finding("W-TYPE-SIZE", "NOTE", f"{len(off)} 个字号不在字阶上（容差 ±{L.tol:.0%}）：{off[:5]}；阶值 = Schema typography.scale", L.label))
     if L.low:
         L.low.sort(key=lambda x: x[0])
         out.append(Finding("W-CONTRAST", "NOTE", f"{len(L.low)} 处文字与其下真实像素的对比度低于阈值（文字 {CONTRAST_TEXT}:1 / 大字 {CONTRAST_LARGE}:1）：{[x[1] for x in L.low[:4]]}。采样为文字盒内像素中位数，近似；投影下的可读性仍须 [人] 看真实渲染", L.label))
@@ -549,27 +575,27 @@ def check_scenes(doc: dict) -> List[Finding]:
     sc_label = f"slide {doc['index'] + 1}"
     for k, rec in enumerate(doc.get("scenes") or []):
         sc = rec["scene"]; sid = sc.get("id", k)
-        errs = _validate(sc, "scene")
+        errs = _validate(sc, "scene", motion=True)
         out += [Finding("E-SCENE", "BLOCK", f"data-scene[{sid}] 不符合 Schema：{e}", sc_label) for e in errs]
         fs = (sc.get("freeze") or {}).get("strategy")
         if rec.get("freeze_attr") and fs and rec["freeze_attr"] != fs:
             out.append(Finding("E-SCENE", "BLOCK", f"scene[{sid}] freeze.strategy={fs!r} 与元素 data-freeze={rec['freeze_attr']!r} 含义不一致：同一字段只能有一个解释", sc_label))
         timed = sc.get("renderer") in ("webgl", "three", "canvas", "css3d", "video")
         if timed and (sc.get("freeze") or {}).get("t") is None:
-            out.append(Finding("W-SCENE-FREEZE", "UNVERIFIED", f"scene[{sid}] 未声明 freeze.t：{sc.get('renderer')} 场景的静态终态没有确定的定格时刻，PPTX/PDF 的画面无法证明与指定状态一致", sc_label))
+            out.append(Finding("W-SCENE", "UNVERIFIED", f"scene[{sid}] 未声明 freeze.t：{sc.get('renderer')} 场景的静态终态没有确定的定格时刻，PPTX/PDF 的画面无法证明与指定状态一致", sc_label))
         mo = sc.get("motion") or {}
         ft, dur = (sc.get("freeze") or {}).get("t"), mo.get("duration_s")
         if timed and ft is not None and dur and not mo.get("loop") and ft + 1e-6 < dur:      # v39：定格时刻早于动画终点 = 终态不是 motion.to
-            out.append(Finding("W-SCENE-TERMINAL", "UNVERIFIED", f"scene[{sid}] freeze.t={ft} 早于 motion.duration_s={dur}：定格帧不是动画终点（motion.to 描述的完整终态），静态交付物会停在中间状态", sc_label))
+            out.append(Finding("W-SCENE", "UNVERIFIED", f"scene[{sid}] freeze.t={ft} 早于 motion.duration_s={dur}：定格帧不是动画终点（motion.to 描述的完整终态），静态交付物会停在中间状态", sc_label))
         if timed and ft is not None and mo.get("reduced") == "none":
-            out.append(Finding("W-SCENE-REDUCED", "NOTE", f"scene[{sid}] motion.reduced=none：Reduced Motion 下仍会运动，与 Export / 静态终态不一致", sc_label))
+            out.append(Finding("W-SCENE", "NOTE", f"scene[{sid}] motion.reduced=none：Reduced Motion 下仍会运动，与 Export / 静态终态不一致", sc_label))
         if mo.get("loop"):
-            out.append(Finding("W-SCENE-LOOP", "NOTE", f"scene[{sid}] motion.loop=true：无限循环默认不允许；确认离页即停、reduced-motion 进入 freeze 终态", sc_label))
+            out.append(Finding("W-SCENE", "NOTE", f"scene[{sid}] motion.loop=true：无限循环默认不允许；确认离页即停、reduced-motion 进入 freeze 终态", sc_label))
         cam = sc.get("camera") or {}
         if cam.get("motion") not in (None, "static") and cam.get("range_deg") is None:
-            out.append(Finding("W-SCENE-CAMERA", "NOTE", f"scene[{sid}] camera.motion={cam.get('motion')} 未声明 range_deg：镜头运动幅度没有上限", sc_label))
+            out.append(Finding("W-SCENE", "NOTE", f"scene[{sid}] camera.motion={cam.get('motion')} 未声明 range_deg：镜头运动幅度没有上限", sc_label))
         if timed and sc.get("renderer") != "video" and not (sc.get("lighting") or {}).get("key"):
-            out.append(Finding("W-SCENE-LIGHT", "NOTE", f"scene[{sid}] 没有主光 lighting.key：光向、软硬、色温无法与摄影/整稿主光向互相核对", sc_label))
+            out.append(Finding("W-SCENE", "NOTE", f"scene[{sid}] 没有主光 lighting.key：光向、软硬、色温无法与摄影/整稿主光向互相核对", sc_label))
         # v42：scene.js 与 Schema 的跨字段语义（Schema 只能表达形状，下面是 Runtime 实际依赖的一致性）
         if cam.get("fov") is not None and cam.get("focal_mm") is not None:
             import math
@@ -581,18 +607,18 @@ def check_scenes(doc: dict) -> List[Finding]:
         if any(b2 <= a2 for a2, b2 in zip(ts, ts[1:])):
             out.append(Finding("E-SCENE", "BLOCK", f"scene[{sid}] camera.path 的 t 必须严格递增：{ts}", sc_label))
         if ts and ft is not None and ft + 1e-6 < ts[-1]:
-            out.append(Finding("W-SCENE-TERMINAL", "UNVERIFIED", f"scene[{sid}] freeze.t={ft} 早于镜头末关键帧 t={ts[-1]}：定格帧停在镜头运动中途", sc_label))
+            out.append(Finding("W-SCENE", "UNVERIFIED", f"scene[{sid}] freeze.t={ft} 早于镜头末关键帧 t={ts[-1]}：定格帧停在镜头运动中途", sc_label))
         if ts and dur and ts[-1] > dur + 1e-6:
-            out.append(Finding("W-SCENE-TERMINAL", "UNVERIFIED", f"scene[{sid}] 镜头末关键帧 t={ts[-1]} 晚于 motion.duration_s={dur}：自然播放在镜头到位之前就结束", sc_label))
+            out.append(Finding("W-SCENE", "UNVERIFIED", f"scene[{sid}] 镜头末关键帧 t={ts[-1]} 晚于 motion.duration_s={dur}：自然播放在镜头到位之前就结束", sc_label))
         if cam.get("dof") and cam.get("projection") == "orthographic":
             out.append(Finding("E-SCENE", "BLOCK", f"scene[{sid}] 正交相机不支持 camera.dof：景深需要透视镜头与物距", sc_label))
         if cam.get("ortho_height") is not None and cam.get("projection") != "orthographic":
             out.append(Finding("E-SCENE", "BLOCK", f"scene[{sid}] camera.ortho_height 只在 projection=orthographic 时生效", sc_label))
         if cam.get("path") and cam.get("motion") in (None, "static"):
-            out.append(Finding("W-SCENE-CAMERA", "NOTE", f"scene[{sid}] 声明了 camera.path 但 camera.motion 为 {cam.get('motion')!r}：镜头运动类型没有写明（dolly / orbit / pan / rack）", sc_label))
+            out.append(Finding("W-SCENE", "NOTE", f"scene[{sid}] 声明了 camera.path 但 camera.motion 为 {cam.get('motion')!r}：镜头运动类型没有写明（dolly / orbit / pan / rack）", sc_label))
         bud = sc.get("budget") or {}
         if timed and sc.get("renderer") in ("webgl", "three") and not bud.get("max_triangles"):
-            out.append(Finding("W-SCENE-BUDGET", "NOTE", f"scene[{sid}] 没有 budget.max_triangles：3D 场景没有资源预算，降级阶梯无从触发", sc_label))
+            out.append(Finding("W-SCENE", "NOTE", f"scene[{sid}] 没有 budget.max_triangles：3D 场景没有资源预算，降级阶梯无从触发", sc_label))
         u = urllib.parse.urlparse(rec.get("poster_url") or "")
         if u.scheme == "file":
             pp = Path(urllib.parse.unquote(u.path))
@@ -602,13 +628,13 @@ def check_scenes(doc: dict) -> List[Finding]:
                     with Image.open(pp) as pim:
                         pw, ph = pim.size
                     if pw < 640 or ph < 360 or abs(pw / ph - 16 / 9) > 0.35:
-                        out.append(Finding("W-SCENE-POSTER", "UNVERIFIED", f"scene[{sid}] poster 为 {pw}×{ph}：低于 640×360 或比例偏离 16:9 过多，降级时会被明显放大或大幅裁切", sc_label, {"poster_px": [pw, ph]}))
+                        out.append(Finding("W-SCENE", "UNVERIFIED", f"scene[{sid}] poster 为 {pw}×{ph}：低于 640×360 或比例偏离 16:9 过多，降级时会被明显放大或大幅裁切", sc_label, {"poster_px": [pw, ph]}))
                 except Exception as e:
-                    out.append(Finding("W-SCENE-POSTER", "UNVERIFIED", f"scene[{sid}] poster 不是可读的图片（{type(e).__name__}）", sc_label))
+                    out.append(Finding("W-SCENE", "UNVERIFIED", f"scene[{sid}] poster 不是可读的图片（{type(e).__name__}）", sc_label))
             if not pp.is_file():
-                out.append(Finding("W-SCENE-POSTER", "UNVERIFIED", f"scene[{sid}] 的 poster 文件不存在：总览缩略图与 WebGL 缓冲不可读时没有静态后备", sc_label))
+                out.append(Finding("W-SCENE", "UNVERIFIED", f"scene[{sid}] 的 poster 文件不存在：总览缩略图与 WebGL 缓冲不可读时没有静态后备", sc_label))
         elif not rec.get("poster_url"):
-            out.append(Finding("W-SCENE-POSTER", "UNVERIFIED", f"scene[{sid}] 没有可解析的 poster", sc_label))
+            out.append(Finding("W-SCENE", "UNVERIFIED", f"scene[{sid}] 没有可解析的 poster", sc_label))
     return out
 
 
@@ -1245,17 +1271,17 @@ def verify_pptx(data: bytes, mode: str, expected_slides: int, stats: Optional[Li
         texts = [t for t in root.iter("{%s}t" % ns["a"]) if (t.text or "").strip()]
         if mode == "image":
             if len(pics) != 1 or texts:
-                f.append(Finding("E-IMAGE-PPTX", "BLOCK", f"图像型页应恰为 1 张全幅图且无文字对象：pics={len(pics)} text={len(texts)}", sc)); continue
+                f.append(Finding("E-IMAGE", "BLOCK", f"图像型页应恰为 1 张全幅图且无文字对象：pics={len(pics)} text={len(texts)}", sc)); continue
             off, ext = pics[0].find(".//a:off", ns), pics[0].find(".//a:ext", ns)
             if (int(off.get("x")), int(off.get("y")), int(ext.get("cx")), int(ext.get("cy"))) != (0, 0, SLIDE_CX, SLIDE_CY) or pics[0].find(".//a:srcRect", ns) is not None:
-                f.append(Finding("E-IMAGE-PPTX", "BLOCK", "全幅图未精确铺满（有偏移、缩放或裁切）", sc))
+                f.append(Finding("E-IMAGE", "BLOCK", "全幅图未精确铺满（有偏移、缩放或裁切）", sc))
             rid = pics[0].find(".//a:blip", ns).get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed")
             rel = etree.fromstring(z.read(f"ppt/slides/_rels/{os.path.basename(sn)}.rels"))
             tgt = next(r.get("Target") for r in rel if r.get("Id") == rid)
             img = z.read(os.path.normpath(os.path.join("ppt/slides", tgt)).replace("\\", "/"))
             im = Image.open(io.BytesIO(img)); im.load()
             if im.size[0] < MIN_IMAGE_PX[0] or im.size[1] < MIN_IMAGE_PX[1] or im.size[0] * 9 != im.size[1] * 16:
-                f.append(Finding("E-IMAGE-PPTX", "BLOCK", f"页面图 {im.size[0]}×{im.size[1]}，要求 ≥{MIN_IMAGE_PX[0]}×{MIN_IMAGE_PX[1]} 且精确 16:9", sc))
+                f.append(Finding("E-IMAGE", "BLOCK", f"页面图 {im.size[0]}×{im.size[1]}，要求 ≥{MIN_IMAGE_PX[0]}×{MIN_IMAGE_PX[1]} 且精确 16:9", sc))
         else:
             native = sum(1 for n in names_ if n.startswith(("dk-text", "dk-shape", "dk-table", "dk-chart", "dk-image")))
             full = [p for p in pics if (e := p.find(".//a:ext", ns)) is not None and int(e.get("cx")) >= SLIDE_CX * 0.97 and int(e.get("cy")) >= SLIDE_CY * 0.97]

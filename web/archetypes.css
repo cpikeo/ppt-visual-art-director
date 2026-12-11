@@ -1,49 +1,82 @@
-/* PPT Visual Art Director · 构图原型库 45.0.0 —— 10 个参数化非对称原型。新稿先选原型再改，不从空白 absolute 坐标起步。
-   用法：<section class="slide arch-golden-l" style="--gx:494px"> 内用 z-* 区块类放内容；变量即参数，覆盖即可。
-   坐标全在 1280×720 画布内；锚点：黄金分割 x=494 / 786、三分点 427 / 853 × 240 / 480、96px 轴线。
-   ┌ 原型            适用 data-role / data-rhythm        文字安全区                 失败信号
-   │ golden-l        open·build / tension·order          右侧 x≥494+48              主体与文字等重；494 被居中替代
-   │ golden-r        build·turn / order·detail           左侧 x≤786−48              两侧都放字
-   │ thirds          build·hold / order                  对角空侧                   主体压在交叉点正中
-   │ axis96          build·close / order                 x≥96 一条轴；右半留白        出现第二条文字轴
-   │ throughline     open·turn / tension·transition      线两侧各 ≥48               线只是装饰、不连接元素
-   │ bleed-crop      open·turn / immersion·tension       裁切对侧                    差一点出血（距边 1–10px）
-   │ offset          build·hold / detail·order           主体对角                    主体居中；字与主体抢入口
-   │ negative        breathe·hold·close / immersion      留白内不放字（≥55% 空）        空白里没有主角
-   │ depth3          open·turn / immersion               前景不遮字；字落中景安静区      三层同明度；靠阴影造深度
-   │ giant-num       open·turn / tension                 数字右侧 / 下方              数字 <200px；单位与数字同档
-   └ 使用后在页内注释写：选了哪个原型、改了哪个变量、为什么。 */
+/* PPT Visual Art Director · 构图原型库 46.0.0 —— 16 个原型（10 基础 + 6 复合），全部由「12 列 + 8px 基线」参数化；缩略图见 web/archetypes.svg（dev/gen_thumbs.py 生成）。
+   网格：边距 --m=96｜槽 --g=16｜列宽 76｜列距 --cx=92｜基线 --u=8（所有 top / height 取 8 的倍数）。第 k 列左缘 = m + k·cx；n 列宽 = n·cx − g。
+   用法：<section class="slide arch-golden-l" style="--k:4"> 内用 z-* 区块类放内容；变量即参数，覆盖即可。动笔前页内注释写：原型｜改了哪个变量｜为什么。
+   ┌ 原型            适用 role / rhythm              文字安全区                        失败信号
+   │ golden-l/r      open·build·turn / tension·order  文字侧 hero 边界 +48px            主体与文字等重；分割落在正中
+   │ thirds          build·hold / order               对角空侧                          主体压在交叉点正中
+   │ axis96          build·close / order              x≥96 一条轴，右半留白              出现第二条文字轴
+   │ throughline     open·turn / tension·transition   线两侧各 ≥48                       线只是装饰、不连接元素
+   │ bleed-crop      open·turn / immersion·tension    裁切对侧                           差一点出血（距边 1–10px）
+   │ offset          build·hold / detail·order        主体对角                           主体居中；字与主体抢入口
+   │ negative        breathe·hold·close / immersion   留白内不放字（≥55% 空）            空白里没有主角
+   │ depth3          open·turn / immersion            前景不遮字；字落中景安静区          三层同明度；靠阴影造深度
+   │ giant-num       open·turn / tension              数字右侧 / 下方                    数字 <200px；单位与数字同档
+   │ chart-callout   build·hold / order·detail        callout 在图右 4 列                callout 复述标题；引线没碰到数据点；仍需图例
+   │ multiples-2x3   build·hold / detail              标题在上，格内只放数据              各格不共享轴（缺 scale_group）；强调色 >1；格标题压过数据
+   │ chart-on-image  open·build / immersion·detail    probe 的 text_safe_area 最平处      图下 var 高于候选；标签无底面色描边；图形 <3:1
+   │ diagonal-split  turn / tension·transition        切线两侧各 ≥48，字不跨线            斜切与柔边混用；全稿斜角不恒定
+   │ timeline-thru   build·hold / order               节点文字在线上 / 下交替              节点等重无主次；线仅装饰；节点 >6
+   │ before-after    turn·build / tension·detail      两侧共用同一轴与单位               两侧等大（主次 <3:2）；轴不一致；无共同基准
+   └ 数值只此一处：网格与字阶见 craft §tokens。 */
+.slide{--m:96px;--g:16px;--cx:92px;--u:8px}
 .slide[class*="arch-"] > [class*="z-"]{position:absolute;margin:0}
-.arch-golden-l{--gx:494px;--pad:96px}
-.arch-golden-l>.z-hero{left:0;top:0;width:var(--gx);height:720px}
-.arch-golden-l>.z-text{left:calc(var(--gx) + 48px);top:var(--pad);width:calc(1280px - var(--gx) - 48px - var(--pad));height:calc(720px - 2*var(--pad))}
-.arch-golden-r{--gx:786px;--pad:96px}
-.arch-golden-r>.z-hero{left:var(--gx);top:0;width:calc(1280px - var(--gx));height:720px}
-.arch-golden-r>.z-text{left:var(--pad);top:var(--pad);width:calc(var(--gx) - 48px - var(--pad));height:calc(720px - 2*var(--pad))}
-.arch-thirds{--tx:427px;--ty:240px}
-.arch-thirds>.z-hero{left:calc(var(--tx) - 180px);top:calc(var(--ty) - 120px);width:360px;height:240px}
-.arch-thirds>.z-text{left:calc(2*var(--tx) + 48px);top:calc(2*var(--ty));width:calc(1280px - 2*var(--tx) - 48px - 96px);height:200px}
-.arch-axis96{--ax:96px}
-.arch-axis96>.z-title{left:var(--ax);top:72px;width:640px}
-.arch-axis96>.z-body{left:var(--ax);top:300px;width:540px}
-.arch-axis96>.z-note{left:var(--ax);top:620px;width:1088px}
-.arch-throughline{--lx:786px;--lw:2px}
+/* 基础 10 */
+.arch-golden-l{--k:4;--hw:calc(var(--m) + var(--k)*var(--cx) - var(--g)/2)}   /* k=4 → 456px = 35.6%，近黄金分割（误差 ≤3%） */
+.arch-golden-l>.z-hero{left:0;top:0;width:var(--hw);height:720px}
+.arch-golden-l>.z-text{left:calc(var(--hw) + 48px);top:var(--m);width:calc(1280px - var(--hw) - 48px - var(--m));height:528px}
+.arch-golden-r{--k:8;--hx:calc(var(--m) + var(--k)*var(--cx) - var(--g)/2)}   /* k=8 → 824px = 64.4% */
+.arch-golden-r>.z-hero{left:var(--hx);top:0;width:calc(1280px - var(--hx));height:720px}
+.arch-golden-r>.z-text{left:var(--m);top:var(--m);width:calc(var(--hx) - 48px - var(--m));height:528px}
+.arch-thirds{--tx:424px;--ty:240px}
+.arch-thirds>.z-hero{left:calc(var(--tx) - 184px);top:calc(var(--ty) - 120px);width:368px;height:240px}
+.arch-thirds>.z-text{left:calc(2*var(--tx) + 48px);top:calc(2*var(--ty));width:calc(1280px - 2*var(--tx) - 48px - var(--m));height:200px}
+.arch-axis96>.z-title{left:var(--m);top:72px;width:calc(7*var(--cx) - var(--g))}
+.arch-axis96>.z-body{left:var(--m);top:304px;width:calc(6*var(--cx) - var(--g))}
+.arch-axis96>.z-note{left:var(--m);top:616px;width:1088px}
+.arch-throughline{--lx:732px;--lw:2px}                                           /* 第 7 列缘 */
 .arch-throughline::before{content:"";position:absolute;left:var(--lx);top:0;width:var(--lw);height:720px;background:var(--dk-line,currentColor);opacity:.5}
-.arch-throughline>.z-l{left:96px;top:96px;width:calc(var(--lx) - 96px - 48px)}
-.arch-throughline>.z-r{left:calc(var(--lx) + 48px);top:96px;width:calc(1280px - var(--lx) - 48px - 96px)}
-.arch-bleed-crop{--bx:-96px;--by:-72px;--bw:820px;--bh:560px}
+.arch-throughline>.z-l{left:var(--m);top:var(--m);width:calc(var(--lx) - var(--m) - 48px)}
+.arch-throughline>.z-r{left:calc(var(--lx) + 48px);top:var(--m);width:calc(1280px - var(--lx) - 48px - var(--m))}
+.arch-bleed-crop{--bx:-96px;--by:-72px;--bw:824px;--bh:560px}
 .arch-bleed-crop>.z-hero{left:var(--bx);top:var(--by);width:var(--bw);height:var(--bh)}
-.arch-bleed-crop>.z-text{left:788px;top:392px;width:396px}
-.arch-offset{--ox:640px;--oy:216px}
-.arch-offset>.z-hero{left:var(--ox);top:var(--oy);width:544px;height:408px}
-.arch-offset>.z-text{left:96px;top:96px;width:480px}
-.arch-negative>.z-hero{left:96px;bottom:96px;width:384px;height:216px}   /* 主体 ≤ 画布 10%；其余 ≥ 55% 留空 */
-.arch-negative>.z-text{right:96px;top:96px;width:320px}
+.arch-bleed-crop>.z-text{left:calc(var(--m) + 7*var(--cx));top:392px;width:calc(5*var(--cx) - var(--g))}
+.arch-offset{--ox:648px;--oy:216px}
+.arch-offset>.z-hero{left:var(--ox);top:var(--oy);width:536px;height:408px}
+.arch-offset>.z-text{left:var(--m);top:var(--m);width:calc(5*var(--cx) - var(--g))}
+.arch-negative>.z-hero{left:var(--m);bottom:var(--m);width:384px;height:216px}   /* 主体 ≤ 画布 10%；其余 ≥ 55% 留空 */
+.arch-negative>.z-text{right:var(--m);top:var(--m);width:calc(4*var(--cx) - var(--g))}
 .arch-depth3>.z-back{left:0;top:0;width:1280px;height:720px}
 .arch-depth3>.z-mid{left:320px;top:160px;width:640px;height:400px}
 .arch-depth3>.z-fore{left:-48px;bottom:-32px;width:420px;height:200px}
-.arch-depth3>.z-text{left:96px;top:96px;width:480px}
+.arch-depth3>.z-text{left:var(--m);top:var(--m);width:calc(5*var(--cx) - var(--g))}
 .arch-giant-num{--ngx:96px;--ngy:120px}
-.arch-giant-num>.z-num{left:var(--ngx);top:var(--ngy);font-size:202px;line-height:230px;font-weight:600;letter-spacing:-.02em;white-space:nowrap}
-.arch-giant-num>.z-unit{left:calc(var(--ngx) + 400px);top:calc(var(--ngy) + 40px);font-size:85px;line-height:96px}
-.arch-giant-num>.z-text{left:calc(var(--ngx) + 8px);top:calc(var(--ngy) + 280px);width:560px}
+.arch-giant-num>.z-num{left:var(--ngx);top:var(--ngy);font-size:202px;line-height:232px;font-weight:600;letter-spacing:-.02em;white-space:nowrap;font-variant-numeric:tabular-nums}
+.arch-giant-num>.z-unit{left:calc(var(--ngx) + 400px);top:calc(var(--ngy) + 40px);font-size:85px;line-height:96px}   /* 单位降一档，与数字同基线（optical：top 随字号微调） */
+.arch-giant-num>.z-text{left:calc(var(--ngx) + 8px);top:calc(var(--ngy) + 280px);width:calc(6*var(--cx) - var(--g))}
+/* 复合 6 */
+.arch-chart-callout>.z-title{left:var(--m);top:72px;width:calc(7*var(--cx) - var(--g));height:144px}
+.arch-chart-callout>.z-chart{left:var(--m);top:232px;width:calc(8*var(--cx) - var(--g));height:408px}          /* 720×408 ≈ 16:9，与 chart.js 画布同比 */
+.arch-chart-callout>.z-callout{left:calc(var(--m) + 8*var(--cx) + var(--g));top:296px;width:calc(4*var(--cx) - var(--g) - var(--g));height:208px}
+.arch-chart-callout>.z-note{left:var(--m);top:656px;width:1088px;height:24px}
+.arch-multiples-2x3>.z-title{left:var(--m);top:56px;width:calc(8*var(--cx) - var(--g));height:96px}
+.arch-multiples-2x3>.z-m{width:calc(4*var(--cx) - var(--g));height:224px}                                     /* 每格 z-m + 行列类：r1/r2 · c0/c1/c2 */
+.arch-multiples-2x3>.z-m.r1{top:176px}.arch-multiples-2x3>.z-m.r2{top:440px}
+.arch-multiples-2x3>.z-m.c0{left:var(--m)}.arch-multiples-2x3>.z-m.c1{left:calc(var(--m) + 4*var(--cx))}.arch-multiples-2x3>.z-m.c2{left:calc(var(--m) + 8*var(--cx))}
+.arch-chart-on-image>.z-img{left:0;top:0;width:1280px;height:720px}
+.arch-chart-on-image>.z-chart{--cxk:5;left:calc(var(--m) + var(--cxk)*var(--cx));top:120px;width:calc(7*var(--cx) - var(--g));height:472px}   /* 位置取 probe.py text_safe_area；改 --cxk */
+.arch-chart-on-image>.z-title{left:var(--m);top:var(--m);width:calc(4*var(--cx) - var(--g))}
+.arch-diagonal-split{--sx:640px;--cut:128px}
+.arch-diagonal-split>.z-a,.arch-diagonal-split>.z-b{left:0;top:0;width:1280px;height:720px}
+.arch-diagonal-split>.z-a{clip-path:polygon(0 0,calc(var(--sx) + var(--cut)) 0,calc(var(--sx) - var(--cut)) 720px,0 720px)}
+.arch-diagonal-split>.z-b{clip-path:polygon(calc(var(--sx) + var(--cut)) 0,1280px 0,1280px 720px,calc(var(--sx) - var(--cut)) 720px)}
+.arch-diagonal-split>.z-ta{left:var(--m);top:var(--m);width:calc(var(--sx) - var(--cut) - var(--m) - 48px)}
+.arch-diagonal-split>.z-tb{right:var(--m);bottom:var(--m);width:calc(1280px - var(--sx) - var(--cut) - var(--m) - 48px)}
+.arch-timeline-thru::before{content:"";position:absolute;left:0;top:360px;width:1280px;height:2px;background:var(--dk-line,currentColor);opacity:.5}
+.arch-timeline-thru>.z-t{width:calc(3*var(--cx) - var(--g));height:192px}                                    /* 节点：.up 在线上方，.dn 在线下方；横向位置 --i=0..3（每 3 列） */
+.arch-timeline-thru>.z-t{left:calc(var(--m) + var(--i,0)*3*var(--cx))}
+.arch-timeline-thru>.z-t.up{top:152px}.arch-timeline-thru>.z-t.dn{top:384px}
+.arch-before-after{--k:5}
+.arch-before-after>.z-before{left:var(--m);top:160px;width:calc(var(--k)*var(--cx) - var(--g));height:400px}
+.arch-before-after>.z-after{left:calc(var(--m) + var(--k)*var(--cx));top:160px;width:calc((12 - var(--k))*var(--cx) - var(--g));height:400px}   /* 5:7 → 主次 ≥ 3:2 */
+.arch-before-after>.z-delta{left:var(--m);top:592px;width:1088px;height:48px}
+.arch-before-after>.z-title{left:var(--m);top:56px;width:calc(8*var(--cx) - var(--g));height:80px}

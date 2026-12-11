@@ -1,28 +1,13 @@
-/* PPT Visual Art Director · chart-ext 45.0.0 —— 扩展图种：scatter（含气泡）｜slope｜dumbbell｜waterfall｜heatmap｜stacked-area
+/* PPT Visual Art Director · chart-ext 46.0.0 —— 扩展图种：scatter（含气泡）｜slope｜dumbbell｜waterfall｜heatmap｜stacked-area
    纯函数 render(spec, theme) → { svg, resolved }；不读 DOM。文字宽度由 theme.measure(text, px) 注入（浏览器 = canvas measureText，Node 测试 = 固定度量）。
    与 PPTX 的关系：这六种在可编辑 PPTX 中一律「局部图像 + 数据旁路」（W-RASTER chart:<kind>；旁路数据 = data-chart 的 spec），不假装原生；bar/line/area/pie/donut/table 的原生映射仍在 chart.js。
    combo 不做：量级 + 比率请拆成两张分面图，或显式双轴（作者手绘 SVG + data-chart-spec）。
    数据标签：贪心避让，始终保留 首 / 末 / 极值 / 强调点；直标优先于图例。契约：schemas/deck.schema.json#/$defs/chart_spec。 */
-(function (root, factory) { if (typeof module === 'object' && module.exports) module.exports = factory(require('./color.js')); else root.DeckChartExt = factory(root.DeckColor); })(typeof self !== 'undefined' ? self : this, function (C) {
+(function (root, factory) { if (typeof module === 'object' && module.exports) module.exports = factory(require('./color.js'), require('./chart-core.js')); else root.DeckChartExt = factory(root.DeckColor, root.DeckChartCore); })(typeof self !== 'undefined' ? self : this, function (C, K) {
   'use strict';
   const KINDS = ['scatter', 'slope', 'dumbbell', 'waterfall', 'heatmap', 'stacked-area'];
   const W = 640, FS = 20, MINUS = '−';
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-  const r2 = (n) => Math.round(n * 100) / 100;
-  const decOf = (x) => { const m = /(?:\.(\d+))?$/.exec(String(x)); return (m[1] || '').length; };
-  function niceTicks(lo, hi, n) {                      // 1 / 2 / 2.5 / 5 × 10ⁿ，约 n 格
-    if (hi === lo) { hi = lo + 1; }
-    const raw = (hi - lo) / n, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p, step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
-    const a = Math.floor(lo / step + 1e-9) * step, b = Math.ceil(hi / step - 1e-9) * step, t = [];
-    for (let v = a; v <= b + step / 2; v += step) t.push(r2(v * 1e6) / 1e6);
-    return { lo: a, hi: b, step, ticks: t };
-  }
-  function fmt(v, dec, o) {                             // 千分位、统一小数位、负号 −、可选 万 / 亿
-    let s = v, suf = '';
-    if (o.zh) { const a = Math.abs(v); if (a >= 1e8) { s = v / 1e8; suf = '亿'; } else if (a >= 1e4) { s = v / 1e4; suf = '万'; } }
-    const t = Math.abs(s).toFixed(dec), [i, f] = t.split('.');
-    return (s < 0 && +t !== 0 ? MINUS : '') + i.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (f ? '.' + f : '') + suf + (o.unit || '');
-  }
+  const { esc, r2, decOf, niceTicks, fmt, mute: muteOn } = K;   // 共享实现：web/chart-core.js
   function placeLabels(items, bounds, fs, measure, obstacles) {   // 贪心：优先级高者先放；must 项冲突时取重叠最少的位置，其余项冲突即舍
     const placed = obstacles.slice(), out = []; let dropped = 0;
     items.slice().sort((a, b) => b.prio - a.prio).forEach((it) => {
@@ -53,9 +38,9 @@
     const colors = {}, issues = [];
     ids.forEach((id, i) => { colors[id] = theme.color(id, i); });
     const isOn = (id) => !hasHl || hl.has(id);
-    const mute = (c) => { for (const t of [.62, .54, .46, .38, .3]) { const m = C.mix(c, S, t); if (C.contrast(m, S) >= C.CHECK.muted) return m; } return C.mix(c, S, .3); };
+    const mute = (c) => muteOn(c, S);
     const fill = (id) => (isOn(id) ? colors[id] : mute(colors[id]));
-    const bad = ids.filter((id) => C.contrast(colors[id], S) < C.CHECK.muted); if (bad.length) throw new Error(`series colour of ${bad.join(', ')} is below ${C.CHECK.muted}:1 on surface ${S}`);
+    const bad = ids.filter((id) => C.contrast(colors[id], S) < C.CHECK.graphic); if (bad.length) throw new Error(`series colour of ${bad.join(', ')} is below ${C.CHECK.graphic}:1 on surface ${S}（resolveColors 应已自动调整；直接调用 render 须自备达标色）`);
     const allVals = [];
     const dec = spec.decimals ?? Math.min(2, Math.max(0, ...series.flatMap((s) => (s.values || (s.points || []).flatMap((p) => [p.x, p.y])).map((v) => (typeof v === 'number' ? decOf(v) : 0)))));
     const F = (v) => fmt(v, dec, { zh, unit: '' }), FU = (v) => fmt(v, dec, { zh, unit });

@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · chart runtime 45.0.0
+/* PPT Visual Art Director · chart runtime 46.0.0
    [data-chart='{"kind":"bar|line|area|pie|donut|table|scatter|slope|dumbbell|waterfall|heatmap|stacked-area", ...}'] → 内联 SVG（内部画布宽 640，高按容器宽高比取 160–640；容器 16:9 时即 640×360）。
    契约权威：schemas/deck.schema.json#/$defs/chart_spec（输入）与 #/$defs/chart_resolved（写入 host.dataset.dkResolved 的解析结果）。
    颜色解析只在这里发生（唯一实现）：chart.color_map ＞ deck-meta.brief.system.color_system.data（按稳定 id）＞ palette 位置色。
@@ -7,7 +7,8 @@
    失败写 host.dataset.chartError，导出为 BLOCK（E-CHART），不静默输出错误图表。须在 deck.js 之前或之后加载均可。 */
 (() => {
   'use strict';
-  const NS = 'http://www.w3.org/2000/svg', W = 640, MIN_CONTRAST = 1.5, MINUS = '−';
+  const NS = 'http://www.w3.org/2000/svg', W = 640;
+  const { MINUS, esc, r2, decOf, num, scale, mute: muteCore } = DeckChartCore, { contrast, mix, lum } = DeckColor, mute = muteCore;
   const PALETTE = ['#E0592A', '#2F6F8F', '#C9A227', '#5B8C5A', '#7A5C9E', '#B5475B'];
   const FS = { legend: 20, axis: 20, label: 20, table: 19 };   // SVG 标签：640 画布按容器宽/640 缩放，20 → 容器 640 px 宽时约 19 px 起；HTML 表格不缩放，19 px = 14.25 pt ≥ craft.md 总表·信息性文字下限（14 pt）；--doctor 核对 table × 0.75 ≥ 14
   const KINDS = ['bar', 'line', 'area', 'pie', 'donut'];
@@ -15,16 +16,9 @@
   let META = {}; try { META = JSON.parse(document.getElementById('deck-meta')?.textContent || '{}'); } catch (_) { /* 无 meta：用默认色 */ }
 
   /* ---------- 基础工具 ---------- */
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-  const r2 = (n) => Math.round(n * 100) / 100;
   const rgb = (css) => { const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }); c.clearRect(0, 0, 1, 1); c.fillStyle = css; c.fillRect(0, 0, 1, 1); const d = c.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
   const hex = (css) => { const d = rgb(css); return d[3] < .5 ? null : '#' + d.slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase(); };
-  const lin = (v) => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; };
-  const lum = (h) => { const n = parseInt(h.slice(1), 16); return .2126 * lin(n >> 16 & 255) + .7152 * lin(n >> 8 & 255) + .0722 * lin(n & 255); };
-  const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
-  const mix = (a, b, t) => { const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16); return '#' + [16, 8, 0].map((s) => Math.round((x >> s & 255) * (1 - t) + (y >> s & 255) * t).toString(16).padStart(2, '0')).join('').toUpperCase(); };
   const surface = (host) => { for (let e = host; e; e = e.parentElement) { const h = hex(getComputedStyle(e).backgroundColor); if (h) return h; } return '#FFFFFF'; };
-  const mute = (c, s) => { for (const t of [.62, .54, .46, .38, .3]) { const m = mix(c, s, t); if (contrast(m, s) >= MIN_CONTRAST) return m; } return mix(c, s, .3); };   // 非强调数据退到结构层：向底面混合，仍保持可辨（≥ 系列色对比下限）
   const inkOn = (fill, ink, s) => (contrast(ink, fill) >= contrast(s, fill) ? ink : s);
 
   /* 文字宽度估算（SVG 内不能依赖 DOM 测量：隐藏页、未加载字体）：汉字 1 em，数字 .58，大写 .66，窄字符 .32，其余 .56 */
@@ -43,26 +37,7 @@
   const fit = (s, maxW, z) => wrap(s, maxW, z, 1)[0] || '';
 
   /* 数字格式：千分位、统一精度、负号用 −；PPTX 数字格式取同一 decimals（pptx_engine.number_format） */
-  const group = (i) => i.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const decOf = (x) => { const m = /(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(x)); return Math.max(0, (m[1] || '').length - Number(m[2] || 0)); };
-  const num = (v, dec) => { const s = Math.abs(v).toFixed(dec), [i, f] = s.split('.'); return (v < 0 && +s !== 0 ? MINUS : '') + group(i) + (f ? '.' + f : ''); };
   const lab = (v, R) => num(v, R.decimals) + R.unit;
-
-  /* 刻度：nice step ∈ {1, 2, 2.5, 5}×10ⁿ；自动范围向外取整到刻度；作者固定的端点不动，刻度从起点起算（PPTX major_unit 与之一致） */
-  function scale(lo, hi, fixLo, fixHi, userStep) {
-    const span = hi - lo, clean = (x) => +x.toFixed(10), cands = [];
-    for (let e = Math.floor(Math.log10(span / 8)) - 1; e <= Math.ceil(Math.log10(span)) + 1; e++) for (const m of [1, 2, 2.5, 5]) cands.push(clean(m * 10 ** e));
-    let step = userStep;
-    if (!step && fixLo && fixHi) {
-      const ok = cands.filter((s) => { const n = span / s; return Math.abs(n - Math.round(n)) < 1e-9 && n >= 3 && n <= 8; });
-      step = ok.length ? ok.reduce((a, b) => (Math.abs(span / b - 5) < Math.abs(span / a - 5) ? b : a)) : clean(span / 4);
-    } else if (!step) step = cands.find((s) => s >= span / 4 - 1e-12) || span / 4;
-    const n = Math.ceil(span / step - 1e-9);
-    if (!fixLo && !fixHi) { lo = clean(Math.floor(lo / step + 1e-9) * step); hi = clean(lo + Math.ceil((hi - lo) / step - 1e-9) * step); }
-    else if (!fixLo) lo = clean(hi - n * step);
-    else if (!fixHi) hi = clean(lo + n * step);
-    return { lo, hi, step };
-  }
 
   /* ---------- 解析：数据校验、取色、轴、强调、诊断 ---------- */
   function derivedPalette(host) {      // color_system.seed（品牌硬值 / 图像取样 / 材料）→ OKLCH 推导的分类色板；无 seed 才回落内置 PALETTE（W-CHART-DEFAULT-PALETTE）
@@ -84,29 +59,21 @@
     });
     const items = byCat ? cats : names;
     const custom = c.palette?.length ? c.palette : META.palette?.length ? META.palette : derivedPalette(host);   // 作者自定义 palette；null = 内置 PALETTE
-    const palette = (custom || PALETTE).map((x) => String(x).toUpperCase());
-    let defaultUsed = false;       // 真正取用了内置 PALETTE 的位置色（color_map / color_system.data / 自定义 palette 都不算）
-    const cs = META.brief?.system?.color_system?.data;
-    const idMap = cs ? (byCat ? cs.category_map : cs.series_map) || {} : {};
+    const S = surface(host), cs = META.brief?.system?.color_system?.data;
+    const idMap = cs ? DeckChartCore.pickTwin(byCat ? cs.category_map : cs.series_map, S) : {};   // 深浅孪生：按底面明度取一侧
     const ids = byCat ? d.category_ids || [] : ser.map((s) => s.id);
-    const explicit = c.color_map || {}, color_map = {}, issues = [];
-    items.forEach((n, i) => {
-      if (explicit[n]) color_map[n] = String(explicit[n]).toUpperCase();
-      else if (Object.keys(idMap).length) {
-        const id = ids[i];
-        if (id == null || id === '') issues.push(`${n}: 色彩系统按身份取色，缺 ${byCat ? 'category_ids' : 'series.id'}`);
-        else if (!idMap[id]) issues.push(`${n}(${id}): color_system.data 中没有该 id`);
-        else color_map[n] = String(idMap[id]).toUpperCase();
-      } else { color_map[n] = palette[i % palette.length]; if (!custom) defaultUsed = true; }
-    });
+    const RC = DeckChartCore.resolveColors({ entries: items.map((n, i) => ({ id: ids[i], name: n })), explicit: c.color_map, map: idMap, surface: S, palette: custom, fallback: PALETTE });
+    const color_map = {}, issues = RC.issues, defaultUsed = RC.defaultUsed;     // color_map：name → 色（渲染用）；输出的 color_map 以 id 为键
+    items.forEach((n, i) => { color_map[n] = RC.colors[RC.keys[i]]; });
 
-    const va = c.value_axis || {}, warnings = [], diff = new Set(), S = surface(host);
+    const va = c.value_axis || {}, warnings = [], diff = new Set();
+    RC.fixed.forEach((f) => warnings.push({ code: 'W-CHART', detail: `${f.key}: ${f.from} 对底面不足 3:1，自动调为 ${f.to}` }));
     const horizontal = !!c.horizontal, stacked = !!c.stacked;
     if (horizontal && kind !== 'bar') throw new Error('horizontal 只用于 bar');
     if (stacked && kind !== 'bar') throw new Error('stacked 只用于 bar（部分—整体的构成；折线与面积不堆叠，避免基线漂移误读）');
     const vals = ser.flatMap((s) => s.values).filter((v) => v !== null);
     const miss = ser.reduce((a, s) => a + s.values.filter((v) => v === null).length, 0);
-    if (miss) warnings.push({ code: 'W-CHART-MISSING', detail: `${miss} 个缺失值（null）：折线断开、柱不画、不出标签；图注须说明缺失原因` });
+    if (miss) warnings.push({ code: 'W-CHART', detail: `${miss} 个缺失值（null）：折线断开、柱不画、不出标签；图注须说明缺失原因` });
     if (miss && kind === 'area') diff.add('missing-as-zero');
     if (byCat && (vals.some((v) => v < 0) || !vals.some((v) => v > 0))) throw new Error('饼 / 环形图的值必须非负且合计 > 0');
     if (stacked && vals.some((v) => v < 0)) throw new Error('堆叠柱不允许负值');
@@ -122,7 +89,7 @@
     const refs = (c.reference || []).map((x) => ({ value: x.value, label: x.label == null ? '' : String(x.label) }));
     const bands = (c.band || []).map((x) => ({ from: x.from, to: x.to, label: x.label == null ? '' : String(x.label) }));
     if (byCat) {
-      if (cats.length > 5) warnings.push({ code: 'W-CHART-PIE-CATEGORIES', detail: `${cats.length} 类（craft.md 信息设计：饼 / 环只给 ≤ 5 个互斥部分，更多改条形图）` });
+      if (cats.length > 5) warnings.push({ code: 'W-CHART', detail: `${cats.length} 类（craft.md 信息设计：饼 / 环只给 ≤ 5 个互斥部分，更多改条形图）` });
       if (refs.length || bands.length) throw new Error('reference / band 只用于 bar / line / area');
       pct = c.label_mode === 'percent';
       const tot = ser[0].values.reduce((a, b) => a + b, 0), ps = ser[0].values.map((v) => v / tot * 100);
@@ -143,7 +110,7 @@
       if (refv.some((v) => v < lo - eps || v > hi + eps)) throw new Error(`reference / band 超出坐标轴 [${lo}, ${hi}]`);
       if (['bar', 'area'].includes(kind) && lo > 0) {
         if (!va.truncated) throw new Error(`${kind} 的数值轴不从 0 起（min=${lo}）：长度 / 面积编码数量，截轴会夸大差异；确需截轴请写 value_axis.truncated:true 并在图注说明`);
-        truncated = true; warnings.push({ code: 'W-CHART-TRUNCATED-AXIS', detail: `${kind} 截轴，起点 ${lo}（已在图上标注「截轴」）` }); diff.add('truncation-mark');
+        truncated = true; warnings.push({ code: 'W-CHART', detail: `${kind} 截轴，起点 ${lo}（已在图上标注「截轴」）` }); diff.add('truncation-mark');
       } else if (va.truncated && lo <= 0) throw new Error('value_axis.truncated 与轴起点矛盾：轴包含 0，不是截轴');
       axis = { min: lo, max: hi, step: sc.step };
       decimals = c.decimals ?? Math.min(2, Math.max(...vals.map(decOf)));
@@ -161,6 +128,17 @@
     const hl = new Set();
     hlRaw.forEach((sel) => { const i = hlKeys.findIndex((p) => p.includes(sel)); if (i < 0) throw new Error(`highlight「${sel}」找不到对应的${hlMode === 'category' ? '类别' : '系列'}`); hl.add(i); });
     if (dl === 'highlight' && !hl.size) throw new Error("data_labels:'highlight' 需要 highlight");
+    if (hl.size && !byCat && k > 1 && legend_mode === 'legend') warnings.push({ code: 'W-CHART', detail: '退让系列必须直标：改 legend:"direct"（craft §chart）' });
+    const catAt = (v, what) => { const i = cats.findIndex((n, q) => n === String(v) || String((d.category_ids || [])[q] ?? '') === String(v)); if (i < 0) throw new Error(`annotation.${what}「${v}」找不到类别`); return i; };
+    const callouts = [], ranges = [];
+    (c.annotation || []).forEach((a) => {
+      if (byCat) throw new Error('annotation 只用于 bar / line / area');
+      if (!a.text) throw new Error('annotation.text 不能为空：用一句话结论取代图例阅读');
+      if (a.range) { if (c.horizontal) throw new Error('annotation.range 只用于竖向图'); ranges.push({ i0: catAt(a.range[0], 'range'), i1: catAt(a.range[1], 'range'), text: String(a.text) }); return; }
+      const j = a.series == null ? 0 : ser.findIndex((s, q) => names[q] === String(a.series) || String(s.id ?? '') === String(a.series)); if (j < 0) throw new Error(`annotation.series「${a.series}」找不到系列`);
+      callouts.push({ i: catAt(a.at, 'at'), j, text: String(a.text), side: a.side === 'down' ? 'down' : 'up' });
+    });
+    if (callouts.length + ranges.length) diff.add('annotation');
     const fills = {};
     ser.forEach((s, j) => {
       fills[names[j]] = cats.map((n, i) => {
@@ -172,11 +150,11 @@
     });
 
     const units = [...new Set(ser.map((s) => s.unit).filter(Boolean))];
-    return { kind, items, color_map, issues, fills, highlight: { mode: hlMode, indices: [...hl].sort((a, b) => a - b), names: [...hl].map((i) => hlKeys[i][0]) },
+    return { kind, items, color_map: Object.fromEntries(items.map((n, i) => [RC.keys[i], color_map[n]])), by_name: color_map, sort: c.__sort || 'none', issues, fills, highlight: { mode: hlMode, indices: [...hl].sort((a, b) => a - b), names: [...hl].map((i) => hlKeys[i][0]) },
       legend: legend_mode !== 'none', legend_mode, data_labels: !!dl, label_scope: dl === 'highlight' ? 'highlight' : 'all', label_mode: pct ? 'percent' : 'value', decimals,
       unit: c.unit || (units.length === 1 ? units[0] : ''), axis_min: axis.min, axis_max: axis.max, axis_step: axis.step, truncated,
       horizontal, stacked, surface: S, default_palette_used: defaultUsed, warnings, native_diff: [...diff],
-      annotations: { reference: refs, band: bands }, canvas: { w: W, h: H } };
+      annotations: { reference: refs, band: bands, callout: callouts, range: ranges }, canvas: { w: W, h: H } };
   }
 
   /* ---------- SVG 共用 ---------- */
@@ -194,7 +172,7 @@
     return a;
   }
   const isPie = (R) => R.kind === 'pie' || R.kind === 'donut';
-  const swatch = (R, c, n, i) => { const f = R.fills[isPie(R) ? String(c.data.series[0].name) : n]; return f ? f[isPie(R) ? i : 0] : R.color_map[n]; };
+  const swatch = (R, c, n, i) => { const f = R.fills[isPie(R) ? String(c.data.series[0].name) : n]; return f ? f[isPie(R) ? i : 0] : R.by_name[n]; };
   const legend = (R, c, x, y0, ink) => R.items.map((n, i) => `<rect x="${r2(x)}" y="${r2(y0 + i * 28)}" width="14" height="14" fill="${swatch(R, c, n, i)}"/>${text(x + 22, y0 + 12 + i * 28, fit(n, W - x - 26, FS.legend), { fill: ink, w: R.highlight.names.includes(n) ? 600 : 0 })}`).join('');
 
   /* ---------- 饼 / 环 ---------- */
@@ -307,7 +285,7 @@
           }
         });
       } else {
-        const col = R.color_map[s.name], isHl = hl.mode === 'series' && hl.indices.length ? hl.indices.includes(j) : true, line = fl[0];
+        const col = R.by_name[s.name], isHl = hl.mode === 'series' && hl.indices.length ? hl.indices.includes(j) : true, line = fl[0];
         const p = s.values.map((v, i) => [L + (i + .5) * slot, v === null ? null : Y(v), v]); pts[j] = p;
         const segs = []; let cur = []; p.forEach((q) => { if (q[1] === null) { if (cur.length) segs.push(cur); cur = []; } else cur.push(q); }); if (cur.length) segs.push(cur);   // null 把线切成独立片段
         segs.forEach((sg) => {
@@ -335,6 +313,21 @@
       }
     }
     if (thinned) R.native_diff = [...new Set([...R.native_diff, 'label-thinning'])];
+
+    /* 注释：区间底纹 + 点 callout（引线离图形 ≥ 6px，文字压图用底面色描边）——一句话结论取代图例阅读 */
+    R.annotations.range.forEach((a) => {
+      const x0 = L + slot * a.i0, x1 = L + slot * (a.i1 + 1);
+      g += `<rect x="${r2(x0)}" y="${T}" width="${r2(x1 - x0)}" height="${ph}" fill="${ink}" fill-opacity=".07"/>`;
+      wrap(a.text, Math.max(80, x1 - x0 - 12), FS.label, 2).forEach((ln, q) => { labs += text(x0 + 6, T + 20 + q * 22, ln, { fill: ink, halo: S }); });
+    });
+    R.annotations.callout.forEach((a) => {
+      const v = ser[a.j].values[a.i]; if (v === null) return;
+      const c0 = (hor ? T : L) + slot * (a.i + .5), p0 = hor ? [X(v), c0] : [c0, Y(v)], right = (hor ? p0[1] - T : p0[0] - L) < (hor ? ph : pw) / 2;
+      const lines = wrap(a.text, 190, FS.label, 3), wmax = Math.max(...lines.map((s) => tw(s, FS.label))), s = a.side === 'down' ? 1 : -1;
+      const ax = p0[0] + (hor ? 6 : 0), ay = p0[1] + (hor ? 0 : 6 * s), ex = Math.max(L + 2, Math.min(W - 6 - wmax, ax + (right ? 28 : -28 - wmax))) , ey = ay + 30 * s;
+      g += `<polyline points="${r2(ax)},${r2(ay)} ${r2(ax + (right ? 14 : -14))},${r2(ey)} ${r2(right ? ex : ex + wmax)},${r2(ey)}" fill="none" stroke="${ink}" stroke-opacity=".8" stroke-width="1.5"/>`;
+      lines.forEach((ln, q) => { labs += text(ex, ey + (s < 0 ? -8 - (lines.length - 1 - q) * 22 : 20 + q * 22), ln, { fill: ink, w: 600, halo: S }); });
+    });
 
     /* 参考线 */
     R.annotations.reference.forEach((a) => {
@@ -373,14 +366,32 @@
   function drawExt(host, c, ink) {     // 扩展图种：纯函数 render(spec, theme) → SVG；可编辑 PPTX 中为局部图像 + 数据旁路（data-chart）
     const w = host.offsetWidth || parseFloat(host.style.width) || 0, h = host.offsetHeight || parseFloat(host.style.height) || 0;
     H = w && h ? Math.max(160, Math.min(640, Math.round(W * h / w))) : 360;
-    const S = surface(host), map = META.brief?.system?.color_system?.data?.series_map || {}, dp = derivedPalette(host); let def = false;
-    const color = (id, i) => ((c.color_map || {})[id] || map[id] || (c.palette?.length ? c.palette[i % c.palette.length] : null) || (META.palette?.length ? META.palette[i % META.palette.length] : null) || (dp ? dp[i % dp.length] : (def = true, PALETTE[i % PALETTE.length]))).toUpperCase();
+    const S = surface(host), cs = META.brief?.system?.color_system?.data, ser = c.data?.series || [];
+    const RC = DeckChartCore.resolveColors({ entries: ser.map((s) => ({ id: s.id, name: s.name })), explicit: c.color_map, map: cs ? DeckChartCore.pickTwin(cs.series_map, S) : null, surface: S, palette: c.palette?.length ? c.palette : META.palette?.length ? META.palette : derivedPalette(host), fallback: PALETTE });
+    if (RC.issues.length) throw new Error('color-identity: ' + RC.issues.join('; '));
+    const def = RC.defaultUsed, color = (id) => RC.colors[String(id)];
     const out = DeckChartExt.render(c, { surface: S, ink: hex(ink) || '#000000', color, measure: tw, h: H, font: FAM });
-    host.innerHTML = out.svg; host.dataset.dkResolved = JSON.stringify({ ...out.resolved, default_palette_used: def }); delete host.dataset.chartError;
+    host.innerHTML = out.svg; host.dataset.dkResolved = JSON.stringify({ ...out.resolved, default_palette_used: def, contrast_fixed: RC.fixed }); delete host.dataset.chartError;
+  }
+  function groupAxis(c) {     // scale_group：同组图表取数值并集 → nice 轴，写入 value_axis（作者已写 min 与 max 则不动）
+    const va = c.value_axis || {}; if (!c.scale_group || (va.min != null && va.max != null)) return c;
+    let vals = [0]; document.querySelectorAll('[data-chart]').forEach((h) => { try { const o = JSON.parse(h.dataset.chart); if (o.scale_group === c.scale_group) (o.data?.series || []).forEach((s) => (s.values || []).forEach((v) => { if (typeof v === 'number') vals.push(v); })); } catch (_) { /* 坏 spec 由各自 draw 报错 */ } });
+    const sc = scale(Math.min(...vals), Math.max(...vals) || 1, false, false);
+    return { ...c, value_axis: { ...va, min: va.min ?? sc.lo, max: va.max ?? sc.hi, step: va.step ?? sc.step } };
+  }
+  function sortSpec(c) {      // sort：bar 默认降序（时间序列除外）；类别、category_ids、各系列 values 同序重排（唯一实现：chart-core.sortOrder）
+    const d = c.data || {}, ser = d.series;
+    if (!Array.isArray(d.categories) || !Array.isArray(ser) || !ser.length || !Array.isArray(ser[0].values) || c.kind === 'table' || (window.DeckChartExt && DeckChartExt.KINDS.includes(c.kind))) return c;
+    const { order, mode } = DeckChartCore.sortOrder(c, d.categories.map(String), ser), o = { ...c, __sort: mode };
+    if (order.every((v, i) => v === i)) return o;
+    const pick = (a) => (Array.isArray(a) && a.length === order.length ? order.map((i) => a[i]) : a);
+    const hlKeep = c.highlight; o.data = { ...d, categories: pick(d.categories), category_ids: pick(d.category_ids), series: ser.map((s) => ({ ...s, values: pick(s.values) })) }; o.highlight = hlKeep;
+    if (!d.category_ids) delete o.data.category_ids;
+    return o;
   }
   function draw(host) {
     try {
-      const c = JSON.parse(host.dataset.chart);
+      const c = groupAxis(sortSpec(JSON.parse(host.dataset.chart)));
       const ink = host.dataset.ink || getComputedStyle(host).color;
       FAM = getComputedStyle(host).fontFamily || FAM;
       if (window.DeckChartExt && DeckChartExt.KINDS.includes(c.kind)) { drawExt(host, c, ink); return; }
@@ -390,9 +401,7 @@
       H = w && h ? Math.max(160, Math.min(640, Math.round(W * h / w))) : 360;       // 画布高随容器宽高比：不留黑边，与 PPTX 原生图表占满同一个框一致
       const R = resolve(c, host);
       if (R.issues.length) throw new Error('color-identity: ' + R.issues.join('; '));
-      const bad = R.items.filter((n) => R.color_map[n] && contrast(R.color_map[n], R.surface) < MIN_CONTRAST);
-      if (bad.length) throw new Error(`series colour of ${bad.join(', ')} is below ${MIN_CONTRAST}:1 on surface ${R.surface}`);
-      const inkHex = hex(ink) || '#000000';
+            const inkHex = hex(ink) || '#000000';
       (c.kind === 'pie' || c.kind === 'donut' ? pie : cartesian)(host, c, R, inkHex);
       host.dataset.dkResolved = JSON.stringify({ ...R, ink: inkHex });
       delete host.dataset.chartError;
