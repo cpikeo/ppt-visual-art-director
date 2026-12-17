@@ -29,7 +29,7 @@ python scripts/export.py editable-pptx|image-pptx|pdf|all deck.html --out dist [
 **页面枚举前置校验**：加载 deck 后、截图、冻结、节点提取与导出之前，逐页检查 `data-role` open｜build｜turn｜breathe｜hold｜close、`data-density` low｜medium｜high、`data-weight` light｜medium｜heavy、`data-motion` stillness｜hybrid｜motion（枚举读自 Schema `$defs.extract` 页面记录，Python 与 Schema 同源）。非法值立即 `E-SCHEMA`、退出码 2，报页码、属性名、实际值与合法值列表，不执行后续任何导出步骤。
 
 ## 三、`--doctor`
-输出 JSON：环境（`chromium` `webgl` `cjk_fonts` `cjk_serif_fonts` 或 `error`）｜`lock`（本机依赖与 Chromium 对 `pyproject.toml` 的比对；SKILL / README / pyproject / `web/deck.js` 的版本与契约号对 Schema 的比对，漂移写入 `lock.drift`）｜`package`（发行包自检）。
+输出 JSON：环境（`chromium` `webgl` `cjk_fonts` `cjk_serif_fonts` 或 `error`；无任何中文字体时另有 `warnings[ENV_NO_CJK_FONT]`，退出码 4＝UNVERIFIED，不是 PASS）｜`lock`（本机依赖与 Chromium 对 `pyproject.toml` 的比对；SKILL / README / pyproject / `web/deck.js` 的版本与契约号对 Schema 的比对，漂移写入 `lock.drift`）｜`package`（发行包自检）。
 `package` 逐项检查：①Schema 版本与契约号一致；②SKILL / README / pyproject / `web/` 文件头版本 = `x-skill-version`；③README「发行文件结构」逐文件登记与真实发行文件（含 Git 跟踪文件）一致，缺登记或多登记都报具体路径；④Python 源文件 = 3；⑤反引号相对路径：扫描 SKILL、README、`references/`、`web/template.html`、`schemas/` 中的反引号路径，文件与目录须真实存在，Schema fragment 先剥离，路径归一化，忽略 URL、CLI 参数、CSS 类名与 Schema 字段；白名单只允许标注「包外」的用户输入、输出与外部工作环境路径（常量在 `scripts/browser.py` 顶部，每项附原因）；⑥排印数值单一来源：除 `references/craft.md` 外，文件不得出现 pt 字号数值（仅限顶部常量白名单中带理由的片段）；⑦必要运行时文件完整。
 退出码：发行物自身不一致（`lock.drift` 或 `package.mismatches` 非空）→ `1`，逐条列出（源文件、引用路径、原因）；否则浏览器起不来 → `4`；否则 `0`。本机依赖版本与锁定值不同只在 `lock.mismatches` 报告，不改变退出码。
 
@@ -138,7 +138,7 @@ PY
 
 ## 九、诊断码
 `E-CANVAS` 画幅｜`E-SCHEMA` 契约与页面枚举｜`E-RUNTIME` 页面未就绪｜`E-RESOURCE` 外部/越界资源｜`E-IMAGE` 图片未加载｜`E-FONT` 字体超时｜`E-CHART` 图表解析/颜色｜`E-OVERFLOW` 文字越出画布｜`E-ASSET` 资产（生成图作证据、Schema）｜`E-MOTION-STATE` 终态动效未稳定｜`E-FREEZE-HOOK`｜`E-VIDEO`｜`E-OOXML`｜`E-PAGES`｜`E-IMAGE-PPTX`｜`E-FAKE-EDITABLE`｜`E-REPORT`｜`E-WRITE`｜`E-INTERNAL`；`E-BROWSER-CRASH`（退出码 4）；`E-STORY-REF`、`E-SCENE`（BLOCK）。
-UNVERIFIED：`W-DYNAMIC` `W-LOOP-FROZEN` `W-UNSTABLE` `W-RIGHTS` `FONT-SUBSTITUTION` `POWERPOINT-RENDER` `W-FONT-RENDER` `W-SCENE-FREEZE` `W-SCENE-POSTER`；`W-TYPE-SIZE`（低于总表·非信息 chrome 下限 UNVERIFIED，低于总表·信息性文字下限 NOTE）。
+UNVERIFIED：`W-DYNAMIC` `W-LOOP-FROZEN` `W-UNSTABLE` `W-RIGHTS` `FONT-SUBSTITUTION` `POWERPOINT-RENDER` `W-FONT-RENDER` `W-FONT-NONE` `W-SCENE-FREEZE` `W-SCENE-POSTER`；`W-TYPE-SIZE`（低于总表·非信息 chrome 下限 UNVERIFIED，低于总表·信息性文字下限 NOTE）。
 NOTE / 披露：`W-ASSET` `W-ASSET-LEGACY` `W-FX` `W-RASTER` `W-SEAM` `W-BLEED` `W-FUSION` `W-CONCEPT` `W-STORY` `W-RHYTHM` `W-CONTRAST`（阈值见总表·对比度）`W-ORPHAN` `W-SCENE-LOOP` `W-SCENE-CAMERA` `W-SCENE-LIGHT` `W-CHART-DEFAULT-PALETTE`（使用了默认色板，craft.md 禁止直接套用；不阻断导出）。这些只报告可测量事实，不判断美丑。**诊断码以代码为准**：文档里出现、代码里不存在的码必须删除。
 
 **冻结、终态与表格诊断码**（协议见 `web.md`「当前契约」；枚举 = Schema `$defs.freeze_diagnosis`）

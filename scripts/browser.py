@@ -522,6 +522,8 @@ def doctor() -> Dict[str, Any]:
             info["webgl"] = pg.evaluate("!!document.getElementById('c').getContext('webgl')")
             found = cjk_installed(pg); info["cjk_fonts"] = found["sans"]; info["cjk_serif_fonts"] = found["serif"]
             ctx.close()
+            if not found["sans"] and not found["serif"]:
+                info["warnings"] = [{"code": "ENV_NO_CJK_FONT", "detail": "渲染机没有任何已安装的中文字体：可启动浏览器，但中文稿的截图/PDF/图像型 PPTX 不可信（PDF-TEXT 会 BLOCK）", "hint": "安装 Noto Sans/Serif CJK SC 或同类中文字体（references/ops.md 字体章节）后重跑 --doctor"}]
     except BrowserUnavailable as e:
         info["error"] = {"reason": e.reason, "detail": e.detail, "hint": e.hint}
     info["lock"] = lock_status(info.get("chromium"))

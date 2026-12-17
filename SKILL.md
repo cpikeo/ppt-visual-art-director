@@ -1,7 +1,7 @@
 ---
 name: ppt-visual-art-director
 description: 制作、改稿或评审 PPT / PPTX / 幻灯片 / 演示文稿（路演、融资 BP、工作汇报、发布会、产品介绍、学术答辩、展览讲述、复盘）。先定受众、洞察与原创视觉概念，再做版式、中文排版、配色、图片与图像提示词、图表与动效；以 deck.html 为唯一源，导出可编辑 PPTX、图像型 PPTX 与 PDF（仅 16:9）。不做纯文案与 Word，不直接修改既有 PPTX（可读取其内容重做）。Use for slide decks, pitch decks, keynote-style presentations.
-version: 46.0.0
+version: 2.0.0
 ---
 
 # PPT 视觉艺术指导
@@ -53,7 +53,7 @@ python scripts/export.py --doctor
 python scripts/export.py editable-pptx|image-pptx|pdf|all deck.html --out dist [--screenshots]
 python scripts/export.py serve deck.html --out dist           # 本地预览 + 页内三种真实下载
 ```
-三个任务各自验证，互不推断：**可编辑 PPTX**（原生文字/形状/图片/表格/图表，不整页栅格化）｜**图像型 PPTX**（逐页 ≥2560×1440）｜**PDF**（960×540 pt，文字可搜索）。退出码：0 无 BLOCK｜1 工程阻断｜2 参数/配置/输入错误（含非 16:9、非法页面枚举）｜4 环境不可验证；`--doctor` 在发行包自身不一致时也退出 1。被 BLOCK 的产物不发布。
+三个任务各自验证，互不推断：**可编辑 PPTX**（原生文字/形状/图片/表格/图表，不整页栅格化）｜**图像型 PPTX**（逐页 ≥2560×1440）｜**PDF**（960×540 pt，文字可搜索）。退出码：0 无 BLOCK｜1 工程阻断｜2 参数/配置/输入错误（含非 16:9、非法页面枚举）｜4 环境不可验证；`--doctor` 在发行包自身不一致时也退出 1；浏览器能启动但渲染机无任何中文字体时退出 4（UNVERIFIED），此时中文稿的 PDF-TEXT BLOCK 是环境缺字，先装字体再判作品。被 BLOCK 的产物不发布。
 
 ## 六、验收与权威来源
 **PASS｜BLOCK｜UNVERIFIED**（另有只提示的 NOTE）；UNVERIFIED 永远不是 PASS；PowerPoint 实机、目标机字体、真实投影未验证一律如实标 UNVERIFIED。交付回复五段：做了什么（概念一句话＋页数）｜导出报告结论｜局部图像与降级清单｜UNVERIFIED 与风险｜须人看的页与签收状态。

@@ -132,6 +132,7 @@ def run(args: argparse.Namespace) -> int:
 
     with br.Session(scale=args.scale) as s:
         dp = s.open(P["deck"], roots, "export")
+        no_cjk = False      # V2.0：渲染机无任何中文字体（PDF-TEXT / 截图缺字的环境根因）
         try:
             meta = dp.meta()
             F["html"] += dp.check_contract()                       # 非 16:9 → InputError（退出码 2）
@@ -180,7 +181,11 @@ def run(args: argparse.Namespace) -> int:
                               "raster_regions": [{"layer_id": n["layer_id"], "reason": n["reason"], "box": [round(n["x"]), round(n["y"]), round(n["w"]), round(n["h"])]} for n in doc["nodes"] if n["kind"] == "raster"]})
             F["html"] += pe.check_story(meta, docs)
             serif_declared = any((f or "").lower() in pe._CJK_SERIF for d in docs for f in d.get("fonts", []))
-            if serif_declared and not br.cjk_installed(dp.page)["serif"]:        # v37：渲染机没有任何中文衬线字体 → 截图/PDF/图像型 PPTX 里的衬线标题实际由回退字体绘制
+            cjk = br.cjk_installed(dp.page)
+            no_cjk = not cjk["sans"] and not cjk["serif"]
+            if no_cjk:      # V2.0：渲染机没有任何中文字体 → 中文在截图/PDF/图像型 PPTX 中无字形，PDF 文字层不可检索；这是环境问题，不是作品内容缺陷
+                F["html"].append(Finding("W-FONT-NONE", "UNVERIFIED", "渲染机没有任何已安装的中文字体（无衬线与衬线均缺）：中文无法正确出字，截图/PDF/图像型 PPTX 不可信，PDF-TEXT 将 BLOCK；先安装中文字体（见 references/ops.md 字体章节）再判断作品", "html"))
+            elif serif_declared and not cjk["serif"]:        # v37：渲染机没有任何中文衬线字体 → 截图/PDF/图像型 PPTX 里的衬线标题实际由回退字体绘制
                 F["html"].append(Finding("W-FONT-RENDER", "UNVERIFIED", "deck 声明了中文衬线字体，但渲染机没有任何已安装的中文衬线字体：HTML 截图、PDF 与图像型 PPTX 中的衬线实际由回退字体绘制，字重与字形不可信", "html"))
             pdf_bytes = dp.pdf() if "pdf" in tasks else None
             if pdf_bytes is not None:
@@ -222,6 +227,10 @@ def run(args: argparse.Namespace) -> int:
                               f"PDFium 渲染与 HTML 截图的平均绝对差：最大 {worst:.2f}/255（阈值 {PDF_DIFF_MAX}，经验阈值，非设计评价）", "pdf", {"per_page": [round(x, 2) for x in scores]}))
         except Exception as e:      # noqa: BLE001
             fp.append(Finding("PDF-MATCHES-HTML", "UNVERIFIED", f"无法完成 PDF 渲染对照：{type(e).__name__}: {e}", "pdf"))
+        if no_cjk:      # V2.0：状态不放宽（仍 BLOCK、不发布），只补根因，避免把环境缺字误判为内容缺陷
+            for _f in fp:
+                if _f.code == "PDF-TEXT" and _f.status == "BLOCK":
+                    _f.detail += "；根因提示：渲染机无任何中文字体（W-FONT-NONE），先修环境再重导"
         F["pdf"] += fp; outputs[f"{stem}.pdf"] = pdf_bytes
 
     # ───── v40 发布协议：构建 → 验证 → 暂存（截图、产物、报告）→ 统一提交 ─────
@@ -622,6 +631,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         drift = info.get("lock", {}).get("drift", []) + info.get("package", {}).get("mismatches", [])
         if drift:      # 发行物自身不一致（版本/契约漂移、web 头注释、README 文件树、Python 文件数）：确定性事实，优先于环境问题
             print("DOCTOR 发行包不一致：\n  " + "\n  ".join(drift), file=sys.stderr); return EXIT_BLOCK
+        if info.get("warnings"):      # V2.0：浏览器可启动但环境不足以可信导出中文稿（无中文字体）：UNVERIFIED，不是 PASS
+            print("DOCTOR 环境 UNVERIFIED：" + "；".join(w["detail"] for w in info["warnings"]), file=sys.stderr); return EXIT_UNVERIFIED
         return EXIT_UNVERIFIED if "error" in info else EXIT_PASS
     if not (a.task and a.deck and a.out):
         ap.error("需要 task、deck 与 --out（或使用 --doctor）")
