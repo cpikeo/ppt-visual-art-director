@@ -1,4 +1,4 @@
-# PPT Visual Art Director · v44.1.0
+# PPT Visual Art Director · v44.2.0
 
 以 `deck.html` 为唯一创作源：同一份 HTML 既是可独立演示的完整作品，也是**可编辑 PPTX**、**图像型 PPTX** 与 **PDF** 的唯一来源。全项目唯一画幅 **16:9 · 1280×720**。方法论见 `SKILL.md`，专项知识见 `references/`（8 份）。
 
@@ -90,6 +90,8 @@ ppt-visual-art-director/
 v43 及更早（3D 资源预算四层降级、`schema_version` 区间核对、排印一致性、`data-scene` Schema 封闭化、poster 取证、三态冻结等）：详见 GitHub Releases 与 `schemas/deck.schema.json` 的 `x-history`。
 
 **v44.1.0（契约 44）**：无 Schema 变更。由 40 个不同题材的实际项目回归得出，只做删改与合并，不新增脚本或字段。① `design.md` 构图：特殊构图的触发条件由内容决定，装饰层不压文字；② `craft.md` 总表：新增“断行实现”（按框宽估算行数选字号、`text-wrap` 与 PPTX 限制）；③ `review.md`：多稿并行先看封面总览；不得把虚构示例数据呈现为真实统计。未改动 `scripts/`、`web/`、`schemas/` 的任何行为，仅同步版本号。
+
+**v44.2.0（契约 44）**：无 Schema 变更；只改文档，不新增脚本、字段或文件。由 40 个差异化项目的起草—诊断—修复—回归，以及 4 个迁移项目得出：① `review.md` 十：把“事后统计”前移为 7 项“起草后自检”，并合并重复的备注条目；记录批量起草的后半程衰减（占位备注 4% → 82%）、已有规则未被执行（等距轴、3D 四问）、语法趋同的可测代理、修复再次制造同质化、规则调整披露示例，以及迁移批结论的边界；② `design.md` 八：补全七种叙事结构的页序骨架（此前仅示例两种）；③ `SKILL.md` 一：BUILD 阶段加入自检门；④ 版本号同步 44.2.0（`--doctor` 比对）。**未改动 `scripts/`、`web/`、`schemas/` 的任何行为。** 回滚：v44.1.0 即上一发行版。
 
 ## 尚未验证（UNVERIFIED）
 Microsoft PowerPoint 实机（Windows / macOS）、目标机字体替换、人工视觉签收与真实投影、真实触屏与触控板、Safari / Firefox / Edge、WebGL 缓冲在 `preserveDrawingBuffer=false` 下的稳定性探针、真实 GPU 上景深与 MSAA 的画质与性能、不规则构成与页面节奏是否「好看」（只能由人看真实渲染判断）、预算降级在真实 GPU 上的实测数值（v43 的预算回归仅在 SwiftShader 软件渲染的 Chromium 下实测）、`author.degrade` 在复杂真实场景中的效果（取决于作者实现）、Editable PPTX 对象级回读对 v42 未新增覆盖、`W-ORPHAN` 与 `W-CONTRAST` 在更多真实渲染下的阈值校准、含中文衬线字体的 CJK 完整渲染对照。
