@@ -1,4 +1,4 @@
-# PPT Visual Art Director · v45.0.0
+# PPT Visual Art Director · v46.0.0
 
 以 `deck.html` 为唯一创作源：同一份 HTML 既是可独立演示的完整作品，也是**可编辑 PPTX**、**图像型 PPTX** 与 **PDF** 的唯一来源。全项目唯一画幅 **16:9 · 1280×720**。方法论见 `SKILL.md`，专项知识见 `references/`（8 份）。
 
@@ -95,7 +95,11 @@ v43 及更早（3D 资源预算四层降级、`schema_version` 区间核对、�
 
 **v45.0.0（契约 44）**：无 Schema 变更；只改文档，不新增脚本、字段或文件，`scripts/`、`web/`、`schemas/` 行为未动（仅版本字面量同步）。由 40 稿主批的“起草阶段先自检、再统计”回归（首稿 19 条缺陷 / 320 页，修复后 0），以及规则冻结后起草的 4 稿迁移批（首稿 2 条，修复后 0）得出：① `review.md` 十：自检增加 ⑧“与已完成稿比对页序与备注”；把 v44.2.0 的“前移自检”由 UNVERIFIED 升级为“方向成立、因果未证”，并写明结论边界；合并重复条目；补“渲染器能力缺口”的三次复现与“机器漏报、人工发现同样记录”。② `design.md`：趋势类页面的失败信号增加“横轴等距伪装比例”；配额先分配的证据。③ `SKILL.md` 二：十一步读法与跨媒介单链（Design Intelligence → Art Direction → Information Architecture → Visual Composition → Motion & Spatial Design → Runtime）映射到现有文档，不新增步骤。④ `motion.md`：与通用口径 Trigger → State → Update → Transition → Completion 的对照；“不必都用 WebGL”的取舍。⑤ `web.md`：契约覆盖对照表，明确“交互行为”不进 Schema。⑥ 版本号同步 45.0.0（`--doctor` 比对）。回滚：v44.2.0 即上一发行版。
 
+**v46.0.0（契约 44）**：“V2.0 进化”，无 Schema 变更；只改文档，不新增脚本、字段或文件，`scripts/`、`web/`、`schemas/` 行为未动（仅版本字面量同步）。由一轮新的 40 稿起草—审计—修复—回归，以及规则冻结后起草的 4 稿迁移批得出（审计脚本与逐条记录放在发行包之外）：① `review.md` 十：自检由 ⑧ 项扩为 ⑨ 项——新增 ⑨ **证据页状态标记**（【已核】｜【示意】｜【待:责任方】｜【素材待定】｜【待授权/出处】｜【真实比例】｜【概念顺序】，写在备注开头，并登记 `narrative.gaps[]`）；⑦ 增加“封面语法每种 ≤ 总稿数 10%”；⑧ 增加语法趋同的五项差异判据；① 增加备注模板化判据；③ 强调色明度逐色相求解；并把 v44.2/v45 的批次叙述合并为“实测证据”（删除重复）。② `craft.md` 总表“对比度”行：强调色明度按色相求解。③ `design.md` 八：同一叙事结构的两稿至少两个位置版式不同；配额并入语法与五项差异。④ `SKILL.md`：自检门引用 ①–⑨。⑤ 版本号同步 46.0.0（`--doctor` 比对）。**回滚**：v45.0.0 即上一发行版。
+
 ## 尚未验证（UNVERIFIED）
 Microsoft PowerPoint 实机（Windows / macOS）、目标机字体替换、人工视觉签收与真实投影、真实触屏与触控板、Safari / Firefox / Edge、WebGL 缓冲在 `preserveDrawingBuffer=false` 下的稳定性探针、真实 GPU 上景深与 MSAA 的画质与性能、不规则构成与页面节奏是否「好看」（只能由人看真实渲染判断）、预算降级在真实 GPU 上的实测数值（v43 的预算回归仅在 SwiftShader 软件渲染的 Chromium 下实测）、`author.degrade` 在复杂真实场景中的效果（取决于作者实现）、Editable PPTX 对象级回读对 v42 未新增覆盖、`W-ORPHAN` 与 `W-CONTRAST` 在更多真实渲染下的阈值校准、含中文衬线字体的 CJK 完整渲染对照。
 
 **v45.0.0 回归自身的边界**：44 稿由独立的站点运行时渲染，**未经过 `scripts/export.py` 导出链**（回归环境缺 Python 依赖与 Playwright 浏览器）；因此这 44 稿的可编辑 PPTX / 图像型 PPTX / PDF 导出、PowerPoint 实机、目标机字体、摄影素材质量、人工视觉签收均 UNVERIFIED。
+
+**v46.0.0 回归自身的边界**：44 稿产物是页面级规格（叙事、页序、证据形式、备注、色彩推导）与网站内的矢量预览；**未经过 `scripts/export.py` 导出链**，未生成 PPTX / PDF，**未做摄影、PowerPoint 实机、目标机字体、真实投影与人工视觉签收**；HTML 运行时、动效与 3D 本轮**未改动、未重新评测**。机器零缺陷只说明可复算指标通过。
