@@ -25,7 +25,7 @@
 字段被声明 ≠ 运行时已实现：`trigger/path/interrupt/reverse` 是作者的设计记录，由场景脚本实现；`scene.js` 实际消费的是 `camera.*`（含 `projection` `focal_mm` `path` `dof`）、`lighting.*`、`material[]`、`fog`、`background`、`budget`、`assets`、`motion.duration_s/loop/easing`、`freeze.t`、`poster`——这些字段在 Schema 中全部有严格定义，未知字段会被拒绝（`E-SCENE`）。机器只核对：`freeze.t` 是否声明（`W-SCENE-FREEZE`，UNVERIFIED）、`loop=true`（`W-SCENE-LOOP`）、镜头运动无 `range_deg`（`W-SCENE-CAMERA`）、3D 场景无主光（`W-SCENE-LIGHT`）、`poster` 是否存在（`W-SCENE-POSTER`）；运动是否有叙事价值是 [人] 判断。
 
 ## 一·附、动态模型：Intent → Trigger → State → Update → Settle → Verify
-每个会动的东西（页面元素、对象、镜头、光）按同一条链设计，缺一环就是没设计完：
+每个会动的东西（页面元素、对象、镜头、光）按同一条链设计，缺一环就是没设计完（对照通用口径 Trigger → State → Update → Transition → Completion：Transition＝下文“时间关系”里页面转场 → 对象运动 → 镜头 → 信息揭示的先后；Completion＝Settle + Verify；Intent 与 Verify 是本包在两端多加的两环，不可省）：
 | 环 | 回答 | 落点 |
 | --- | --- | --- |
 | Intent | 为什么动（八种意图之一） | `data-mi` / `motion.intent`；说不出 = 不动 |
@@ -75,6 +75,8 @@
 - **空间透视**：`fog:{near, far}`，雾色缺省 = `background.color`，远景溶入背景——这是“背景割裂”的第一处理，先于任何模糊叠加。
 - **空间艺术指导清单 [人]**：① 地平线与尺度参照——画面里要有一个观众认得的尺度（人、门、桌面），地平线位置服务主体（低机位 = 纪念性，高机位 = 交代关系）；② 主辅光——一个主光向（`lighting.key.dir`）＋较弱的补光与轮廓光，主辅光比决定情绪，色温来自内容（`color_temp_k`）；③ 接触阴影与环境反射——物体必须落地（`contact_shadow`），金属 / 玻璃必须有可反射的环境（`lighting.env`），否则读成“漂浮的塑料”；④ 镜头动作与信息揭示按“空间 → 主体 → 镜头 → 信息”顺序启动，镜头到位后才出现数字与图表，镜头与主体不同时大幅运动；⑤ 每个关键帧回答“这一帧让哪条信息更清楚”，回答不了就删。
 - **资源预算与降级（四层，互不冒充）**：`budget:{max_triangles｜max_textures, max_texture_px｜max_draw_calls｜max_render_px, dpr_max, shadow_map, lod_max, power, on_exceed}`。几何、纹理、Draw Calls、GPU 渲染质量是四个独立层级，**每一步降级后都重新实测并写入 `stats.budget_log`**（`tier` `step` `before` `after` `effective`），没有实测下降的步骤标 `effective:false`，不会被当作成功。① **几何**（`max_triangles`，实测可见 Mesh 三角面，含 Instanced 数量与 drawRange）与 **纹理张数**（`max_textures`）、**Draw Calls**（`max_draw_calls`，含阴影 pass）：运行时无法替作者减面，必须实现作者降级接口 `Scene3D.mount(el, THREE, {build, update, degrade({level, tiers, over, usage, budget}, ctx)})`，`level` 1…`lod_max`（缺省 3）递增，返回 `true` = 已降级、`false` = 无法再降，可返回 Promise；② **纹理尺寸**（`max_texture_px`）：运行时用 Canvas 重采样真实缩小（压缩 / 数据 / 立方 / 视频 / Canvas 纹理除外，交给作者）；③ **Draw Calls** 运行时唯一的自动步骤是关闭阴影投射，且只在实测 Draw Calls 下降时保留，否则还原并记录；④ **GPU 渲染质量**（`max_render_px` = 每帧写入像素：主缓冲 ×（景深 2 遍）+ 阴影贴图像素）：关景深 → 阴影贴图减半 → DPR=1。DPR / 阴影 / 景深**只作用于第④层**，不会被拿来宣称三角面或纹理已下降。仍超限：`on_exceed=degrade`（缺省）且声明了 `poster` → 真实 poster（`stats.why = over-budget-unresolved:…`）；没有 poster → 保留 `over_budget` 记录继续渲染；`poster` = 任一资源超限直接降级；`warn` = 只报告。预算判定发生在构建后、首个对外帧之前（`fitBudget`），逐帧不再判定；每次（重）建都从声明值重新走一遍阶梯，不继承上次结果，降级与机器无关（不按帧时间自适应），所以终态帧可复现。结果经冻结回报进入导出报告：`W-SCENE-BUDGET-DEGRADED` / `W-SCENE-OVERBUDGET`（NOTE）。GPU 生命周期：同时存活上限 6 个上下文，超限释放最久未用且未播放者；`release` 可重建（异步纹理 / 构建回报带 epoch，过期自行释放），`dispose` 终结；构建中途被 dispose / 降级，已创建的几何、材质、纹理与渲染器一并释放。
+
+**不必都用 WebGL**：当 3D 的价值只是“层级与归属”（谁在谁之上、谁依赖谁），CSS 3D 叠层 + 与层一一对应的标签就足够，静态终态天然完整；`data-scene` / WebGL 留给材质、光影、景深确实承担信息的场景。无论哪种，空间四问（`design.md` 八）先过。
 
 ## 八、终态与场景生命周期
 - **三个时刻同一帧**：自然播放结束 = Reduced Motion = Export Mode 截图。Reduced Motion 不是关掉 CSS transition，而是**整个动态系统进入静态终态**：已注册场景调用 `freeze`（同步绘制 `freeze.t` 帧），之后无渲染循环；信息动画（数字、图表揭示）的最终数值与文字必须在终态里完整存在，只停动画而丢信息 = 不合格。开发期可用 `--screenshots` 的定格图与 Reduced Motion 下的 HTML 截图逐像素比较（容忍 ±2 的 GPU 舍入）。

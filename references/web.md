@@ -89,3 +89,19 @@ GSAP、Three.js/WebGL、Canvas、视频、动态图表都可自由使用；库�
 **3. 页面声明字段（v44 · Schema `$defs.extract` / `composition_relation`）**
 - 每页可选：`data-rhythm`（`order｜tension｜immersion｜detail｜transition`，枚举，非法值加载期 `E-SCHEMA`、退出码 2）、`data-relations`（空白分隔，词取自 `scale｜position｜boundary｜occlusion｜color｜space`，不重复；非法词同样 `E-SCHEMA`）。
 - 实现链路：`web/extract.js` 读取（`doc.rhythm` / `doc.relations`）→ `browser.py` 加载期前置校验（枚举读自 Schema）→ `export.py` 写入 `pages[].rhythm` / `pages[].relations` 与 `story.rhythm` / `story.relations` → `pptx_engine.check_story` 的 `W-RHYTHM`。`--doctor` 核对 Schema 页面字段都被 `extract.js` 读取（字段不得只声明不实现）。这两个字段不改变任何渲染与导出结果。
+
+## 契约覆盖对照（创作意图 → 现有字段；不新增字段）
+| 创作意图 | 落点 | 说明 |
+| --- | --- | --- |
+| 项目目标 · 受众 · 核心观点 | `deck-meta.goal` · `audience` · `core_claim` | 必填三项 |
+| 叙事结构 | `narrative.structure` · `problem` · `insight` · `refutable_by` · `decision` | 七种结构的页序骨架见 `design.md` 八 |
+| 页面任务 · 信息层级 | `data-claim` · `data-role` · `data-density` · `data-weight` | 层级只到“密度/重量”两档，其余由版面与字阶承担 |
+| 布局关系 · 节奏 | `data-relations` · `data-rhythm` | 关系决定构图，不是排列 |
+| 图像资产 | `data-asset`（`schemas/asset_types.json`） | 来源、权利、生成简报；生成图不是证据 |
+| 色彩角色 | `deck-meta.palette` · `space_fusion.color_relation` | 角色写进自然语言，不压成色板参数 |
+| 图表数据 | `data-chart`（`web/chart.js`） | 数据口径与示例声明由作者写进图注 |
+| 场景状态 · 3D 场景 | `data-scene` · `scene.freeze` · `scene.poster` | 必须有终态与海报 |
+| 动画绑定 | `data-m` · `Deck.registerMotion` | 运行时代码，不在 Schema |
+| 导出状态 | `page_record.state` · `stable` · `screenshot_sha256` | 导出报告写入 |
+| 交互行为 | **无对应字段** | 由 `web/deck.js` 运行时负责；不新增字段，避免“声明了却没人实现” |
+| 艺术指导记录 | `deck-meta.visual_concept`（自然语言） | 八件事见 `design.md` 八；不拆成参数 |
