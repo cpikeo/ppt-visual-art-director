@@ -218,8 +218,11 @@ def run(args: argparse.Namespace) -> int:
         fi.append(Finding("IMAGE-PPTX-MATCHES-HTML", "PASS" if same else "BLOCK", "每页嵌入图的 SHA-256 与 HTML 定格截图一致" if same else "嵌入图与 HTML 截图不一致", "pptx"))
         F["image-pptx"] += fi; outputs[f"{stem}.image.pptx"] = data
     if "pdf" in tasks:
+        pdf_bytes, n_norm = pe.normalize_pdf_text_layer(pdf_bytes)      # 部首码位 → 常规汉字（只改 ToUnicode，视觉不变；PDF-MATCHES-HTML 随后复核）
         pdf_bytes = pe.pin_pdf_dates(pdf_bytes)
         fp = pe.verify_pdf(pdf_bytes, len(docs), titles)
+        if n_norm:
+            fp.append(Finding("PDF-TEXT-NORM", "NOTE", f"PDF 文字层改写 {n_norm} 处康熙部首码位为常规汉字（视觉不变；仍存在的部首见 W-PDF-RADICALS）", "pdf"))
         try:
             scores = [pe.diff_score(a, b) for a, b in zip(pngs, pe.render_pdf_pages(pdf_bytes))]
             worst = max(scores) if scores else 0.0

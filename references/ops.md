@@ -50,7 +50,7 @@ python scripts/export.py editable-pptx|image-pptx|pdf|all deck.html --out dist [
 
 ## 七、字体
 **映射**：`deck-meta.typography`（`ea_serif` `ea_sans` `latin_serif` `latin_sans`）是作者对 PPTX 字体映射的声明，优先级 `--ea-font` ＞ typography ＞ 引擎默认；报告 `fonts[]` 含 `office_default`。PPTX 每个槽位一个字体：中文取 CSS 栈里第一个 CJK 字体并映射——黑体系（Noto Sans CJK/SC、思源黑体、苹方、HarmonyOS）→ `Microsoft YaHei`，宋体系 → `SimSun`；拉丁字体取栈中第一个具名非通用字体，通用族 → Arial / Times New Roman / Consolas。未映射的具名字体原样写入，目标机是否安装 = UNVERIFIED（`FONT-SUBSTITUTION`）。PPTX 不嵌入字体。`FONT-SUBSTITUTION` 写明 CSS 首选字体与 PPTX 字体不同的数量：字形、宽度、字重必然不同，这是有损映射，不是 bug。`--doctor` 与导出前同时探测中文无衬线与**衬线**字体；声明了衬线却没有安装 → `W-FONT-RENDER`（UNVERIFIED），因为截图、PDF、图像型 PPTX 里的衬线由回退字体绘制。
-**PDF 文字**：Chromium 对部分 OTF/CFF 中文字体会把个别汉字写成康熙部首（如“角”“走”），视觉正确但字面检索失败；报告 `W-PDF-RADICALS`，标题检索检查已容错。
+**PDF 文字**：Chromium 对部分 OTF/CFF 中文字体会把个别汉字写成康熙部首（如“角”“走”），视觉正确但字面检索失败；导出时 `normalize_pdf_text_layer` 把 ToUnicode 的部首码位改写为常规汉字（`PDF-TEXT-NORM`），仍残留的部首（繁体稿、未列入覆盖表者）报告 `W-PDF-RADICALS`；标题检索检查仍保留容错。
 
 **字体获取与子集化（字体属于用户稿件资源，不是 Skill 包依赖，包内不含任何字体文件）**
 1. **官方来源**：Noto Sans SC / Noto Serif SC 取自 Google Fonts（https://fonts.google.com/noto）或官方仓库 https://github.com/notofonts/noto-cjk 的发布包；思源黑体 / 思源宋体（Source Han Sans / Serif）同源，见 https://github.com/adobe-fonts 。以下载包附带的许可文本为准。

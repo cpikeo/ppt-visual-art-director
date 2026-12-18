@@ -1185,6 +1185,60 @@ def verify_pptx(data: bytes, mode: str, expected_slides: int, stats: Optional[Li
     return f
 
 
+# 康熙部首 / 部首补充区 → 简体常规汉字。NFKC 会把部首映射到繁体码位（⼾→戶、⾨→門），简体稿须覆盖；
+# 部首补充区（U+2E80–2EFF）没有 NFKC 映射，只列常见的简体部首形。只用于改写 PDF 的 ToUnicode，不碰页面可见字形。
+_RADICAL_SC = {"⼾": "户", "⾨": "门", "⾒": "见", "⾙": "贝", "⾞": "车", "⾧": "长", "⾴": "页", "⾵": "风", "⾶": "飞",
+               "⾺": "马", "⿂": "鱼", "⿃": "鸟", "⿒": "齿", "⿓": "龙", "⿔": "龟", "⻋": "车", "⻚": "页", "⻔": "门",
+               "⻓": "长", "⻛": "风", "⻢": "马", "⻥": "鱼", "⻦": "鸟", "⻬": "齐", "⻅": "见", "⻉": "贝", "⻜": "飞",
+               "⻘": "青", "⻗": "雨", "⻩": "黄", "⻨": "麦", "⻮": "齿", "⻰": "龙", "⻳": "龟", "⻆": "角", "⻇": "角", "⻡": "首",
+               "⻣": "骨", "⻤": "鬼", "⻧": "盐", "⻁": "虎"}   # 键已逐一对照 unicodedata.name（U+2EC0–2EF3）
+
+
+def _radical_to_char(ch: str) -> str:
+    if ch in _RADICAL_SC:
+        return _RADICAL_SC[ch]
+    n = unicodedata.normalize("NFKC", ch)
+    return n if len(n) == 1 and not re.match(r"[\u2e80-\u2fdf]", n) else ch
+
+
+def normalize_pdf_text_layer(data: bytes) -> Tuple[bytes, int]:
+    """把 PDF 字体 ToUnicode 里的康熙部首改写成常规汉字（视觉不变，文字层可按字面检索 / 复制）。
+    根因：Chromium 对部分 OTF/CFF 中文字体按字形反查码位，得到部首码位。只改 bfchar 的单码位目标；
+    无法映射的保持原样（仍由 W-PDF-RADICALS 报告）。返回 (新字节, 改写条数)；失败时原样返回 (data, 0)。"""
+    try:
+        from pypdf import PdfReader, PdfWriter
+        r = PdfReader(io.BytesIO(data))
+        seen, fixed = set(), 0
+        rx = re.compile(rb"<([0-9A-Fa-f]+)>\s*<(2[EF][0-9A-Fa-f]{2})>")
+        def sub(m):
+            nonlocal fixed
+            ch = chr(int(m.group(2), 16)); to = _radical_to_char(ch)
+            if to == ch:
+                return m.group(0)
+            fixed += 1
+            return b"<" + m.group(1) + b"> <" + f"{ord(to):04X}".encode() + b">"
+        for page in r.pages:
+            fonts = (page.get("/Resources") or {}).get("/Font") or {}
+            for k in list(fonts.keys()):
+                f = fonts[k].get_object()
+                ref = f.get("/ToUnicode")
+                if ref is None:
+                    continue
+                key = getattr(ref, "idnum", id(ref))
+                if key in seen:
+                    continue
+                seen.add(key)
+                st = ref.get_object()
+                st.set_data(rx.sub(sub, st.get_data()))
+        if not fixed:
+            return data, 0
+        w = PdfWriter(clone_from=r)
+        out = io.BytesIO(); w.write(out)
+        return out.getvalue(), fixed
+    except Exception:      # noqa: BLE001 —— 改写失败不得破坏已生成的 PDF；后续 verify_pdf 仍按原文字层检查
+        return data, 0
+
+
 def pin_pdf_dates(data: bytes) -> bytes:
     """设置了 SOURCE_DATE_EPOCH 时，把 Chromium 写入 Info 字典的 CreationDate/ModDate 改成该时间（等长替换，xref 偏移不变）。
     不设置则原样返回。v32 的“重复导出一致性”对 PDF 不成立：每次导出 PDF 都带当前时间。"""
