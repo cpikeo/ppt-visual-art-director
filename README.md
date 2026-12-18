@@ -82,6 +82,7 @@ ppt-visual-art-director/
 ## 发行记录
 历史发行记录见 GitHub Releases。
 **v44.0.0（契约 44）**：
+
 ① **设计智能**——新增「不规则构成 × 图像融合 × 空间艺术指导」体系（`space-fusion.md` 五）：尺度｜位置｜边界｜遮挡｜色彩｜空间六种关系、三项依据（视觉重量｜阅读顺序｜空间依据）与七步判断流程；`design.md` 增加五种页面视觉节奏（秩序｜张力｜沉浸｜细节｜转场）；`imagery.md` 建立图像职责体系（背景视觉场｜主视觉｜辅助图像｜细节特写）、裁切与主体保护、遮挡与色彩呼应；`craft.md` 补充中英混排字体角色、段落节奏、文本框比例与跨图像色彩呼应；`review.md` 增加缩略图｜正常尺寸｜投影阅读｜局部细节四层审视与六问、删除测试。
 ② **数据契约（Schema → JS → Python 同链实现）**——新增页面字段 `data-rhythm`、`data-relations`：Schema（`composition_relation`、`extract`、`page_record`、`report.story`）→ `web/extract.js` 读取 → `browser.py` 加载期枚举校验（非法值 `E-SCHEMA`）→ `export.py` 写入报告 → `W-RHYTHM` 扩展（连续 4 页声明相同节奏）；`--doctor` 新增「Schema 页面字段必须被 `extract.js` 读取」核对，字段不得只声明不实现。
 ③ **修复 `--port 0` 矛盾**——帮助文字声明「0 = 系统分配」，`ExportService` 却以 1–65535 拒绝；现 0–65535 合法，绑定后回填真实端口、重建 Host 白名单，启动提示打印真实地址（IPv6 回环加方括号）。
