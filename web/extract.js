@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · DOM extractor 2.0.1（Chromium 内运行的测量脚本，不是第二套服务端运行时）
+/* PPT Visual Art Director · DOM extractor 2.0.3（Chromium 内运行的测量脚本，不是第二套服务端运行时）
    把「当前已定格的那一页」读成与 schemas/deck.schema.json $defs.extract 同构的节点表，坐标统一在 1280×720 画布内。
    原则：能原生就原生（文字 / 形状 / 线性渐变 / 图片 / 表格 / 图表）；不能原生的才局部栅格，并写明 reason（导出报告披露）。
    栅格层不由本脚本截图：这里只给元素打 data-dkx 标记，由 browser.py 按 layer_id 隔离截图（own / deep / shadow 三种模式）。 */
@@ -118,7 +118,7 @@
       if (tops.length > 3) { const lastTop = Math.max(...tops); if (tops.filter((t) => lastTop - t < 3).length === 1) flag('W-ORPHAN', 'NOTE', `末行只有 1 个字（孤字）：${clean.map((r) => r.t || '').join('').slice(0, 24)}`); }
     }
     const box = ov ? rel(ov.rect) : rel({ left: L, top: T, width: R - L, height: B - T });
-    if (!ov && (box.x < -2 || box.y < -2 || box.x + box.w > CW + 2 || box.y + box.h > CH + 2)) flag('E-OVERFLOW', 'BLOCK', `文字越出 1280×720 画布（信息会在 HTML 与导出中丢失）：${clean.map((r) => r.t || '').join('').slice(0, 24)}`);
+    if (!ov && (box.x < -2 || box.y < -2 || box.x + box.w > CW + 2 || box.y + box.h > CH + 2)) { const ed = []; if (box.y < -2) ed.push(`上 ${r2(-box.y)}px`); if (box.x < -2) ed.push(`左 ${r2(-box.x)}px`); if (box.x + box.w > CW + 2) ed.push(`右 ${r2(box.x + box.w - CW)}px`); if (box.y + box.h > CH + 2) ed.push(`下 ${r2(box.y + box.h - CH)}px`); const fs = first ? first.size_px : 0; flag('E-OVERFLOW', 'BLOCK', `文字越出 1280×720 画布（信息会在 HTML 与导出中丢失）：${clean.map((r) => r.t || '').join('').slice(0, 24)}｜越界 ${ed.join('、')}｜字号 ${fs}px 行高 ${lh == null ? 'normal' : lh + 'px'}：Chromium 对 CJK 的内容盒约 1.45em，行高小于内容盒时上下各外溢 (内容盒−行高)/2，请下移/增大行高或改小字号`); }
     if (extra.marker && first) { const sz = first.size_px; clean.unshift({ ...first, t: extra.marker + ' ' }); box.x = r2(box.x - sz * 1.1); box.w = r2(box.w + sz * 1.1); }
     nodes.push({ kind: 'text', ...box, rot: ov ? ov.rot : 0, wrap: ov ? !/nowrap|^pre$/.test(ocs.whiteSpace) : lines > 1 && !/nowrap|^pre$/.test(ocs.whiteSpace), lines: ov ? 1 : lines, align, lh_px: ov ? null : lh, glyph_h_px: ov ? box.h : r2(box.h / lines), paragraphs: [{ align, runs: clean }] });
     counters.native++;

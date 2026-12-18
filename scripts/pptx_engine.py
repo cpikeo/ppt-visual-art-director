@@ -340,7 +340,7 @@ def _contrast(a: Tuple[float, float, float], b: Tuple[float, float, float]) -> f
 def check_legibility(doc: dict, png: bytes) -> Tuple[List[Finding], dict]:
     """字号与对比度的**实测**（不评价设计）：
     · W-TYPE-SIZE：文字运行的实际 pt（size_px×0.75）；<12 pt UNVERIFIED（低于任何角色下限），12–14 pt NOTE（只有非信息 chrome 可以如此，是否属实是 [人] 判断）；图表标签按缩放后的实际 pt。
-    · W-CONTRAST：文字/图表墨色与**真实截图像素**的对比度——取文字盒内像素的逐通道中位数作背景（文字覆盖面小于一半时近似成立），不读祖先 backgroundColor。仅 NOTE。"""
+    · W-CONTRAST：文字/图表墨色与**真实截图像素**的对比度——取文字盒内像素的主色（量化众数）作背景，不读祖先 backgroundColor。仅 NOTE。"""
     import io
     from PIL import Image
     im = Image.open(io.BytesIO(png)).convert("RGB")
@@ -359,9 +359,16 @@ def check_legibility(doc: dict, png: bytes) -> Tuple[List[Finding], dict]:
         box = tuple(int(round(v * k)) for v in (max(0, n["x"]), max(0, n["y"]), min(CANVAS_W, n["x"] + n["w"]), min(CANVAS_H, n["y"] + n["h"])))
         if box[2] - box[0] < 2 or box[3] - box[1] < 2:
             return None
-        c = im.crop(box); c.thumbnail((32, 32))
+        c = im.crop(box)
+        if c.width * c.height > 40000:
+            c.thumbnail((200, 200), Image.NEAREST)   # 最近邻：不平滑，字形像素不会混进背景估计
         px = list(c.getdata())
-        return tuple(sorted(p[ch] for p in px)[len(px) // 2] for ch in range(3))  # type: ignore[return-value]
+        # 背景 = 量化直方图的众数色（5 bit/通道）内像素的逐通道中位数。v2.0.3 前用 32×32 平滑缩略图后的逐通道中位数：
+        # 抗锯齿字形像素被混入每个样本，文字覆盖面较大时背景被拉向文字色，声明 6.3:1 的文字被报 4.2:1。
+        from collections import Counter
+        q = Counter((p[0] >> 3, p[1] >> 3, p[2] >> 3) for p in px).most_common(1)[0][0]
+        sel = [p for p in px if (p[0] >> 3, p[1] >> 3, p[2] >> 3) == q]
+        return tuple(sorted(p[ch] for p in sel)[len(sel) // 2] for ch in range(3))  # type: ignore[return-value]
 
     def hex_rgb(h: str) -> Tuple[float, float, float]:
         h = h.lstrip("#"); return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
@@ -1202,6 +1209,9 @@ def verify_pdf(data: bytes, expected_pages: int, titles: List[str]) -> List[Find
     chars, rastered, missing = 0, [], []
     # Chromium 对 OTF/CFF 中文字体常把「角、走、同」写成康熙部首（U+2F00–2FDF）；NFKC 归一后才能按常规汉字检索，见 ops.md「PDF 文字」
     norm = lambda s: re.sub(r"\s+", "", unicodedata.normalize("NFKC", s or ""))
+    # 标题检索专用：康熙部首先换成占位符 \x00 再 NFKC。NFKC 会把部首映射到繁体码位（⼾→戶，而不是简体「户」），
+    # 含「户」的标题（客户、用户、户型）因此被误判缺失，PDF-TEXT 误 BLOCK 并导致 PDF 不发布。
+    norm_t = lambda s: re.sub(r"\s+", "", unicodedata.normalize("NFKC", re.sub(r"[\u2e80-\u2fdf]", "\x00", s or "")))
     radicals = 0
     for i, p in enumerate(r.pages):
         txt = p.extract_text() or ""; chars += len(norm(txt)); radicals += len(re.findall(r"[\u2e80-\u2fdf]", txt))
@@ -1215,8 +1225,8 @@ def verify_pdf(data: bytes, expected_pages: int, titles: List[str]) -> List[Find
         except Exception:      # noqa: BLE001 —— 图像流无法解码不阻断，但文字检查仍然生效
             pass
         if i < len(titles) and titles[i]:
-            pat = "".join(f"(?:{re.escape(c)}|[\u2e80-\u2fdf])" if _CJK_RE.match(c) else re.escape(c) for c in norm(titles[i])[:12])
-            if not re.search(pat, norm(txt)):
+            pat = "".join(f"(?:{re.escape(c)}|\x00)" if _CJK_RE.match(c) else re.escape(c) for c in norm(titles[i])[:12])
+            if not re.search(pat, norm_t(txt)):
                 missing.append(i + 1)
     f.append(Finding("PDF-TEXT", "PASS" if chars and not missing else "BLOCK", f"可提取文字 {chars} 字符；页标题检索缺失页：{missing or '无'}", "pdf"))
     if radicals:
