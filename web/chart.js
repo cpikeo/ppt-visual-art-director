@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · chart runtime 2.0.0
+/* PPT Visual Art Director · chart runtime 2.0.1
    [data-chart='{"kind":"bar|line|area|pie|donut|table", ...}'] → inline SVG（内部画布 640×360，16:9）。
    颜色解析只在这里发生（唯一实现）：chart.color_map ＞ deck-meta.brief.system.color_system.data（按稳定 id）＞ palette 位置色。
    解析结果写入 host.dataset.dkResolved；可编辑 PPTX 导出读取该结果生成原生图表，Python 不再复算一份颜色规则。
@@ -28,8 +28,11 @@
     const idMap = cs ? (byCat ? cs.category_map : cs.series_map) || {} : {};
     const ids = byCat ? d.category_ids || [] : (d.series || []).map((s) => s.id);
     const explicit = c.color_map || {}, color_map = {}, issues = [];
+    const known = new Set([...items, ...ids.filter((x) => x != null && x !== '')]);   // color_map 的键 = 系列名/类别名，或稳定 id；其余键视为作者笔误，不得静默回退到默认色板
+    Object.keys(explicit).forEach((k) => { if (!known.has(k)) issues.push(`color_map 键「${k}」不匹配任何${byCat ? '类别名 / category_id' : '系列名 / series.id'}（可用：${[...known].join('、')}）`); });
     items.forEach((n, i) => {
-      if (explicit[n]) color_map[n] = String(explicit[n]).toUpperCase();
+      const ex = explicit[n] ?? explicit[ids[i]];
+      if (ex) color_map[n] = String(ex).toUpperCase();
       else if (Object.keys(idMap).length) {
         const id = ids[i];
         if (id == null || id === '') issues.push(`${n}: 色彩系统按身份取色，缺 ${byCat ? 'category_ids' : 'series.id'}`);
