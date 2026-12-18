@@ -1,4 +1,4 @@
-/* PPT Visual Art Director · DOM extractor 2.0.4（Chromium 内运行的测量脚本，不是第二套服务端运行时）
+/* PPT Visual Art Director · DOM extractor 2.1.0（Chromium 内运行的测量脚本，不是第二套服务端运行时）
    把「当前已定格的那一页」读成与 schemas/deck.schema.json $defs.extract 同构的节点表，坐标统一在 1280×720 画布内。
    原则：能原生就原生（文字 / 形状 / 线性渐变 / 图片 / 表格 / 图表）；不能原生的才局部栅格，并写明 reason（导出报告披露）。
    栅格层不由本脚本截图：这里只给元素打 data-dkx 标记，由 browser.py 按 layer_id 隔离截图（own / deep / shadow 三种模式）。 */
@@ -10,6 +10,13 @@
   const ctx2d = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   const num = (v, d = 0) => { const n = parseFloat(v); return Number.isFinite(n) ? n : d; };
   const r2 = (v) => Math.round(v * 100) / 100;
+  // v2.1 行数 = 行框纵向区间的聚类：与已有簇重叠 > 50%（相对较矮者）视为同一行。旧实现按 round(top/3) 计数，同一行内混排不同字号（如 240px 数字 + 80px 单位）会被数成多行，
+  // 进而污染 PPTX 的 wrap/lines 与 W-ORPHAN。纯几何事实，无新字段。
+  function lineCount(ivs) {
+    const a = ivs.slice().sort((x, y) => x[0] - y[0]), cl = [];
+    for (const [t, b] of a) { const c = cl[cl.length - 1]; if (c && Math.min(c[1], b) - Math.max(c[0], t) > .5 * Math.min(c[1] - c[0], b - t)) { c[0] = Math.min(c[0], t); c[1] = Math.max(c[1], b); } else cl.push([t, b]); }
+    return Math.max(1, cl.length);
+  }
 
   function color(css) {            // → {hex:'RRGGBB', a:0..1}；rgb()/rgba() 直接解析，其余语法（oklch、color()…）经 canvas 转 sRGB
     if (!css || css === 'transparent') return { hex: '000000', a: 0 };
@@ -94,7 +101,7 @@
     const real = items.filter((i) => i.br || (i.node && i.node.data.trim().length));
     if (!real.length) return;
     const ocs = getComputedStyle(owner), pre = /^pre/.test(ocs.whiteSpace), runs = [];
-    let L = Infinity, T = Infinity, R = -Infinity, B = -Infinity; const tops = new Set();
+    let L = Infinity, T = Infinity, R = -Infinity, B = -Infinity; const ivs = [];
     items.forEach((it) => {
       if (it.br) { runs.push({ br: true }); return; }
       const cs = getComputedStyle(it.el);
@@ -103,7 +110,7 @@
       if (cs.textTransform === 'uppercase') t = t.toUpperCase(); else if (cs.textTransform === 'lowercase') t = t.toLowerCase();
       if (!t.length) return;
       const rg = document.createRange(); rg.selectNodeContents(it.node);
-      for (const q of rg.getClientRects()) { if (q.width < .5 || q.height < .5) continue; L = Math.min(L, q.left); T = Math.min(T, q.top); R = Math.max(R, q.right); B = Math.max(B, q.bottom); tops.add(Math.round(q.top / 3)); }
+      for (const q of rg.getClientRects()) { if (q.width < .5 || q.height < .5) continue; L = Math.min(L, q.left); T = Math.min(T, q.top); R = Math.max(R, q.right); B = Math.max(B, q.bottom); ivs.push([q.top, q.bottom]); }
       runs.push({ t, ...runStyle(it.el, cs, op) });
     });
     if (!Number.isFinite(L)) return;
@@ -111,7 +118,7 @@
     const clean = runs.filter((r) => r.br || r.t.length);
     if (!clean.length) return;
     const lh = ocs.lineHeight === 'normal' ? null : num(ocs.lineHeight);
-    const lines = Math.max(1, tops.size), align = ({ center: 'center', right: 'right', end: ocs.direction === 'rtl' ? 'left' : 'right', justify: 'left' })[ocs.textAlign] || 'left';
+    const lines = lineCount(ivs), align = ({ center: 'center', right: 'right', end: ocs.direction === 'rtl' ? 'left' : 'right', justify: 'left' })[ocs.textAlign] || 'left';
     const ov = extra.override;
     if (!ov && lines > 1) {   // v38 W-ORPHAN：末行只剩 1 个字（孤字）。逐字取矩形、按行顶聚类；只报告事实，处理方式是改文案/主动断行（craft.md 二）
       const tops = []; items.forEach((it) => { if (it.br || !it.node || getComputedStyle(it.el).visibility === 'hidden') return; const d = it.node.data; for (let i = 0; i < d.length && tops.length < 400; i++) { if (!d[i].trim()) continue; const rg = document.createRange(); rg.setStart(it.node, i); rg.setEnd(it.node, i + 1); const q = rg.getClientRects()[0]; if (q && q.width > .5) tops.push(q.top); } });

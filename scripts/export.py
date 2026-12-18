@@ -268,6 +268,8 @@ def run(args: argparse.Namespace) -> int:
         "deck": {"path": str(P["deck"]), "sha256": sha256_file(P["deck"]), "slides": len(docs), "title": meta.get("title"), "resources": resources},
         "contract": pe.CONTRACT_VERSION,
         "story": pe.story_summary(meta, docs),
+        "summary": pe.report_summary(F, extra, len(rasters or []), len(docs)),
+        "fingerprint": pe.deck_fingerprint(docs, pngs or [], (extra.get("editable-pptx") or {}).get("fonts") or []),
         "pages": pages,
         "status": overall,
         "findings": {k: [f.to_json() for f in v] for k, v in F.items()},
@@ -614,10 +616,36 @@ def serve(args: argparse.Namespace) -> int:
     return EXIT_PASS
 
 
+def compare_reports(paths: List[str]) -> int:
+    """v2.1 跨项目趋同代理：读取 ≥2 份 *.export-report.json 的 fingerprint，两两输出相似度。只读、不联网、不写盘；
+    结果是 [机] 代理指标，不能证明原创或抄袭（见 references/review.md 十）。"""
+    if len(paths) < 2:
+        print("compare 需要至少两份 export-report.json", file=sys.stderr); return EXIT_INPUT
+    fps: Dict[str, dict] = {}
+    for p_ in paths:
+        pp = Path(p_)
+        if not pp.is_file() or pp.suffix != ".json":
+            print(f"输入错误：{p_} 不是 .json 文件", file=sys.stderr); return EXIT_INPUT
+        try:
+            rep = json.loads(pp.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            print(f"输入错误：{p_} 无法解析：{e}", file=sys.stderr); return EXIT_INPUT
+        if not isinstance(rep.get("fingerprint"), dict):
+            print(f"UNVERIFIED {p_} 没有 fingerprint（需 v2.1.0 以上导出的报告）", file=sys.stderr); return EXIT_UNVERIFIED
+        fps[str(pp)] = rep["fingerprint"]
+    names, pairs = list(fps), []
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            pairs.append({"a": names[i], "b": names[j], **pe.convergence(fps[names[i]], fps[names[j]])})
+    print(json.dumps({"measure": "[机] 趋同代理（0–1，越大越相似）；flag=四项中 ≥3 项 ≥0.75 → 仅提示，须 [人] 复核（不设诊断码、不进门禁）", "pairs": pairs}, ensure_ascii=False, indent=1))
+    return EXIT_PASS
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="export.py", description="HTML → 可编辑 PPTX / 图像型 PPTX / PDF（唯一画幅 16:9 · 1280×720）")
-    ap.add_argument("task", nargs="?", choices=(*TASKS, "all", "serve"), help="导出任务；serve = 本地预览与导出服务")
+    ap.add_argument("task", nargs="?", choices=(*TASKS, "all", "serve", "compare"), help="导出任务；serve = 本地预览与导出服务；compare = 比较多份 export-report.json 的趋同代理（deck 位置写第一份报告，其余写 more）")
     ap.add_argument("deck", nargs="?", help="deck.html 路径（唯一创作源）")
+    ap.add_argument("more", nargs="*", help="compare 的其余报告路径")
     ap.add_argument("--out", help="输出目录")
     ap.add_argument("--root", help="允许加载本地资源的根目录（缺省 = deck 所在目录）")
     ap.add_argument("--name", help="输出文件名前缀（缺省 = deck 文件名）")
@@ -637,6 +665,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         if info.get("warnings"):      # V2.0：浏览器可启动但环境不足以可信导出中文稿（无中文字体）：UNVERIFIED，不是 PASS
             print("DOCTOR 环境 UNVERIFIED：" + "；".join(w["detail"] for w in info["warnings"]), file=sys.stderr); return EXIT_UNVERIFIED
         return EXIT_UNVERIFIED if "error" in info else EXIT_PASS
+    if a.task == "compare":
+        return compare_reports([a.deck, *a.more] if a.deck else [])
     if not (a.task and a.deck and a.out):
         ap.error("需要 task、deck 与 --out（或使用 --doctor）")
     if a.task in ("image-pptx", "all", "serve") and a.scale < 2:

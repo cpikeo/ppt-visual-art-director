@@ -1,6 +1,6 @@
 {
- "$comment": "PPT Visual Art Director 2.0.4 · contract 44。唯一权威来源：本文件顶层 x-skill-version / x-contract-version / x-contract-min（Python 在导入时读取；pyproject.toml、SKILL.md、README、web/ 文件头与 web/deck.js 的 CONTRACT 只允许与之相等，由 export.py --doctor 逐项比对，运行时再比对 Deck.contract）。更早契约的说明只作为历史，见 x-history。",
- "x-skill-version": "2.0.4",
+ "$comment": "PPT Visual Art Director 2.1.0 · contract 44。唯一权威来源：本文件顶层 x-skill-version / x-contract-version / x-contract-min（Python 在导入时读取；pyproject.toml、SKILL.md、README、web/ 文件头与 web/deck.js 的 CONTRACT 只允许与之相等，由 export.py --doctor 逐项比对，运行时再比对 Deck.contract）。更早契约的说明只作为历史，见 x-history。",
+ "x-skill-version": "2.1.0",
  "x-contract-version": "44",
  "x-contract-min": 33,
  "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2028,6 +2028,113 @@
     "elapsed_s": {
      "type": "number",
      "minimum": 0
+    },
+    "summary": {
+     "type": "object",
+     "description": "v2.1：由 findings / details 聚合的顶层汇总。verdict = 各任务最差状态；objects 仅在导出可编辑 PPTX 时有值。",
+     "properties": {
+      "slides": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "verdict": {
+       "enum": [
+        "PASS",
+        "UNVERIFIED",
+        "BLOCK"
+       ]
+      },
+      "issues": {
+       "type": "object",
+       "properties": {
+        "BLOCK": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "UNVERIFIED": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "NOTE": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "PASS": {
+         "type": "integer",
+         "minimum": 0
+        }
+       },
+       "required": [
+        "BLOCK",
+        "UNVERIFIED",
+        "NOTE",
+        "PASS"
+       ]
+      },
+      "objects": {
+       "type": [
+        "object",
+        "null"
+       ],
+       "properties": {
+        "native": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "integer",
+          "minimum": 0
+         }
+        },
+        "raster": {
+         "type": "integer",
+         "minimum": 0
+        }
+       }
+      }
+     },
+     "required": [
+      "slides",
+      "verdict",
+      "issues"
+     ]
+    },
+    "fingerprint": {
+     "type": "object",
+     "description": "v2.1：跨项目趋同代理，仅供 export.py compare；不是原创性判断。",
+     "properties": {
+      "sequence": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "hue": {
+       "type": "array",
+       "items": {
+        "type": "number"
+       },
+       "minItems": 24,
+       "maxItems": 24
+      },
+      "fonts": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "layout": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "pattern": "^[0-9]{32}$"
+       }
+      }
+     },
+     "required": [
+      "sequence",
+      "hue",
+      "fonts",
+      "layout"
+     ]
     }
    },
    "required": [
@@ -2780,6 +2887,11 @@
   "dependencies": "pyproject.toml（python-pptx / lxml / Pillow / Playwright ↔ Chromium 精确锁定）；不在此处重复版本号"
  },
  "x-history": [
+  {
+   "contract": 44,
+   "status": "current",
+   "note": "v2.1.0：契约号不变（输入数据形状无变化）；导出报告新增可选 summary / fingerprint。已知缺陷（本版修复）：extract.js 按 round(top/3) 数行，同一行内混排不同字号（如 240px 数字 + 80px 单位）被数成两行，导致 W-ORPHAN 误报并把 PPTX 文本框误标为换行。"
+  },
   {
    "contract": 43,
    "status": "superseded",

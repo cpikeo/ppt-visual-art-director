@@ -270,6 +270,60 @@ def story_summary(meta: dict, docs: List[dict]) -> dict:
             "gaps": len((meta.get("narrative") or {}).get("gaps") or [])}
 
 
+def report_summary(F: Dict[str, List[Finding]], extra: dict, n_raster: int, n_slides: int) -> dict:
+    """v2.1 报告顶层汇总：只聚合已有证据，不产生新判断。verdict 取各任务最差状态（BLOCK ＞ UNVERIFIED ＞ PASS）；NOTE 只计数。
+    objects 只在导出了可编辑 PPTX 时存在（原生对象计数来自 verify 回读，不是声明）。"""
+    cnt = {"BLOCK": 0, "UNVERIFIED": 0, "NOTE": 0, "PASS": 0}
+    for fl in F.values():
+        for f in fl:
+            cnt[f.status] = cnt.get(f.status, 0) + 1
+    verdict = "BLOCK" if cnt["BLOCK"] else "UNVERIFIED" if cnt["UNVERIFIED"] else "PASS"
+    ed = (extra.get("editable-pptx") or {}).get("slides")
+    objects = None
+    if ed is not None:
+        objects = {"native": {k: sum(int(x.get(k) or 0) for x in ed) for k in ("text", "shape", "image", "table", "chart")}, "raster": n_raster}
+    return {"slides": n_slides, "verdict": verdict, "issues": cnt, "objects": objects}
+
+
+def deck_fingerprint(docs: List[dict], pngs: List[bytes], fonts: List[dict]) -> dict:
+    """v2.1 跨项目趋同的可测代理（[机]，不是原创性判断）：页序语法、色相分布（24 档）、字体集合、逐页 8×4 明度版面（比较时去均值）。
+    只用于 `export.py compare` 的两两比较；相似不等于抄袭，不相似也不等于原创。"""
+    import io
+    import colorsys
+    from PIL import Image
+    seq = ["|".join([str(d.get("role")), str(d.get("rhythm")), "+".join(sorted(d.get("relations") or []))]) for d in docs]
+    hue, layout = [0.0] * 24, []
+    for b in pngs:
+        im = Image.open(io.BytesIO(b)).convert("RGB")
+        sm = im.resize((64, 36), Image.BILINEAR)
+        for r, g, bl in sm.getdata():
+            h, sat, v = colorsys.rgb_to_hsv(r / 255, g / 255, bl / 255)
+            if sat > 0.18 and v > 0.12:
+                hue[min(23, int(h * 24))] += sat * v
+        lum = im.convert("L").resize((8, 4), Image.BOX)
+        layout.append("".join(str(min(9, v * 10 // 256)) for v in lum.getdata()))
+    tot = sum(hue)
+    return {"sequence": seq, "hue": [round(x / tot, 4) if tot else 0.0 for x in hue], "fonts": sorted({f.get("css", "") for f in fonts if f.get("css")}), "layout": layout}
+
+
+def convergence(a: dict, b: dict) -> dict:
+    """两份 fingerprint 的相似度（0–1，越大越趋同）：页序语法｜色相｜字体｜版面。flag 只提示，不判定原创性、不设诊断码。"""
+    import difflib
+    seq = difflib.SequenceMatcher(None, a["sequence"], b["sequence"]).ratio()
+    hue = sum(min(x, y) for x, y in zip(a["hue"], b["hue"]))
+    fa, fb = set(a["fonts"]), set(b["fonts"])
+    font = len(fa & fb) / len(fa | fb) if fa | fb else 1.0
+    def _c(g):      # 去掉整页平均明度：只比结构（明暗分布），不让“都是深色底”当作版面相似
+        v = [int(ch) for ch in g]; m = sum(v) / len(v); return [x - m for x in v]
+    xs = [x for i in range(n) for x in _c(a["layout"][i])] if (n := min(len(a["layout"]), len(b["layout"]))) else []
+    ys = [y for i in range(n) for y in _c(b["layout"][i])] if n else []
+    dx, dy = sum(x * x for x in xs) ** .5, sum(y * y for y in ys) ** .5
+    lay = max(0.0, sum(x * y for x, y in zip(xs, ys)) / (dx * dy)) if dx and dy else 0.0      # 逐页去均值后的皮尔逊相关，负相关记 0
+    r = {"sequence": round(seq, 3), "hue": round(hue, 3), "font": round(font, 3), "layout": round(lay, 3)}
+    r["flag"] = sum(1 for v in r.values() if v >= 0.75) >= 3
+    return r
+
+
 def _lstar(rgb: Tuple[float, float, float]) -> float:
     lin = lambda c: (c / 255) / 12.92 if c / 255 <= 0.04045 else (((c / 255) + 0.055) / 1.055) ** 2.4
     y = 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
